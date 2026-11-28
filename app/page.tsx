@@ -216,7 +216,7 @@ const SHIFT_OPTIONS = [
   { label: "( M ) Malam • 23.00 - 07.00", time: "23.00", code: "M" as ShiftCode },
   {
     label: "( P/M ) Pagi 07.00-15.00 & Malam 23.00-07.00",
-    time: "07.00",
+    time: "P/M",
     code: "P/M" as ShiftCode,
   },
   { label: "( OFF ) Libur", time: "OFF", code: "OFF" as ShiftCode },
@@ -238,8 +238,23 @@ const AUTH_SERVER_KEY = "absensi_v12_auth_server";
 const GEMINI_HEALTH_KEY = "absensi_v12_gemini_health";
 const LIVE_SYNC_EVENT = "absensi_v12_live_sync_event";
 
+function normalizeShiftCodeToken(raw: unknown): ShiftCode | null {
+  const s = String(raw || "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "");
+  if (s === "P/M" || s === "PM" || s === "PAGIMALAM" || s === "PAGI&MALAM") {
+    return "P/M";
+  }
+  if (s === "OFF" || s === "LIBUR") return "OFF";
+  if (s === "P" || s === "PAGI") return "P";
+  if (s === "S" || s === "SIANG") return "S";
+  if (s === "M" || s === "MALAM") return "M";
+  return null;
+}
+
 function isValidShiftCode(val: string): val is ShiftCode {
-  return val === "P" || val === "S" || val === "M" || val === "P/M" || val === "OFF";
+  return normalizeShiftCodeToken(val) !== null;
 }
 
 function buildPhotoAuthSeal(params: {
@@ -455,34 +470,39 @@ function sanitizeWeeklySchedule(
   if (!raw || typeof raw !== "object") return base;
   const obj = raw as Record<string, unknown>;
   DAYS_OF_WEEK.forEach((day) => {
-    const val = String(obj[day] || "").trim().toUpperCase();
-    if (isValidShiftCode(val)) {
-      base[day] = val;
+    const norm = normalizeShiftCodeToken(obj[day]);
+    if (norm) {
+      base[day] = norm;
     }
   });
   return base;
 }
 
 function shiftTimeToCode(raw?: string | null): ShiftCode {
+  const token = normalizeShiftCodeToken(raw);
+  if (token) return token;
+
   const s = String(raw || "").trim().toUpperCase();
-  if (s === "OFF" || s.includes("LIBUR")) return "OFF";
+  const lower = s.toLowerCase();
+  if (s === "OFF" || lower.includes("libur")) return "OFF";
   if (
     s === "P/M" ||
     s.includes("P/M") ||
-    (s.includes("PAGI") && s.includes("MALAM"))
+    (lower.includes("pagi") && lower.includes("malam"))
   ) {
     return "P/M";
   }
-  if (s === "S" || s.includes("15.00") || s.includes("15:00") || s.includes("SIANG")) {
+  if (s === "S" || s.includes("15.00") || s.includes("15:00") || lower.includes("siang")) {
     return "S";
   }
-  if (s === "M" || s.includes("23.00") || s.includes("23:00") || s.includes("MALAM")) {
+  if (s === "M" || s.includes("23.00") || s.includes("23:00") || lower.includes("malam")) {
     return "M";
   }
   return "P";
 }
 
 function shiftCodeToStartTime(code: ShiftCode): string {
+  if (code === "P/M") return "P/M";
   return SHIFT_PRESETS[code]?.start || "07.00";
 }
 
@@ -506,8 +526,12 @@ function normalizeShiftTime(raw?: string | null): string {
   ) {
     return "OFF";
   }
-  if (upper === "P/M" || (lower.includes("pagi") && lower.includes("malam"))) {
-    return "07.00";
+  if (
+    upper === "P/M" ||
+    upper === "PM" ||
+    (lower.includes("pagi") && lower.includes("malam"))
+  ) {
+    return "P/M";
   }
   if (s.includes("15:00") || s.includes("15.00") || lower.includes("siang") || upper === "S") {
     return "15.00";
@@ -741,12 +765,16 @@ function getEffectiveShiftStartMinutes(
   const norm = normalizeShiftTime(shiftStart);
   if (norm === "OFF") return null;
 
-  if (norm === "07.00" || norm === "15.00" || norm === "23.00") {
+  if (norm === "07.00" || norm === "15.00" || norm === "23.00" || norm === "P/M") {
     const fixedShifts = [
       { label: "07.00", min: 7 * 60 },
       { label: "15.00", min: 15 * 60 },
       { label: "23.00", min: 23 * 60 },
     ];
+    if (norm === "P/M") {
+      const actual = getWibMinutesOfDay(punchedIso);
+      return actual >= 18 * 60 ? 23 * 60 : 7 * 60;
+    }
     const matched = fixedShifts.find((s) => s.label === norm) || fixedShifts[0];
     return matched.min;
   }
@@ -960,8 +988,8 @@ function parseScheduleLines(
     const weekly: Partial<WeeklyScheduleMap> = {};
     if (dayTokens && dayTokens.length >= 7) {
       DAYS_OF_WEEK.forEach((d, idx) => {
-        const tok = (dayTokens[idx] || "P").toUpperCase();
-        weekly[d] = isValidShiftCode(tok) ? tok : "P";
+        const tok = normalizeShiftCodeToken(dayTokens[idx]);
+        weekly[d] = tok || "P";
       });
     }
 
@@ -1548,7 +1576,10 @@ export default function AbsensiMultiServerPage() {
   const [reportFilter, setReportFilter] = useState<
     "Harian" | "Mingguan" | "Bulanan"
   >("Harian");
-  const [reportEmpFilter, setReportEmpFilter] = useState<string>("ALL");
+  const [reportEmpFilter, setReportEmpFilter] = useState<string>(() => {
+    const firstStaff = boot.employees.find((e) => e.role === "STAFF");
+    return firstStaff ? String(firstStaff.id) : "3";
+  });
   const [selectedReportUuids, setSelectedReportUuids] = useState<string[]>([]);
 
   const [editingUuid, setEditingUuid] = useState<string | null>(null);
@@ -1677,6 +1708,18 @@ export default function AbsensiMultiServerPage() {
     () => employees.filter((e) => e.role === "STAFF"),
     [employees]
   );
+
+  useEffect(() => {
+    if (staffList.length === 0) return;
+    const stillExists = staffList.some(
+      (s) =>
+        String(s.id) === reportEmpFilter ||
+        s.emp_code.toUpperCase() === reportEmpFilter.toUpperCase()
+    );
+    if (!stillExists) {
+      setReportEmpFilter(String(staffList[0].id));
+    }
+  }, [staffList, reportEmpFilter]);
 
   const activeUser = useMemo(() => {
     if (isDeviceLockedKaryawan || serverMode === "KARYAWAN") {
@@ -2926,8 +2969,8 @@ export default function AbsensiMultiServerPage() {
       entryType === "CLOCK_IN"
         ? lateInfo.isLate
           ? `Absen MASUK tercatat (TERLAMBAT ${lateInfo.lateMinutes} menit)!`
-          : "Terimakasih Sudah Hadir, Selamat Berkerja!"
-        : "Terimakasih sudah absen pulang, jangan lupa minum kopi setelah sampai rumah!"
+          : "Terimakasih Sudah Hadir, Selamat Bertempur!"
+        : "Terimakasih, semoga selamat sampai rumah!"
     );
   };
 
@@ -3037,22 +3080,50 @@ export default function AbsensiMultiServerPage() {
     };
   }, [allEntries, todayStr, employees]);
 
-  const filteredEntries = useMemo(() => {
+  const separatedEmployeeReport = useMemo(() => {
+    const selectedEmp =
+      staffList.find(
+        (e) =>
+          String(e.id) === reportEmpFilter ||
+          e.emp_code.toUpperCase() === reportEmpFilter.toUpperCase()
+      ) || staffList[0];
+
     const limitDays =
       reportFilter === "Harian" ? 1 : reportFilter === "Mingguan" ? 7 : 31;
     const minMs = nowMs - limitDays * 86400000;
-    return allEntries.filter((e) => {
-      const matchPeriod =
-        reportFilter === "Harian"
-          ? getJakartaDateStr(e.punched_at) === todayStr
-          : new Date(e.punched_at).getTime() >= minMs;
-      if (!matchPeriod) return false;
-      if (reportEmpFilter !== "ALL") {
-        return String(e.employee_id) === reportEmpFilter;
-      }
-      return true;
-    });
-  }, [allEntries, reportFilter, reportEmpFilter, todayStr, nowMs]);
+
+    const entries = selectedEmp
+      ? allEntries.filter((e) => {
+          const sameEmp =
+            Number(e.employee_id) === Number(selectedEmp.id) ||
+            (e.emp_code &&
+              e.emp_code.toUpperCase() === selectedEmp.emp_code.toUpperCase());
+          if (!sameEmp) return false;
+          if (reportFilter === "Harian") {
+            return getJakartaDateStr(e.punched_at) === todayStr;
+          }
+          return new Date(e.punched_at).getTime() >= minMs;
+        })
+      : [];
+
+    const masukCount = entries.filter((e) => e.entry_type === "CLOCK_IN").length;
+    const keluarCount = entries.filter((e) => e.entry_type === "CLOCK_OUT").length;
+    const telatMenit = entries.reduce((acc, item) => {
+      if (item.entry_type !== "CLOCK_IN") return acc;
+      const shift = getEmployeeShiftForIso(selectedEmp, item.punched_at);
+      return acc + calcLateDetail(item.punched_at, shift.startTime).lateMinutes;
+    }, 0);
+
+    return {
+      selectedEmp,
+      entries,
+      masukCount,
+      keluarCount,
+      telatMenit,
+    };
+  }, [staffList, reportEmpFilter, reportFilter, nowMs, allEntries, todayStr]);
+
+  const filteredEntries = separatedEmployeeReport.entries;
 
   const employeePhotoCards = useMemo(() => {
     const baseStaff = employees.filter((e) => e.role === "STAFF");
@@ -3443,30 +3514,29 @@ export default function AbsensiMultiServerPage() {
   const buildTimesheetHeaderMeta = (
     groupedRows: ReturnType<typeof buildGroupedTimesheetRows>
   ) => {
-    const uniqueEmpCodes = Array.from(new Set(groupedRows.map((g) => g.empCode)));
     const singleEmp =
-      reportEmpFilter !== "ALL"
-        ? employees.find((e) => String(e.id) === reportEmpFilter)
-        : uniqueEmpCodes.length === 1
-        ? employees.find((e) => e.emp_code === uniqueEmpCodes[0])
-        : undefined;
+      separatedEmployeeReport.selectedEmp ||
+      employees.find((e) => String(e.id) === reportEmpFilter);
 
     const memberName = singleEmp
       ? singleEmp.full_name
-      : groupedRows.length > 0 && uniqueEmpCodes.length === 1
-      ? groupedRows[0].empName
-      : "SEMUA ANGGOTA / TERPILIH";
+      : groupedRows[0]?.empName || "ANGGOTA TERPILIH";
 
     const memberCode = singleEmp
       ? singleEmp.emp_code
-      : groupedRows.length > 0 && uniqueEmpCodes.length === 1
-      ? groupedRows[0].empCode
-      : "ALL-SECURITY-BTG";
+      : groupedRows[0]?.empCode || "SECURITY-BTG";
+
+    const periodLabel =
+      reportFilter === "Harian"
+        ? `Harian (${todayStr})`
+        : reportFilter === "Mingguan"
+        ? `Mingguan 7 Hari (${todayStr})`
+        : `Bulanan 31 Hari (${todayStr})`;
 
     return {
       memberName,
       memberCode,
-      monthLabel: `01 November 2026 - 30 November 2026 (${reportFilter})`,
+      monthLabel: `${periodLabel} • Terpisah Per Karyawan`,
     };
   };
 
@@ -3474,6 +3544,7 @@ export default function AbsensiMultiServerPage() {
     if (isKaryawanMode) return;
     const entriesToUse = getEntriesForExport();
     const grouped = buildGroupedTimesheetRows(entriesToUse);
+    const meta = buildTimesheetHeaderMeta(grouped);
     const totalLateMins = grouped.reduce((acc, g) => {
       if (!g.inEntry) return acc;
       return (
@@ -3483,11 +3554,11 @@ export default function AbsensiMultiServerPage() {
 
     setInspectionMode(format);
     setInspectionNote(
-      `Inspeksi ${format}: ${grouped.length} rekap harian (${entriesToUse.length} scan) • Total telat (>5 mnt): ${totalLateMins} menit • Format laporan simpel (tanpa kolom foto) & Logo MURINDA siap.`
+      `Inspeksi ${format} [${reportFilter} • ${meta.memberName}]: ${grouped.length} rekap terpisah (${entriesToUse.length} scan) • Total telat (>5 mnt): ${totalLateMins} menit • Data tidak tercampur karyawan lain.`
     );
     notify(
       "ok",
-      `Inspeksi ${format} selesai: ${grouped.length} baris rekap diperiksa.`
+      `Inspeksi ${format} ${reportFilter} untuk ${meta.memberName} selesai.`
     );
   };
 
@@ -3511,6 +3582,8 @@ export default function AbsensiMultiServerPage() {
       "KETERANGAN",
       "MODE",
     ];
+
+    const periodTag = reportFilter;
 
     if (format === "CSV") {
       const csvRows = groupedRows.map((g) => {
@@ -3540,8 +3613,8 @@ export default function AbsensiMultiServerPage() {
       });
 
       const csv = [
-        ["Timesheet Absensi Security Dormitory Batang"],
-        ["Month", meta.monthLabel],
+        ["MURINDA", `Laporan Absensi ${periodTag} Terpisah Per Karyawan`],
+        ["Periode", meta.monthLabel],
         ["Anggota", meta.memberName],
         ["Kode", meta.memberCode],
         headers,
@@ -3555,7 +3628,7 @@ export default function AbsensiMultiServerPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Timesheet_Security_Dormitory_Batang_${meta.memberName.replace(/\s+/g, "_")}_${todayStr}.csv`;
+      a.download = `Absensi_${periodTag}_${meta.memberName.replace(/\s+/g, "_")}_${todayStr}.csv`;
       a.click();
       URL.revokeObjectURL(url);
       return;
@@ -3598,7 +3671,7 @@ export default function AbsensiMultiServerPage() {
       })
       .join("");
 
-    const sheetHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Timesheet Absensi Security Dormitory Batang</title><style>body{font-family:Arial,sans-serif;color:#082A63;padding:18px}.top{display:flex;align-items:center;gap:18px;border-bottom:3px solid #0B3B8C;padding-bottom:10px;margin-bottom:12px}.title{font-size:20px;font-weight:900;color:#082A63;margin:0}.meta{margin-bottom:14px;font-size:12px;line-height:1.7;color:#082A63}.meta td{border:none;padding:2px 10px 2px 0}.grid{width:100%;border-collapse:collapse;font-size:11px}.grid th{background:#082A63;color:#ffffff;padding:7px 8px;border:1px solid #0B3B8C;text-align:left}.grid td{padding:6px 8px;border:1px solid #94a3b8;color:#0f172a;vertical-align:middle}</style></head><body><div class="top"><div>${murindaLogoSvg}</div><h1 class="title">Timesheet Absensi Security Dormitory Batang</h1></div><table class="meta"><tr><td><b>Month</b></td><td>${meta.monthLabel}</td></tr><tr><td><b>Anggota</b></td><td>${meta.memberName}</td></tr><tr><td><b>Kode</b></td><td>${meta.memberCode}</td></tr></table><table class="grid"><thead><tr>${headers
+    const sheetHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Laporan Absensi ${periodTag} - ${meta.memberName}</title><style>body{font-family:Arial,sans-serif;color:#082A63;padding:18px}.top{display:flex;align-items:center;gap:18px;border-bottom:3px solid #0B3B8C;padding-bottom:10px;margin-bottom:12px}.title{font-size:20px;font-weight:900;color:#082A63;margin:0}.meta{margin-bottom:14px;font-size:12px;line-height:1.7;color:#082A63}.meta td{border:none;padding:2px 10px 2px 0}.grid{width:100%;border-collapse:collapse;font-size:11px}.grid th{background:#082A63;color:#ffffff;padding:7px 8px;border:1px solid #0B3B8C;text-align:left}.grid td{padding:6px 8px;border:1px solid #94a3b8;color:#0f172a;vertical-align:middle}</style></head><body><div class="top"><div>${murindaLogoSvg}</div><h1 class="title">Laporan Absensi ${periodTag} (${meta.memberName})</h1></div><table class="meta"><tr><td><b>Periode</b></td><td>${meta.monthLabel}</td></tr><tr><td><b>Anggota</b></td><td>${meta.memberName}</td></tr><tr><td><b>Kode</b></td><td>${meta.memberCode}</td></tr></table><table class="grid"><thead><tr>${headers
       .map((h) => `<th>${h}</th>`)
       .join("")}</tr></thead><tbody>${bodyRowsHtml}</tbody></table></body></html>`;
 
@@ -3619,7 +3692,7 @@ export default function AbsensiMultiServerPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `MURINDA_Timesheet_${meta.memberName.replace(/\s+/g, "_")}_${todayStr}.xls`;
+    a.download = `MURINDA_${periodTag}_${meta.memberName.replace(/\s+/g, "_")}_${todayStr}.xls`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -3744,10 +3817,9 @@ export default function AbsensiMultiServerPage() {
   };
 
   const beginEditEmployeeCard = (emp: Employee) => {
-    const wk = sanitizeWeeklySchedule(
-      emp.weekly_schedule,
-      shiftTimeToCode(emp.shift_start_time)
-    );
+    const defCode = shiftTimeToCode(emp.shift_start_time);
+    const wk = sanitizeWeeklySchedule(emp.weekly_schedule, defCode);
+    const todayCode = wk[getJakartaDayKey(syncedIsoNow)] || wk.Senin || defCode;
     setEmpForm({
       id: emp.id,
       emp_code: emp.emp_code,
@@ -3755,7 +3827,8 @@ export default function AbsensiMultiServerPage() {
       role: emp.role,
       department: emp.department,
       pin_code: emp.pin_code,
-      shift_start_time: normalizeShiftTime(emp.shift_start_time),
+      shift_start_time:
+        todayCode === "P/M" ? "P/M" : shiftCodeToStartTime(todayCode),
       weekly_schedule: wk,
     });
     if (empFormSectionRef.current) {
@@ -3766,7 +3839,7 @@ export default function AbsensiMultiServerPage() {
     }
     notify(
       "ok",
-      `Mode edit aktif untuk ${emp.full_name} (PIN saat ini: ${emp.pin_code}). Ubah PIN/Jadwal lalu klik Simpan Edit Karyawan.`
+      `Mode edit aktif untuk ${emp.full_name} (PIN saat ini: ${emp.pin_code}). Pilih kode P, S, M, P/M, atau OFF lalu klik Simpan Edit Karyawan & Jadwal.`
     );
   };
 
@@ -3789,7 +3862,9 @@ export default function AbsensiMultiServerPage() {
       cleanedWeekly.Senin ||
       "P";
     const resolvedStartTime =
-      empForm.shift_start_time || shiftCodeToStartTime(todayCode);
+      todayCode === "P/M" || empForm.shift_start_time === "P/M"
+        ? "P/M"
+        : empForm.shift_start_time || shiftCodeToStartTime(todayCode);
 
     const weeklyMap = loadWeeklySchedulesMap();
     weeklyMap[cleanCode] = cleanedWeekly;
@@ -3884,7 +3959,7 @@ export default function AbsensiMultiServerPage() {
             });
             notify(
               "ok",
-              `Tersimpan & sinkron realtime: jadwal ${payload.full_name} langsung tampil di Admin & Karyawan!`
+              `Tersimpan & sinkron realtime: jadwal ${payload.full_name} (termasuk kode P/M) langsung masuk ke dashboard jadwal & anggota!`
             );
             return;
           }
@@ -3906,7 +3981,7 @@ export default function AbsensiMultiServerPage() {
     });
     notify(
       "ok",
-      `Jadwal ${payload.full_name} diperbarui & sinkron realtime ke board Admin & Karyawan.`
+      `Jadwal ${payload.full_name} (termasuk kode P/M) diperbarui & sinkron realtime ke board Admin & Karyawan.`
     );
   };
 
@@ -4523,10 +4598,16 @@ export default function AbsensiMultiServerPage() {
                       className={`text-[8px] font-mono mt-0.5 ${
                         code === "OFF"
                           ? "text-rose-600 font-extrabold"
+                          : code === "P/M"
+                          ? "text-purple-700 font-extrabold"
                           : "text-slate-500"
                       }`}
                     >
-                      {code === "OFF" ? "OFF" : preset.start}
+                      {code === "OFF"
+                        ? "OFF"
+                        : code === "P/M"
+                        ? "P/M"
+                        : preset.start}
                     </div>
                   </div>
                 );
@@ -5274,16 +5355,16 @@ export default function AbsensiMultiServerPage() {
                   <span className="text-[11px] text-slate-600 truncate flex-1 min-w-0">
                     {scheduleFileName}
                   </span>
-                  {(!posterCleared &&
-                    (schedulePoster || schedulePreview.length > 0)) && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteSchedulePdf()}
-                      className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold shrink-0"
-                    >
-                      Hapus File PDF
-                    </button>
-                  )}
+                  {!posterCleared &&
+                    (schedulePoster || schedulePreview.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteSchedulePdf()}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold shrink-0"
+                      >
+                        Hapus File PDF
+                      </button>
+                    )}
                 </div>
 
                 {!posterCleared && schedulePreview.length > 0 && (
@@ -5300,6 +5381,8 @@ export default function AbsensiMultiServerPage() {
                           className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
                             r.shift_code === "OFF"
                               ? "bg-rose-100 text-rose-700"
+                              : r.shift_code === "P/M"
+                              ? "bg-purple-100 text-purple-800"
                               : "bg-emerald-100 text-emerald-800"
                           }`}
                         >
@@ -5314,15 +5397,24 @@ export default function AbsensiMultiServerPage() {
 
             <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-purple-600 border border-slate-200/80 shadow-sm space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-extrabold text-slate-800">
-                  3. Rekap &amp; Laporan Absensi (Pilih/Edit/Hapus/Unduh)
-                </h2>
-                <div className="flex gap-1">
+                <div>
+                  <h2 className="text-xs font-extrabold text-slate-800">
+                    3. Rekap &amp; Laporan Absensi Terpisah Per Karyawan
+                  </h2>
+                  <p className="text-[10px] text-slate-500">
+                    Dipisahkan per anggota agar data tidak tercampur karyawan lain
+                    (Harian, Mingguan &amp; Bulanan).
+                  </p>
+                </div>
+                <div className="flex gap-1 shrink-0">
                   {(["Harian", "Mingguan", "Bulanan"] as const).map((p) => (
                     <button
                       key={p}
                       type="button"
-                      onClick={() => setReportFilter(p)}
+                      onClick={() => {
+                        setReportFilter(p);
+                        setSelectedReportUuids([]);
+                      }}
                       className={`px-2 py-1 rounded-md text-[10px] font-bold ${
                         reportFilter === p
                           ? "bg-blue-600 text-white"
@@ -5335,15 +5427,40 @@ export default function AbsensiMultiServerPage() {
                 </div>
               </div>
 
+              <div className="flex flex-wrap gap-1">
+                {staffList.map((s) => {
+                  const activeTab =
+                    String(s.id) === reportEmpFilter ||
+                    s.emp_code.toUpperCase() === reportEmpFilter.toUpperCase();
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setReportEmpFilter(String(s.id));
+                        setSelectedReportUuids([]);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold transition ${
+                        activeTab
+                          ? "bg-[#082A63] text-white shadow-sm"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      }`}
+                    >
+                      {s.full_name.split(" ")[0]}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="flex items-center justify-between gap-2">
                 <select
                   value={reportEmpFilter}
-                  onChange={(e) => setReportEmpFilter(e.target.value)}
-                  className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] font-semibold bg-white"
+                  onChange={(e) => {
+                    setReportEmpFilter(e.target.value);
+                    setSelectedReportUuids([]);
+                  }}
+                  className="flex-1 min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] font-semibold bg-white"
                 >
-                  <option value="ALL">
-                    Semua Anggota ({staffList.length} Karyawan)
-                  </option>
                   {staffList.map((s) => (
                     <option key={s.id} value={String(s.id)}>
                       {s.full_name} ({s.emp_code})
@@ -5358,9 +5475,34 @@ export default function AbsensiMultiServerPage() {
                   {filteredEntries.length > 0 &&
                   selectedReportUuids.length === filteredEntries.length
                     ? "Batal Pilih"
-                    : `Pilih Semua (${filteredEntries.length})`}
+                    : `Pilih (${filteredEntries.length})`}
                 </button>
               </div>
+
+              {separatedEmployeeReport.selectedEmp && (
+                <div className="p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center justify-between gap-2 text-[10px]">
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-slate-900 truncate">
+                      {separatedEmployeeReport.selectedEmp.full_name} •{" "}
+                      {reportFilter}
+                    </div>
+                    <div className="font-mono text-[9px] text-slate-600 truncate">
+                      {separatedEmployeeReport.selectedEmp.emp_code}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0 text-right font-bold">
+                    <span className="text-emerald-700">
+                      Masuk: {separatedEmployeeReport.masukCount}
+                    </span>
+                    <span className="text-rose-700">
+                      Keluar: {separatedEmployeeReport.keluarCount}
+                    </span>
+                    <span className="text-amber-700">
+                      Telat: {separatedEmployeeReport.telatMenit}m
+                    </span>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-3 gap-1.5">
                 <button
@@ -5368,21 +5510,21 @@ export default function AbsensiMultiServerPage() {
                   onClick={() => exportReport("XLSX")}
                   className="py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold"
                 >
-                  Unduh Excel
+                  Excel {reportFilter}
                 </button>
                 <button
                   type="button"
                   onClick={() => exportReport("CSV")}
                   className="py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold"
                 >
-                  Unduh CSV
+                  CSV {reportFilter}
                 </button>
                 <button
                   type="button"
                   onClick={() => exportReport("PDF")}
                   className="py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold"
                 >
-                  Unduh PDF
+                  PDF {reportFilter}
                 </button>
               </div>
 
@@ -5393,14 +5535,14 @@ export default function AbsensiMultiServerPage() {
                     onClick={() => runInspection("XLSX")}
                     className="py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold"
                   >
-                    Inspeksi Laporan Excel
+                    Inspeksi Excel {reportFilter}
                   </button>
                   <button
                     type="button"
                     onClick={() => runInspection("PDF")}
                     className="py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-[10px] font-bold"
                   >
-                    Inspeksi Laporan PDF
+                    Inspeksi PDF {reportFilter}
                   </button>
                 </div>
               )}
@@ -5424,7 +5566,9 @@ export default function AbsensiMultiServerPage() {
               <div className="space-y-1.5 max-h-72 overflow-y-auto">
                 {filteredEntries.length === 0 ? (
                   <p className="text-xs text-slate-400 text-center py-4">
-                    Belum ada data absensi pada periode ini.
+                    Belum ada data absensi{" "}
+                    {separatedEmployeeReport.selectedEmp?.full_name || "anggota"}{" "}
+                    pada periode {reportFilter}.
                   </p>
                 ) : (
                   filteredEntries.map((item) => {
@@ -5666,7 +5810,9 @@ export default function AbsensiMultiServerPage() {
                             <select
                               value={code}
                               onChange={(e) => {
-                                const nextCode = e.target.value as ShiftCode;
+                                const nextCode =
+                                  normalizeShiftCodeToken(e.target.value) ||
+                                  "P";
                                 const nextWk = {
                                   ...empForm.weekly_schedule,
                                   [day]: nextCode,
