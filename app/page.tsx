@@ -30,6 +30,7 @@ interface Employee {
   shift_start_time?: string;
   weekly_schedule?: WeeklyScheduleMap;
   last_device?: DeviceSystemInfo | null;
+  qr_enabled?: boolean;
 }
 
 interface LocationItem {
@@ -89,6 +90,18 @@ interface GeminiServerHealthReport {
   cleanedAnomaliesCount: number;
   findings: string[];
   sourceMode: "GEMINI_API" | "GEMINI_GUARD_LOCAL";
+}
+
+interface EmployeeMonthlyMetric {
+  emp: Employee;
+  clockInCount: number;
+  onTimeCount: number;
+  lateCount: number;
+  totalLateMinutes: number;
+  avgArrivalWib: string;
+  score: number;
+  daysElapsed: number;
+  isOneMonthReady: boolean;
 }
 
 interface FaceDetectorInstance {
@@ -225,6 +238,8 @@ const SHIFT_OPTIONS = [
 const CACHE_KEY = "absensi_v12_cache";
 const QUEUE_KEY = "absensi_v12_queue";
 const QR_CODE_KEY = "absensi_v12_qr";
+const QR_PER_EMP_KEY = "absensi_v12_qr_per_emp";
+const QR_NOTIF_KEY = "absensi_v12_qr_notif";
 const LOC_KEY = "absensi_v12_custom_loc";
 const WEEKLY_SCHED_KEY = "absensi_v12_weekly_sched";
 const SCHEDULE_POSTER_KEY = "absensi_v12_schedule_poster";
@@ -386,6 +401,53 @@ function loadDeviceRegistry(): Record<string, DeviceSystemInfo> {
   }
 }
 
+function loadQrPerEmpMap(): Record<string, boolean> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(QR_PER_EMP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, boolean> = {};
+    Object.entries(parsed).forEach(([k, v]) => {
+      out[String(k).trim().toUpperCase()] = Boolean(v);
+    });
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveQrPerEmpMap(map: Record<string, boolean>) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(QR_PER_EMP_KEY, JSON.stringify(map));
+  } catch {
+    // Abaikan
+  }
+}
+
+function loadQrNotifMap(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(QR_NOTIF_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveQrNotifMap(map: Record<string, string>) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(QR_NOTIF_KEY, JSON.stringify(map));
+  } catch {
+    // Abaikan
+  }
+}
+
 function isSchedulePosterCleared(): boolean {
   if (typeof window === "undefined") return false;
   try {
@@ -412,6 +474,8 @@ function setSchedulePosterClearedFlag(cleared: boolean) {
 function broadcastLiveSync(detail: {
   posterCleared?: boolean;
   weeklySchedules?: Record<string, WeeklyScheduleMap>;
+  qrPerEmp?: Record<string, boolean>;
+  qrNotifByEmp?: Record<string, string>;
 }) {
   if (typeof window === "undefined") return;
   try {
@@ -624,6 +688,7 @@ const DEFAULT_EMPLOYEES: Employee[] = [
     pin_code: "0000",
     shift_start_time: "07.00",
     weekly_schedule: buildDefaultWeeklySchedule("P"),
+    qr_enabled: true,
   },
   {
     id: 2,
@@ -634,6 +699,7 @@ const DEFAULT_EMPLOYEES: Employee[] = [
     pin_code: "2026",
     shift_start_time: "07.00",
     weekly_schedule: buildDefaultWeeklySchedule("P"),
+    qr_enabled: true,
   },
   {
     id: 3,
@@ -644,6 +710,7 @@ const DEFAULT_EMPLOYEES: Employee[] = [
     pin_code: "1001",
     shift_start_time: "07.00",
     weekly_schedule: buildDefaultWeeklySchedule("P"),
+    qr_enabled: false,
   },
   {
     id: 4,
@@ -654,6 +721,7 @@ const DEFAULT_EMPLOYEES: Employee[] = [
     pin_code: "0002",
     shift_start_time: "15.00",
     weekly_schedule: buildDefaultWeeklySchedule("S"),
+    qr_enabled: false,
   },
   {
     id: 5,
@@ -664,6 +732,7 @@ const DEFAULT_EMPLOYEES: Employee[] = [
     pin_code: "0003",
     shift_start_time: "23.00",
     weekly_schedule: buildDefaultWeeklySchedule("M"),
+    qr_enabled: false,
   },
   {
     id: 6,
@@ -674,14 +743,17 @@ const DEFAULT_EMPLOYEES: Employee[] = [
     pin_code: "0004",
     shift_start_time: "07.00",
     weekly_schedule: buildDefaultWeeklySchedule("P"),
+    qr_enabled: false,
   },
 ];
 
 function ensureLockedEmployees(
   list: Employee[],
   weeklyMap: Record<string, WeeklyScheduleMap>,
-  devReg: Record<string, DeviceSystemInfo>
+  devReg: Record<string, DeviceSystemInfo>,
+  qrMap?: Record<string, boolean>
 ): Employee[] {
+  const resolvedQrMap = qrMap ?? loadQrPerEmpMap();
   const normalized: Employee[] = list.map((e) => {
     const empCodeClean = String(e.emp_code || "").trim().toUpperCase();
     const defCode = shiftTimeToCode(e.shift_start_time);
@@ -690,6 +762,12 @@ function ensureLockedEmployees(
       weeklyMap[empCodeClean],
       defCode
     );
+    const qrFlag =
+      resolvedQrMap[empCodeClean] !== undefined
+        ? Boolean(resolvedQrMap[empCodeClean])
+        : e.qr_enabled !== undefined
+        ? Boolean(e.qr_enabled)
+        : false;
     return {
       ...e,
       emp_code: empCodeClean,
@@ -697,6 +775,7 @@ function ensureLockedEmployees(
       shift_start_time: normalizeShiftTime(e.shift_start_time),
       weekly_schedule: resolvedSchedule,
       last_device: e.last_device || devReg[empCodeClean] || null,
+      qr_enabled: qrFlag,
     };
   });
 
@@ -717,6 +796,10 @@ function ensureLockedEmployees(
           defCode
         ),
         last_device: devReg[lockedCode] || null,
+        qr_enabled:
+          resolvedQrMap[lockedCode] !== undefined
+            ? Boolean(resolvedQrMap[lockedCode])
+            : false,
       });
     }
   });
@@ -748,6 +831,13 @@ const formatTimeWIB = (iso?: string | null) =>
         minute: "2-digit",
         second: "2-digit",
       });
+
+const formatMinutesToClockWIB = (minutes: number) => {
+  const safeMin = ((Math.round(minutes) % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(safeMin / 60)).padStart(2, "0");
+  const mm = String(safeMin % 60).padStart(2, "0");
+  return `${hh}:${mm} WIB`;
+};
 
 const formatFullTimestampWIB = (ms: number) =>
   new Date(ms).toLocaleString("id-ID", {
@@ -1014,6 +1104,7 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
   let matchedCount = 0;
 
   const weeklyMap = loadWeeklySchedulesMap();
+  const qrMap = loadQrPerEmpMap();
   const seenUuids = new Set<string>();
   const cleanEntries: TimeEntry[] = [];
 
@@ -1052,7 +1143,8 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
   const normalizedEmployees = ensureLockedEmployees(
     params.employees,
     weeklyMap,
-    loadDeviceRegistry()
+    loadDeviceRegistry(),
+    qrMap
   ).map((emp) => {
     const codeUpper = emp.emp_code.toUpperCase();
     const defCode = shiftTimeToCode(emp.shift_start_time);
@@ -1079,13 +1171,17 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
       pin_code: String(emp.pin_code || "1001").trim(),
       shift_start_time: normalizeShiftTime(emp.shift_start_time),
       weekly_schedule: wk,
+      qr_enabled:
+        qrMap[codeUpper] !== undefined
+          ? Boolean(qrMap[codeUpper])
+          : Boolean(emp.qr_enabled),
     };
   });
 
   const staffOnly = normalizedEmployees.filter((e) => e.role === "STAFF");
   if (findings.length === 0) {
     findings.push(
-      "Seluruh data absensi, PIN anggota, dan jadwal manual mingguan sinkron tanpa error."
+      "Seluruh data absensi, PIN anggota, kontrol QR per karyawan, dan jadwal manual mingguan sinkron tanpa error."
     );
   }
   findings.push(
@@ -1122,6 +1218,8 @@ function getInitialBoot() {
       isStaffLoggedIn: false,
       isAuthenticatedPrivileged: false,
       qrCode: "ABSENSI-KANTOR-MPI-BTG",
+      qrPerEmp: {} as Record<string, boolean>,
+      qrNotifByEmp: {} as Record<string, string>,
       staffEmpId: 3,
       staffEmpCode: "AP-SCRTY-MPI.22112026.0001",
       queue: [] as TimeEntry[],
@@ -1141,7 +1239,14 @@ function getInitialBoot() {
   let queue: TimeEntry[] = [];
   const weeklyMap = loadWeeklySchedulesMap();
   const devReg = loadDeviceRegistry();
-  let employees = ensureLockedEmployees(DEFAULT_EMPLOYEES, weeklyMap, devReg);
+  const qrPerEmp = loadQrPerEmpMap();
+  const qrNotifByEmp = loadQrNotifMap();
+  let employees = ensureLockedEmployees(
+    DEFAULT_EMPLOYEES,
+    weeklyMap,
+    devReg,
+    qrPerEmp
+  );
   let locations = DEFAULT_LOCATIONS;
   let entries: TimeEntry[] = [];
   let isDeviceLockedKaryawan = false;
@@ -1200,7 +1305,12 @@ function getInitialBoot() {
     if (rawC) {
       const c = JSON.parse(rawC);
       if (Array.isArray(c.employees) && c.employees.length > 0) {
-        employees = ensureLockedEmployees(c.employees, weeklyMap, devReg);
+        employees = ensureLockedEmployees(
+          c.employees,
+          weeklyMap,
+          devReg,
+          qrPerEmp
+        );
       }
       if (Array.isArray(c.locations) && c.locations.length > 0) {
         locations = c.locations.map((l: LocationItem) => ({
@@ -1236,6 +1346,8 @@ function getInitialBoot() {
     isStaffLoggedIn,
     isAuthenticatedPrivileged,
     qrCode,
+    qrPerEmp,
+    qrNotifByEmp,
     staffEmpId,
     staffEmpCode,
     queue,
@@ -1275,6 +1387,12 @@ export default function AbsensiMultiServerPage() {
   const [pinEntry, setPinEntry] = useState("");
 
   const [employees, setEmployees] = useState<Employee[]>(boot.employees);
+  const [qrPerEmpMap, setQrPerEmpMap] = useState<Record<string, boolean>>(
+    boot.qrPerEmp
+  );
+  const [qrNotifByEmp, setQrNotifByEmp] = useState<Record<string, string>>(
+    boot.qrNotifByEmp
+  );
   const [locations, setLocations] = useState<LocationItem[]>(boot.locations);
   const [serverEntries, setServerEntries] = useState<TimeEntry[]>(boot.entries);
   const [offlineQueue, setOfflineQueue] = useState<TimeEntry[]>(boot.queue);
@@ -1317,6 +1435,7 @@ export default function AbsensiMultiServerPage() {
   );
 
   const [dismissedLateUuid, setDismissedLateUuid] = useState<string | null>(null);
+  const [dismissedQrBannerKey, setDismissedQrBannerKey] = useState<string>("");
 
   const [inspectionMode, setInspectionMode] = useState<
     "NONE" | "XLSX" | "PDF"
@@ -1378,6 +1497,7 @@ export default function AbsensiMultiServerPage() {
     pin_code: "1001",
     shift_start_time: "07.00",
     weekly_schedule: buildDefaultWeeklySchedule("P"),
+    qr_enabled: false,
   });
   const [latInput, setLatInput] = useState<string>(
     String(boot.locations[0]?.latitude ?? DEFAULT_LAT)
@@ -1526,6 +1646,25 @@ export default function AbsensiMultiServerPage() {
     return employees.find((e) => e.role === "ADMIN") || DEFAULT_EMPLOYEES[0];
   }, [isDeviceLockedKaryawan, serverMode, staffList, staffEmpCode, staffEmpId, employees]);
 
+  const isKaryawanMode = isDeviceLockedKaryawan || serverMode === "KARYAWAN";
+  const isManagerServer = !isKaryawanMode && serverMode === "MANAGER";
+  const isAdminServer = !isKaryawanMode && serverMode === "ADMIN";
+
+  const isQrModeActiveForActiveUser = useMemo(() => {
+    if (!activeUser) return false;
+    const codeUpper = activeUser.emp_code.toUpperCase();
+    if (!isKaryawanMode) return true;
+    if (qrPerEmpMap[codeUpper] !== undefined) {
+      return Boolean(qrPerEmpMap[codeUpper]);
+    }
+    return Boolean(activeUser.qr_enabled);
+  }, [activeUser, isKaryawanMode, qrPerEmpMap]);
+
+  const activeUserQrNotification = useMemo(() => {
+    if (!activeUser) return "";
+    return qrNotifByEmp[activeUser.emp_code.toUpperCase()] || "";
+  }, [activeUser, qrNotifByEmp]);
+
   const activeUserTodayShift = useMemo(
     () => getEmployeeShiftForIso(activeUser, syncedIsoNow),
     [activeUser, syncedIsoNow]
@@ -1537,10 +1676,6 @@ export default function AbsensiMultiServerPage() {
       shiftTimeToCode(activeUser?.shift_start_time)
     );
   }, [activeUser]);
-
-  const isKaryawanMode = isDeviceLockedKaryawan || serverMode === "KARYAWAN";
-  const isManagerServer = !isKaryawanMode && serverMode === "MANAGER";
-  const isAdminServer = !isKaryawanMode && serverMode === "ADMIN";
 
   const stopQrCam = useCallback(() => {
     if (qrRafRef.current !== null) {
@@ -1687,6 +1822,26 @@ export default function AbsensiMultiServerPage() {
         localStorage.setItem(QR_CODE_KEY, String(data.officeQr));
       }
 
+      const nextQrMap = loadQrPerEmpMap();
+      if (data.qrPerEmployee && typeof data.qrPerEmployee === "object") {
+        Object.entries(data.qrPerEmployee as Record<string, unknown>).forEach(
+          ([k, v]) => {
+            nextQrMap[String(k).trim().toUpperCase()] = Boolean(v);
+          }
+        );
+      }
+
+      const nextNotifMap = loadQrNotifMap();
+      if (data.qrNotifications && typeof data.qrNotifications === "object") {
+        Object.entries(data.qrNotifications as Record<string, unknown>).forEach(
+          ([k, v]) => {
+            if (typeof v === "string") {
+              nextNotifMap[String(k).trim().toUpperCase()] = v;
+            }
+          }
+        );
+      }
+
       const clearedFlag =
         Boolean(data.clearSchedulePoster) ||
         Boolean(data.posterCleared) ||
@@ -1767,6 +1922,14 @@ export default function AbsensiMultiServerPage() {
                 );
 
                 weeklyMap[codeUpper] = serverSchedule;
+                const resolvedQr =
+                  nextQrMap[codeUpper] !== undefined
+                    ? Boolean(nextQrMap[codeUpper])
+                    : e.qr_enabled !== undefined
+                    ? Boolean(e.qr_enabled)
+                    : Boolean(prevMatch?.qr_enabled);
+                nextQrMap[codeUpper] = resolvedQr;
+
                 return {
                   ...e,
                   emp_code: codeUpper,
@@ -1780,6 +1943,7 @@ export default function AbsensiMultiServerPage() {
                   ),
                   weekly_schedule: serverSchedule,
                   last_device: e.last_device || prevMatch?.last_device,
+                  qr_enabled: resolvedQr,
                 };
               })
             : prevEmps.map((pe) => {
@@ -1795,14 +1959,29 @@ export default function AbsensiMultiServerPage() {
                   defCode
                 );
                 weeklyMap[codeUpper] = mergedWk;
+                const resolvedQr =
+                  nextQrMap[codeUpper] !== undefined
+                    ? Boolean(nextQrMap[codeUpper])
+                    : Boolean(pe.qr_enabled);
+                nextQrMap[codeUpper] = resolvedQr;
                 return {
                   ...pe,
                   weekly_schedule: mergedWk,
+                  qr_enabled: resolvedQr,
                 };
               });
 
+        setQrPerEmpMap(nextQrMap);
+        saveQrPerEmpMap(nextQrMap);
+        setQrNotifByEmp(nextNotifMap);
+        saveQrNotifMap(nextNotifMap);
         localStorage.setItem(WEEKLY_SCHED_KEY, JSON.stringify(weeklyMap));
-        const nextEmps = ensureLockedEmployees(baseList, weeklyMap, devReg);
+        const nextEmps = ensureLockedEmployees(
+          baseList,
+          weeklyMap,
+          devReg,
+          nextQrMap
+        );
 
         const nextLocs: LocationItem[] =
           rawLocs.length > 0
@@ -1876,6 +2055,83 @@ export default function AbsensiMultiServerPage() {
     },
     []
   );
+
+  const setEmployeeQrModeByAdmin = async (
+    emp: Employee,
+    enabled: boolean
+  ) => {
+    if (!isAdminServer) {
+      notify(
+        "err",
+        "Akses ditolak: hanya Admin yang dapat mengatur Aktif/Nonaktif mode QR karyawan."
+      );
+      return;
+    }
+
+    const codeUpper = emp.emp_code.trim().toUpperCase();
+    const stampWib = formatFullTimestampWIB(nowMs);
+    const notifMsg = enabled
+      ? `Admin MENGAKTIFKAN absen mode QR Code untuk ${emp.full_name} (${stampWib}). Silakan scan/gunakan QR Code saat terjadi error foto selfie.`
+      : `Admin MENONAKTIFKAN absen mode QR Code untuk ${emp.full_name} (${stampWib}). Gunakan foto selfie 1-klik atau izin ke Admin jika error selfie.`;
+
+    const nextQrMap = { ...loadQrPerEmpMap(), [codeUpper]: enabled };
+    const nextNotifMap = { ...loadQrNotifMap(), [codeUpper]: notifMsg };
+
+    setQrPerEmpMap(nextQrMap);
+    saveQrPerEmpMap(nextQrMap);
+    setQrNotifByEmp(nextNotifMap);
+    saveQrNotifMap(nextNotifMap);
+
+    setEmployees((prev) =>
+      prev.map((item) =>
+        item.emp_code.toUpperCase() === codeUpper
+          ? { ...item, qr_enabled: enabled }
+          : item
+      )
+    );
+
+    if (!enabled && activeUser?.emp_code.toUpperCase() === codeUpper) {
+      stopQrCam();
+      setQrInput("");
+    }
+
+    broadcastLiveSync({
+      qrPerEmp: nextQrMap,
+      qrNotifByEmp: nextNotifMap,
+    });
+
+    if (navigator.onLine) {
+      try {
+        const res = await fetch("/api/absen", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "SET_EMPLOYEE_QR_MODE",
+            payload: {
+              emp_code: codeUpper,
+              employee_id: emp.id,
+              qr_enabled: enabled,
+              notification: notifMsg,
+            },
+          }),
+          cache: "no-store",
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.ok) applyServerState(data);
+        }
+      } catch {
+        // Tetap tersimpan lokal & tersinkron lintas tab
+      }
+    }
+
+    notify(
+      "ok",
+      `Mode QR ${emp.full_name} diatur menjadi ${
+        enabled ? "AKTIF" : "NONAKTIF"
+      } & notifikasi dikirim ke dasbor karyawan.`
+    );
+  };
 
   const syncOfflineQueue = useCallback(
     async (queue: TimeEntry[], silent = false) => {
@@ -2037,6 +2293,8 @@ export default function AbsensiMultiServerPage() {
       const custom = ev as CustomEvent<{
         posterCleared?: boolean;
         weeklySchedules?: Record<string, WeeklyScheduleMap>;
+        qrPerEmp?: Record<string, boolean>;
+        qrNotifByEmp?: Record<string, string>;
       }>;
       if (custom.detail?.posterCleared) {
         setPosterCleared(true);
@@ -2052,8 +2310,20 @@ export default function AbsensiMultiServerPage() {
           ensureLockedEmployees(prev, wm, loadDeviceRegistry())
         );
       }
+      if (custom.detail?.qrPerEmp) {
+        setQrPerEmpMap(custom.detail.qrPerEmp);
+      }
+      if (custom.detail?.qrNotifByEmp) {
+        setQrNotifByEmp(custom.detail.qrNotifByEmp);
+      }
     };
     const onStorageSync = (ev: StorageEvent) => {
+      if (ev.key === QR_PER_EMP_KEY) {
+        setQrPerEmpMap(loadQrPerEmpMap());
+      }
+      if (ev.key === QR_NOTIF_KEY) {
+        setQrNotifByEmp(loadQrNotifMap());
+      }
       if (ev.key === SCHEDULE_CLEARED_KEY) {
         if (ev.newValue === "1") {
           setPosterCleared(true);
@@ -2280,6 +2550,121 @@ export default function AbsensiMultiServerPage() {
 
   const todayStr = getJakartaDateStr(syncedIsoNow);
 
+  const monthlyScoresRanking = useMemo<EmployeeMonthlyMetric[]>(() => {
+    const thirtyDaysAgoMs = nowMs - 30 * 86400000;
+    const currentMonthPrefix = todayStr.slice(0, 7);
+
+    return staffList
+      .map((emp) => {
+        const empClockIns = allEntries
+          .filter((e) => {
+            if (e.entry_type !== "CLOCK_IN") return false;
+            const sameEmp =
+              Number(e.employee_id) === Number(emp.id) ||
+              (e.emp_code &&
+                e.emp_code.toUpperCase() === emp.emp_code.toUpperCase());
+            if (!sameEmp) return false;
+            const ms = new Date(e.punched_at).getTime();
+            const dateStr = getJakartaDateStr(e.punched_at);
+            return (
+              (!isNaN(ms) && ms >= thirtyDaysAgoMs) ||
+              dateStr.startsWith(currentMonthPrefix)
+            );
+          })
+          .sort(
+            (a, b) =>
+              new Date(a.punched_at).getTime() - new Date(b.punched_at).getTime()
+          );
+
+        let totalLateMinutes = 0;
+        let lateCount = 0;
+        let onTimeCount = 0;
+        let arrivalMinutesSum = 0;
+        let earliestMs = Infinity;
+
+        for (const item of empClockIns) {
+          const ms = new Date(item.punched_at).getTime();
+          if (!isNaN(ms) && ms < earliestMs) earliestMs = ms;
+          arrivalMinutesSum += getWibMinutesOfDay(item.punched_at);
+          const shift = getEmployeeShiftForIso(emp, item.punched_at);
+          const detail = calcLateDetail(item.punched_at, shift.startTime);
+          if (detail.isLate) {
+            lateCount += 1;
+            totalLateMinutes += detail.lateMinutes;
+          } else {
+            onTimeCount += 1;
+          }
+        }
+
+        const clockInCount = empClockIns.length;
+        const avgArrivalWib =
+          clockInCount > 0
+            ? formatMinutesToClockWIB(arrivalMinutesSum / clockInCount)
+            : "-";
+
+        // Skor 1 bulan (0-100): akumulasi poin absen masuk dikurangi penalti menit telat & frekuensi telat
+        const rawScore =
+          clockInCount === 0
+            ? 75
+            : 100 - totalLateMinutes * 0.6 - lateCount * 4 + Math.min(10, onTimeCount * 0.5);
+        const score = Math.max(0, Math.min(100, Math.round(rawScore)));
+
+        const daysElapsed =
+          earliestMs < Infinity
+            ? Math.max(1, Math.floor((nowMs - earliestMs) / 86400000) + 1)
+            : 0;
+        const isOneMonthReady = daysElapsed >= 30 || clockInCount >= 20;
+
+        return {
+          emp,
+          clockInCount,
+          onTimeCount,
+          lateCount,
+          totalLateMinutes,
+          avgArrivalWib,
+          score,
+          daysElapsed,
+          isOneMonthReady,
+        };
+      })
+      .sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        if (a.totalLateMinutes !== b.totalLateMinutes) {
+          return a.totalLateMinutes - b.totalLateMinutes;
+        }
+        return a.emp.full_name.localeCompare(b.emp.full_name);
+      });
+  }, [staffList, allEntries, nowMs, todayStr]);
+
+  const mostDiligentEmployee = useMemo<EmployeeMonthlyMetric | null>(() => {
+    if (monthlyScoresRanking.length === 0) return null;
+    const neverLatePool = monthlyScoresRanking.filter(
+      (m) => m.clockInCount > 0 && m.totalLateMinutes === 0
+    );
+    if (neverLatePool.length > 0) {
+      return [...neverLatePool].sort(
+        (a, b) => b.clockInCount - a.clockInCount || b.score - a.score
+      )[0];
+    }
+    return monthlyScoresRanking[0];
+  }, [monthlyScoresRanking]);
+
+  const mostLazyEmployee = useMemo<EmployeeMonthlyMetric | null>(() => {
+    if (monthlyScoresRanking.length === 0) return null;
+    const latePool = monthlyScoresRanking.filter(
+      (m) => m.totalLateMinutes > 0 || m.lateCount > 0
+    );
+    if (latePool.length > 0) {
+      return [...latePool].sort(
+        (a, b) =>
+          b.totalLateMinutes - a.totalLateMinutes ||
+          b.lateCount - a.lateCount ||
+          a.score - b.score
+      )[0];
+    }
+    return [...monthlyScoresRanking].sort((a, b) => a.score - b.score)[0] || null;
+  }, [monthlyScoresRanking]);
+
   const attendanceGuard = useMemo(() => {
     if (!activeUser) {
       return {
@@ -2398,6 +2783,14 @@ export default function AbsensiMultiServerPage() {
         officeQrCode.trim().toUpperCase() ||
         "ABSENSI-KANTOR-MPI-BTG";
 
+      if (viaQrOnSelfieError && isKaryawanMode && !isQrModeActiveForActiveUser) {
+        notify(
+          "err",
+          "Mode QR Code untuk akun Anda sedang NONAKTIF. Silakan izin terlebih dahulu ke Admin untuk mengaktifkan absen QR Code saat error selfie."
+        );
+        return;
+      }
+
       if (enteredCode && enteredCode !== officeQrCode.trim().toUpperCase()) {
         notify(
           "err",
@@ -2412,7 +2805,7 @@ export default function AbsensiMultiServerPage() {
       if (!selfieDataToSend && !viaQrOnSelfieError) {
         notify(
           "err",
-          "Absensi wajib melalui foto selfie satu klik (atau gunakan QR Code saat terjadi error foto selfie)."
+          "Absensi wajib melalui foto selfie satu klik (atau gunakan QR Code yang telah diaktifkan Admin saat terjadi error foto selfie)."
         );
         return;
       }
@@ -2460,7 +2853,7 @@ export default function AbsensiMultiServerPage() {
       const latVal = gpsCoords?.lat ?? targetLocation.latitude;
       const lngVal = gpsCoords?.lng ?? targetLocation.longitude;
       const locStampNote = viaQrOnSelfieError
-        ? `Fallback QR Error Selfie • GPS ${latVal}, ${lngVal} (${
+        ? `QR Aktif (Error Selfie) • GPS ${latVal}, ${lngVal} (${
             geofence?.distance ?? 0
           }m)`
         : `TimeMark GPS ${latVal}, ${lngVal} (${geofence?.distance ?? 0}m)`;
@@ -2483,7 +2876,7 @@ export default function AbsensiMultiServerPage() {
         qr_code: effectiveQr,
         mode: selfieDataToSend
           ? "SELFIE 1-KLIK + GPS"
-          : "QR FALLBACK (ERROR SELFIE)",
+          : "QR AKTIF (ERROR SELFIE)",
         notes: lateInfo.isLate
           ? `${lateInfo.statusNote} • ${locStampNote}`
           : locStampNote,
@@ -2543,8 +2936,9 @@ export default function AbsensiMultiServerPage() {
       attendanceGuard,
       qrInput,
       officeQrCode,
-      capturedSelfie,
       isKaryawanMode,
+      isQrModeActiveForActiveUser,
+      capturedSelfie,
       gpsCoords,
       geofence,
       targetLocation,
@@ -2558,6 +2952,13 @@ export default function AbsensiMultiServerPage() {
   );
 
   const startScannerCamera = async (forAction?: "CLOCK_IN" | "CLOCK_OUT") => {
+    if (isKaryawanMode && !isQrModeActiveForActiveUser) {
+      notify(
+        "err",
+        "Mode QR Code NONAKTIF. Izin dulu ke Admin agar absen QR diaktifkan saat terjadi error selfie."
+      );
+      return;
+    }
     try {
       const targetAct = forAction || activeActionRef.current;
       setSelectedAction(targetAct);
@@ -2695,8 +3096,9 @@ export default function AbsensiMultiServerPage() {
       runFaceLoop();
     } catch {
       setSelfieCameraOn(false);
-      const errMsg =
-        "Kamera selfie gagal dibuka / izin kamera error. Gunakan QR Code untuk absen Masuk/Keluar.";
+      const errMsg = isQrModeActiveForActiveUser
+        ? "Kamera selfie gagal dibuka / error. Mode QR Code Anda AKTIF — silakan gunakan QR Code untuk absen Masuk/Keluar."
+        : "Kamera selfie gagal dibuka / error. Mode QR Code NONAKTIF — minta izin ke Admin untuk mengaktifkan absen QR Code.";
       setSelfieErrorOccurred(true);
       setSelfieErrorMessage(errMsg);
       setFaceStatus("no_face");
@@ -2708,8 +3110,9 @@ export default function AbsensiMultiServerPage() {
   const takeSelfiePhoto = async () => {
     const act = activeActionRef.current;
     if (!selfieVideoRef.current || !selfieCanvasRef.current) {
-      const errMsg =
-        "Kamera selfie tidak siap. Gunakan QR Code untuk absen Masuk/Keluar.";
+      const errMsg = isQrModeActiveForActiveUser
+        ? "Kamera selfie tidak siap. Gunakan QR Code untuk absen Masuk/Keluar."
+        : "Kamera selfie tidak siap. Mode QR Code NONAKTIF — minta izin ke Admin.";
       setSelfieErrorOccurred(true);
       setSelfieErrorMessage(errMsg);
       notify("err", errMsg);
@@ -2737,8 +3140,9 @@ export default function AbsensiMultiServerPage() {
     }
 
     if (FD && !detected) {
-      const errMsg =
-        "Wajah tidak terdeteksi / error foto selfie. Arahkan wajah atau pakai QR Code untuk absen.";
+      const errMsg = isQrModeActiveForActiveUser
+        ? "Wajah tidak terdeteksi / error foto selfie. Arahkan wajah atau pakai QR Code (AKTIF) untuk absen."
+        : "Wajah tidak terdeteksi / error foto selfie. Arahkan wajah atau izin ke Admin untuk mengaktifkan QR Code.";
       setFaceStatus("no_face");
       setFaceText(errMsg);
       setSelfieErrorOccurred(true);
@@ -2755,7 +3159,7 @@ export default function AbsensiMultiServerPage() {
     const ctx = c.getContext("2d");
     if (!ctx) {
       const errMsg =
-        "Gagal memproses foto selfie. Gunakan QR Code untuk absen Masuk/Keluar.";
+        "Gagal memproses foto selfie. Gunakan QR Code (jika diaktifkan Admin) untuk absen Masuk/Keluar.";
       setSelfieErrorOccurred(true);
       setSelfieErrorMessage(errMsg);
       notify("err", errMsg);
@@ -2842,6 +3246,13 @@ export default function AbsensiMultiServerPage() {
   const handleQrFallbackSubmit = (act: "CLOCK_IN" | "CLOCK_OUT") => {
     setSelectedAction(act);
     activeActionRef.current = act;
+    if (isKaryawanMode && !isQrModeActiveForActiveUser) {
+      notify(
+        "err",
+        "Mode QR Code untuk akun Anda sedang NONAKTIF. Silakan izin dulu ke Admin untuk mengaktifkan absen QR Code saat error foto selfie."
+      );
+      return;
+    }
     const codeClean = qrInput.trim().toUpperCase();
     if (!codeClean) {
       notify(
@@ -3680,6 +4091,11 @@ export default function AbsensiMultiServerPage() {
       shift_start_time:
         todayCode === "P/M" ? "P/M" : shiftCodeToStartTime(todayCode),
       weekly_schedule: wk,
+      qr_enabled: Boolean(
+        qrPerEmpMap[emp.emp_code.toUpperCase()] !== undefined
+          ? qrPerEmpMap[emp.emp_code.toUpperCase()]
+          : emp.qr_enabled
+      ),
     });
     if (empFormSectionRef.current) {
       empFormSectionRef.current.scrollIntoView({
@@ -3724,6 +4140,10 @@ export default function AbsensiMultiServerPage() {
     weeklyMap[cleanCode] = { ...cleanedWeekly };
     localStorage.setItem(WEEKLY_SCHED_KEY, JSON.stringify(weeklyMap));
 
+    const nextQrMap = { ...loadQrPerEmpMap(), [cleanCode]: Boolean(empForm.qr_enabled) };
+    setQrPerEmpMap(nextQrMap);
+    saveQrPerEmpMap(nextQrMap);
+
     const payload = {
       id: empForm.id || undefined,
       emp_code: cleanCode,
@@ -3733,6 +4153,7 @@ export default function AbsensiMultiServerPage() {
       pin_code: empForm.pin_code.trim() || "1234",
       shift_start_time: normalizeShiftTime(resolvedStartTime),
       weekly_schedule: { ...cleanedWeekly },
+      qr_enabled: Boolean(empForm.qr_enabled),
     };
 
     const matchedExisting = employees.some(
@@ -3763,12 +4184,13 @@ export default function AbsensiMultiServerPage() {
             },
           ],
       weeklyMap,
-      loadDeviceRegistry()
+      loadDeviceRegistry(),
+      nextQrMap
     );
 
     setEmployees(nextEmployeesList);
     persistWeeklySchedulesFromEmployees(nextEmployeesList);
-    broadcastLiveSync({ weeklySchedules: weeklyMap });
+    broadcastLiveSync({ weeklySchedules: weeklyMap, qrPerEmp: nextQrMap });
 
     try {
       const rawCache = localStorage.getItem(CACHE_KEY);
@@ -3810,6 +4232,7 @@ export default function AbsensiMultiServerPage() {
               pin_code: "1001",
               shift_start_time: "07.00",
               weekly_schedule: buildDefaultWeeklySchedule("P"),
+              qr_enabled: false,
             });
             void runGeminiServerGuardAndSync({
               silent: true,
@@ -3837,6 +4260,7 @@ export default function AbsensiMultiServerPage() {
       pin_code: "1001",
       shift_start_time: "07.00",
       weekly_schedule: buildDefaultWeeklySchedule("P"),
+      qr_enabled: false,
     });
     notify(
       "ok",
@@ -4211,6 +4635,8 @@ export default function AbsensiMultiServerPage() {
     );
   }
 
+  const qrBannerKey = `${activeUser?.emp_code || ""}__${isQrModeActiveForActiveUser}__${activeUserQrNotification}`;
+
   return (
     <div className="min-h-screen bg-[#ECEFF4] text-slate-900 p-2.5 sm:p-4">
       <div className="max-w-md mx-auto space-y-3.5">
@@ -4225,30 +4651,6 @@ export default function AbsensiMultiServerPage() {
             }`}
           >
             {toast.text}
-          </div>
-        )}
-
-        {latestLateAlertToday && (
-          <div className="p-3.5 rounded-2xl bg-rose-600 text-white shadow-md border-2 border-rose-200 space-y-1">
-            <div className="text-[10px] font-extrabold uppercase tracking-wider text-rose-100">
-              Notifikasi Keterlambatan (&gt; 5 Menit) • Shift{" "}
-              {latestLateAlertToday.shiftLabel}
-            </div>
-            <div className="text-base sm:text-lg font-black leading-tight">
-              {latestLateAlertToday.employeeName} — Terlambat{" "}
-              {latestLateAlertToday.lateMinutes} Menit (Scan{" "}
-              {latestLateAlertToday.punchedTime} WIB)
-            </div>
-            <div className="text-[11px] text-rose-100">
-              {latestLateAlertToday.statusNote}
-            </div>
-            <button
-              type="button"
-              onClick={() => setDismissedLateUuid(latestLateAlertToday.uuid)}
-              className="text-[10px] font-bold underline text-rose-100 pt-0.5"
-            >
-              Tutup Pemberitahuan
-            </button>
           </div>
         )}
 
@@ -4379,6 +4781,153 @@ export default function AbsensiMultiServerPage() {
             )}
           </div>
         </header>
+
+        <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-indigo-600 border border-slate-200/80 shadow-sm space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-extrabold text-slate-800">
+                Nilai Skor Bulanan Per Karyawan (Evaluasi 1 Bulan • Absen Masuk)
+              </h2>
+              <p className="text-[10px] text-slate-500">
+                Dihitung dari menit/waktu absen masuk (toleransi 5 menit) &amp;
+                ditampilkan di dasbor atas.
+              </p>
+            </div>
+            <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold uppercase shrink-0">
+              SKOR 1 BULAN
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 space-y-0.5">
+              <div className="text-[9px] font-extrabold uppercase text-emerald-800">
+                Paling Rajin (Tidak Pernah Telat)
+              </div>
+              <div className="text-xs font-extrabold text-slate-900 truncate">
+                {mostDiligentEmployee
+                  ? mostDiligentEmployee.emp.full_name
+                  : "-"}
+              </div>
+              <div className="text-[10px] font-mono text-emerald-700 font-bold">
+                {mostDiligentEmployee
+                  ? `Skor ${mostDiligentEmployee.score}/100 • Telat ${mostDiligentEmployee.totalLateMinutes}m • Avg ${mostDiligentEmployee.avgArrivalWib}`
+                  : "-"}
+              </div>
+            </div>
+
+            <div className="p-2 rounded-xl bg-rose-50 border border-rose-200 space-y-0.5">
+              <div className="text-[9px] font-extrabold uppercase text-rose-800">
+                Paling Malas (Akumulasi Menit Telat)
+              </div>
+              <div className="text-xs font-extrabold text-slate-900 truncate">
+                {mostLazyEmployee ? mostLazyEmployee.emp.full_name : "-"}
+              </div>
+              <div className="text-[10px] font-mono text-rose-700 font-bold">
+                {mostLazyEmployee
+                  ? `Skor ${mostLazyEmployee.score}/100 • Telat ${mostLazyEmployee.totalLateMinutes}m (${mostLazyEmployee.lateCount}x) • Avg ${mostLazyEmployee.avgArrivalWib}`
+                  : "-"}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1 max-h-44 overflow-y-auto">
+            {monthlyScoresRanking.map((row, idx) => {
+              const isCurrentStaff =
+                activeUser &&
+                row.emp.emp_code.toUpperCase() ===
+                  activeUser.emp_code.toUpperCase();
+              return (
+                <div
+                  key={row.emp.emp_code}
+                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[10px] ${
+                    isCurrentStaff
+                      ? "bg-blue-50 border-blue-300"
+                      : "bg-slate-50 border-slate-200"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <span className="font-black text-slate-700 mr-1.5">
+                      #{idx + 1}
+                    </span>
+                    <span className="font-extrabold text-slate-900">
+                      {row.emp.full_name}
+                    </span>
+                    <span className="ml-1.5 text-[9px] text-slate-500 font-mono">
+                      ({row.isOneMonthReady ? "1 Bulan" : `${row.daysElapsed}h`} •
+                      Masuk {row.clockInCount}x • Avg {row.avgArrivalWib} •
+                      Telat {row.totalLateMinutes}m)
+                    </span>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded font-black text-[10px] shrink-0 ${
+                      row.score >= 90
+                        ? "bg-emerald-100 text-emerald-800"
+                        : row.score >= 70
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-rose-100 text-rose-800"
+                    }`}
+                  >
+                    {row.score}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {isKaryawanMode &&
+          dismissedQrBannerKey !== qrBannerKey &&
+          (activeUserQrNotification || !isQrModeActiveForActiveUser) && (
+            <div
+              className={`p-3 rounded-2xl border space-y-1 shadow-sm ${
+                isQrModeActiveForActiveUser
+                  ? "bg-emerald-50 border-emerald-300 text-emerald-950"
+                  : "bg-amber-50 border-amber-300 text-amber-950"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-extrabold uppercase">
+                  Notifikasi Mode QR Code Karyawan:{" "}
+                  {isQrModeActiveForActiveUser ? "AKTIF" : "NONAKTIF"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDismissedQrBannerKey(qrBannerKey)}
+                  className="text-[10px] font-bold underline"
+                >
+                  Tutup
+                </button>
+              </div>
+              <div className="text-[11px] font-semibold">
+                {activeUserQrNotification ||
+                  "Mode absen QR Code untuk akun Anda sedang NONAKTIF. Jika terjadi error pada absen foto selfie, silakan izin terlebih dahulu kepada Admin untuk mengaktifkan mode QR Code."}
+              </div>
+            </div>
+          )}
+
+        {latestLateAlertToday && (
+          <div className="p-3.5 rounded-2xl bg-rose-600 text-white shadow-md border-2 border-rose-200 space-y-1">
+            <div className="text-[10px] font-extrabold uppercase tracking-wider text-rose-100">
+              Notifikasi Keterlambatan (&gt; 5 Menit) • Shift{" "}
+              {latestLateAlertToday.shiftLabel}
+            </div>
+            <div className="text-base sm:text-lg font-black leading-tight">
+              {latestLateAlertToday.employeeName} — Terlambat{" "}
+              {latestLateAlertToday.lateMinutes} Menit (Scan{" "}
+              {latestLateAlertToday.punchedTime} WIB)
+            </div>
+            <div className="text-[11px] text-rose-100">
+              {latestLateAlertToday.statusNote}
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissedLateUuid(latestLateAlertToday.uuid)}
+              className="text-[10px] font-bold underline text-rose-100 pt-0.5"
+            >
+              Tutup Pemberitahuan
+            </button>
+          </div>
+        )}
 
         <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-indigo-600 border border-slate-200/80 shadow-sm space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -4923,21 +5472,43 @@ export default function AbsensiMultiServerPage() {
         )}
 
         <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-emerald-600 border border-slate-200/80 shadow-sm space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-xs font-extrabold text-slate-800">
               1. Absen Masuk &amp; Keluar Satu Klik Foto Selfie (QR Cadangan Error)
             </h2>
-            <span className="text-[10px] font-bold text-slate-500">
+            <span className="text-[10px] font-bold text-slate-500 shrink-0">
               Shift: {activeUserTodayShift.code} (
               {activeUserTodayShift.rangeLabel})
             </span>
           </div>
 
-          <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[10px] text-slate-600">
-            Klik <b>Absen Masuk</b> atau <b>Absen Keluar</b> untuk foto selfie
-            langsung (otomatis terkirim tanpa tombol kirim terpisah). Jika
-            terjadi error foto selfie, gunakan <b>QR Code</b> untuk absen
-            Masuk/Keluar. Toleransi keterlambatan: <b>5 menit</b>.
+          <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[10px] text-slate-600 space-y-1">
+            <div>
+              Klik <b>Absen Masuk</b> atau <b>Absen Keluar</b> untuk foto selfie
+              langsung (otomatis terkirim tanpa tombol kirim terpisah).
+              Toleransi keterlambatan: <b>5 menit</b>.
+            </div>
+            <div className="flex items-center justify-between pt-0.5 border-t border-slate-200/80">
+              <span className="font-bold text-slate-800">
+                Status Mode QR Karyawan:
+              </span>
+              <span
+                className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
+                  isQrModeActiveForActiveUser
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-rose-100 text-rose-800"
+                }`}
+              >
+                {isQrModeActiveForActiveUser ? "AKTIF" : "NONAKTIF"}
+              </span>
+            </div>
+            {!isQrModeActiveForActiveUser && (
+              <div className="text-[9.5px] text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1 font-semibold">
+                Pemberitahuan: Mode QR Code sedang NONAKTIF. Jika terjadi error
+                pada absen foto selfie, izin dulu ke Admin agar mode QR Code
+                diaktifkan.
+              </div>
+            )}
           </div>
 
           {(attendanceGuard.hasClockInToday ||
@@ -5052,56 +5623,73 @@ export default function AbsensiMultiServerPage() {
               <span className="text-[10px] font-extrabold text-amber-950">
                 QR Code Absen Masuk / Keluar (Saat Error Foto Selfie)
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[9px] font-extrabold">
-                {selfieErrorOccurred ? "ERROR SELFIE AKTIF" : "CADANGAN ERROR"}
+              <span
+                className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
+                  isQrModeActiveForActiveUser
+                    ? "bg-emerald-200 text-emerald-900"
+                    : "bg-rose-200 text-rose-900"
+                }`}
+              >
+                {isQrModeActiveForActiveUser ? "AKTIF" : "NONAKTIF"}
               </span>
             </div>
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                placeholder="Scan / ketik kode QR kantor saat error selfie..."
-                value={qrInput}
-                onChange={(e) => setQrInput(e.target.value)}
-                className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs uppercase"
-              />
-              <button
-                type="button"
-                onClick={() =>
-                  qrCameraOn
-                    ? stopQrCam()
-                    : void startScannerCamera(selectedAction)
-                }
-                className="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0"
-              >
-                {qrCameraOn ? "Stop" : "Scan QR"}
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                disabled={isActionLocked("CLOCK_IN")}
-                onClick={() => handleQrFallbackSubmit("CLOCK_IN")}
-                className={`py-2 rounded-lg text-[11px] font-extrabold ${
-                  isActionLocked("CLOCK_IN")
-                    ? "bg-slate-200 text-slate-400 cursor-not-allowed"
-                    : "bg-emerald-700 hover:bg-emerald-800 text-white"
-                }`}
-              >
-                Absen Masuk via QR
-              </button>
-              <button
-                type="button"
-                disabled={isActionLocked("CLOCK_OUT")}
-                onClick={() => handleQrFallbackSubmit("CLOCK_OUT")}
-                className={`py-2 rounded-lg text-[11px] font-extrabold ${
-                  isActionLocked("CLOCK_OUT")
-                    ? "bg-slate-200 text-slate-400 cursor-not-allowed"
-                    : "bg-rose-700 hover:bg-rose-800 text-white"
-                }`}
-              >
-                Absen Keluar via QR
-              </button>
-            </div>
+
+            {!isQrModeActiveForActiveUser ? (
+              <div className="p-2 rounded-lg bg-white border border-rose-200 text-[10px] text-rose-800 font-semibold">
+                Mode QR Code untuk <b>{activeUser?.full_name}</b> sedang{" "}
+                <b>NONAKTIF</b>. Silakan izin dulu ke Admin agar mode QR Code
+                diaktifkan saat terjadi error foto selfie.
+              </div>
+            ) : (
+              <>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    placeholder="Scan / ketik kode QR kantor saat error selfie..."
+                    value={qrInput}
+                    onChange={(e) => setQrInput(e.target.value)}
+                    className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs uppercase"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      qrCameraOn
+                        ? stopQrCam()
+                        : void startScannerCamera(selectedAction)
+                    }
+                    className="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0"
+                  >
+                    {qrCameraOn ? "Stop" : "Scan QR"}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isActionLocked("CLOCK_IN")}
+                    onClick={() => handleQrFallbackSubmit("CLOCK_IN")}
+                    className={`py-2 rounded-lg text-[11px] font-extrabold ${
+                      isActionLocked("CLOCK_IN")
+                        ? "bg-slate-200 text-slate-400 cursor-not-allowed"
+                        : "bg-emerald-700 hover:bg-emerald-800 text-white"
+                    }`}
+                  >
+                    Absen Masuk via QR
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isActionLocked("CLOCK_OUT")}
+                    onClick={() => handleQrFallbackSubmit("CLOCK_OUT")}
+                    className={`py-2 rounded-lg text-[11px] font-extrabold ${
+                      isActionLocked("CLOCK_OUT")
+                        ? "bg-slate-200 text-slate-400 cursor-not-allowed"
+                        : "bg-rose-700 hover:bg-rose-800 text-white"
+                    }`}
+                  >
+                    Absen Keluar via QR
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
           <video
@@ -5535,7 +6123,7 @@ export default function AbsensiMultiServerPage() {
                 >
                   <div className="flex items-center justify-between">
                     <h2 className="text-xs font-extrabold text-slate-800">
-                      4. Kelola Akun, PIN &amp; Jadwal Mingguan Karyawan
+                      4. Kelola Akun, PIN, Mode QR &amp; Jadwal Karyawan
                     </h2>
                     <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 text-[9px] font-extrabold uppercase">
                       KHUSUS ADMIN
@@ -5592,6 +6180,28 @@ export default function AbsensiMultiServerPage() {
                         </option>
                       ))}
                     </select>
+                  </div>
+
+                  <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-[10px]">
+                    <span className="font-bold text-slate-700">
+                      Mode Absen QR Saat Error Selfie:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEmpForm({
+                          ...empForm,
+                          qr_enabled: !empForm.qr_enabled,
+                        })
+                      }
+                      className={`px-2.5 py-1 rounded font-extrabold ${
+                        empForm.qr_enabled
+                          ? "bg-emerald-600 text-white"
+                          : "bg-slate-300 text-slate-800"
+                      }`}
+                    >
+                      {empForm.qr_enabled ? "AKTIF" : "NONAKTIF"}
+                    </button>
                   </div>
 
                   <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
@@ -5670,6 +6280,7 @@ export default function AbsensiMultiServerPage() {
                             pin_code: "1001",
                             shift_start_time: "07.00",
                             weekly_schedule: buildDefaultWeeklySchedule("P"),
+                            qr_enabled: false,
                           })
                         }
                         className="px-3 py-2 rounded-lg bg-slate-200 text-slate-700 text-xs font-bold"
@@ -5679,16 +6290,22 @@ export default function AbsensiMultiServerPage() {
                     )}
                   </div>
 
-                  <div className="space-y-1.5 pt-1 max-h-60 overflow-y-auto">
+                  <div className="space-y-1.5 pt-1 max-h-72 overflow-y-auto">
                     {staffList.map((emp) => {
+                      const codeUpper = emp.emp_code.toUpperCase();
                       const wk = sanitizeWeeklySchedule(
                         emp.weekly_schedule,
                         shiftTimeToCode(emp.shift_start_time)
                       );
+                      const qrActiveForRow =
+                        qrPerEmpMap[codeUpper] !== undefined
+                          ? Boolean(qrPerEmpMap[codeUpper])
+                          : Boolean(emp.qr_enabled);
+
                       return (
                         <div
                           key={emp.id}
-                          className="p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1"
+                          className="p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5"
                         >
                           <div className="flex items-center justify-between gap-2 text-xs">
                             <div className="truncate">
@@ -5711,6 +6328,49 @@ export default function AbsensiMultiServerPage() {
                                 className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold"
                               >
                                 Hapus
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 bg-white px-2 py-1 rounded border border-slate-200 text-[10px]">
+                            <span className="font-semibold text-slate-700">
+                              Mode QR Error Selfie:{" "}
+                              <strong
+                                className={
+                                  qrActiveForRow
+                                    ? "text-emerald-700"
+                                    : "text-rose-700"
+                                }
+                              >
+                                {qrActiveForRow ? "AKTIF" : "NONAKTIF"}
+                              </strong>
+                            </span>
+                            <div className="flex gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void setEmployeeQrModeByAdmin(emp, true)
+                                }
+                                className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
+                                  qrActiveForRow
+                                    ? "bg-emerald-600 text-white"
+                                    : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                                }`}
+                              >
+                                Aktif
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void setEmployeeQrModeByAdmin(emp, false)
+                                }
+                                className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
+                                  !qrActiveForRow
+                                    ? "bg-rose-600 text-white"
+                                    : "bg-rose-100 text-rose-800 hover:bg-rose-200"
+                                }`}
+                              >
+                                Nonaktif
                               </button>
                             </div>
                           </div>
@@ -5827,16 +6487,16 @@ export default function AbsensiMultiServerPage() {
                     <img
                       src={qrUrl}
                       alt="QR Kantor"
-                      className="w-24 h-24 rounded-lg border border-slate-200 p-1 bg-white shrink-0"
+                      className="w-24 h-24 rounded-lg border border-slate-200 bg-white p-1"
                     />
-                    <div className="space-y-1.5">
-                      <div className="text-[11px] font-bold text-slate-700">
-                        Kode: {officeQrCode}
+                    <div className="space-y-1.5 text-[11px] text-slate-600">
+                      <div className="font-mono font-bold text-slate-800">
+                        {officeQrCode}
                       </div>
                       <a
                         href={qrUrl}
                         download={`QR_${officeQrCode}.png`}
-                        className="inline-block px-3 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-bold"
+                        className="inline-block px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
                       >
                         Unduh Gambar QR
                       </a>
