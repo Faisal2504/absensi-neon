@@ -243,7 +243,13 @@ function normalizeShiftCodeToken(raw: unknown): ShiftCode | null {
     .trim()
     .toUpperCase()
     .replace(/\s+/g, "");
-  if (s === "P/M" || s === "PM" || s === "PAGIMALAM" || s === "PAGI&MALAM") {
+  if (
+    s === "P/M" ||
+    s === "PM" ||
+    s === "PAGIMALAM" ||
+    s === "PAGI&MALAM" ||
+    s === "PAGI/MALAM"
+  ) {
     return "P/M";
   }
   if (s === "OFF" || s === "LIBUR") return "OFF";
@@ -251,10 +257,6 @@ function normalizeShiftCodeToken(raw: unknown): ShiftCode | null {
   if (s === "S" || s === "SIANG") return "S";
   if (s === "M" || s === "MALAM") return "M";
   return null;
-}
-
-function isValidShiftCode(val: string): val is ShiftCode {
-  return normalizeShiftCodeToken(val) !== null;
 }
 
 function buildPhotoAuthSeal(params: {
@@ -478,6 +480,28 @@ function sanitizeWeeklySchedule(
   return base;
 }
 
+function mergeWeeklyPreservingPM(
+  primary: unknown,
+  secondary: unknown,
+  fallbackCode: ShiftCode = "P"
+): WeeklyScheduleMap {
+  const pMap = sanitizeWeeklySchedule(primary, fallbackCode);
+  const sMap = sanitizeWeeklySchedule(secondary, fallbackCode);
+  const merged = buildDefaultWeeklySchedule(fallbackCode);
+  DAYS_OF_WEEK.forEach((day) => {
+    if (pMap[day] === "P/M" || sMap[day] === "P/M") {
+      merged[day] = "P/M";
+    } else if (primary && typeof primary === "object" && (primary as Record<string, unknown>)[day] !== undefined) {
+      merged[day] = pMap[day];
+    } else if (secondary && typeof secondary === "object" && (secondary as Record<string, unknown>)[day] !== undefined) {
+      merged[day] = sMap[day];
+    } else {
+      merged[day] = pMap[day];
+    }
+  });
+  return merged;
+}
+
 function shiftTimeToCode(raw?: string | null): ShiftCode {
   const token = normalizeShiftCodeToken(raw);
   if (token) return token;
@@ -659,8 +683,9 @@ function ensureLockedEmployees(
   const normalized: Employee[] = list.map((e) => {
     const empCodeClean = String(e.emp_code || "").trim().toUpperCase();
     const defCode = shiftTimeToCode(e.shift_start_time);
-    const resolvedSchedule = sanitizeWeeklySchedule(
-      e.weekly_schedule || weeklyMap[empCodeClean],
+    const resolvedSchedule = mergeWeeklyPreservingPM(
+      e.weekly_schedule,
+      weeklyMap[empCodeClean],
       defCode
     );
     return {
@@ -684,8 +709,9 @@ function ensureLockedEmployees(
         ...seed,
         id: seed?.id || 100 + idx,
         emp_code: lockedCode,
-        weekly_schedule: sanitizeWeeklySchedule(
-          weeklyMap[lockedCode] || seed?.weekly_schedule,
+        weekly_schedule: mergeWeeklyPreservingPM(
+          seed?.weekly_schedule,
+          weeklyMap[lockedCode],
           defCode
         ),
         last_device: devReg[lockedCode] || null,
@@ -1098,11 +1124,11 @@ function renderDepartureBoardPosterDataUrl(
         p.emp_code.toUpperCase() === emp.emp_code.toUpperCase() ||
         p.full_name.toLowerCase() === emp.full_name.toLowerCase()
     );
-    const wk: WeeklyScheduleMap = {
-      ...(emp.weekly_schedule ||
-        buildDefaultWeeklySchedule(shiftTimeToCode(emp.shift_start_time))),
-      ...(matchedParsed?.weekly || {}),
-    };
+    const wk: WeeklyScheduleMap = mergeWeeklyPreservingPM(
+      emp.weekly_schedule,
+      matchedParsed?.weekly,
+      shiftTimeToCode(emp.shift_start_time)
+    );
 
     DAYS_OF_WEEK.forEach((day, dIdx) => {
       const code: ShiftCode = wk[day] || "P";
@@ -1187,7 +1213,11 @@ function persistWeeklySchedulesFromEmployees(list: Employee[]) {
       const code = String(emp.emp_code || "").trim().toUpperCase();
       if (!code) return;
       const defCode = shiftTimeToCode(emp.shift_start_time);
-      currentMap[code] = sanitizeWeeklySchedule(emp.weekly_schedule, defCode);
+      currentMap[code] = mergeWeeklyPreservingPM(
+        emp.weekly_schedule,
+        currentMap[code],
+        defCode
+      );
     });
     localStorage.setItem(WEEKLY_SCHED_KEY, JSON.stringify(currentMap));
   } catch {
@@ -1256,8 +1286,9 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
   ).map((emp) => {
     const codeUpper = emp.emp_code.toUpperCase();
     const defCode = shiftTimeToCode(emp.shift_start_time);
-    let wk = sanitizeWeeklySchedule(
-      emp.weekly_schedule || weeklyMap[codeUpper],
+    let wk = mergeWeeklyPreservingPM(
+      emp.weekly_schedule,
+      weeklyMap[codeUpper],
       defCode
     );
 
@@ -1270,16 +1301,11 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
     if (posterMatch) {
       matchedCount++;
       if (posterMatch.weekly && Object.keys(posterMatch.weekly).length > 0) {
-        wk = sanitizeWeeklySchedule(
-          { ...wk, ...posterMatch.weekly },
+        wk = mergeWeeklyPreservingPM(
+          posterMatch.weekly,
+          wk,
           posterMatch.shift_code
         );
-      } else {
-        const nextFromPoster: WeeklyScheduleMap = { ...wk };
-        DAYS_OF_WEEK.forEach((d) => {
-          if (d !== "Minggu") nextFromPoster[d] = posterMatch.shift_code;
-        });
-        wk = nextFromPoster;
       }
     }
 
@@ -1292,15 +1318,13 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
       matchedCount++;
     }
 
-    const mondayCode = wk.Senin || defCode;
-    const syncedShiftStart = shiftCodeToStartTime(mondayCode);
     weeklyMap[codeUpper] = wk;
 
     return {
       ...emp,
       emp_code: codeUpper,
       pin_code: String(emp.pin_code || "1001").trim(),
-      shift_start_time: syncedShiftStart,
+      shift_start_time: normalizeShiftTime(emp.shift_start_time),
       weekly_schedule: wk,
     };
   });
@@ -1628,6 +1652,7 @@ export default function AbsensiMultiServerPage() {
   const employeesRef = useRef<Employee[]>(boot.employees);
   const entriesRef = useRef<TimeEntry[]>(boot.entries);
   const posterRef = useRef<UploadedSchedulePoster | null>(boot.schedulePoster);
+  const manualWeeklyLockRef = useRef<Record<string, WeeklyScheduleMap>>({});
 
   useEffect(() => {
     posterClearedRef.current = posterCleared;
@@ -1933,8 +1958,10 @@ export default function AbsensiMultiServerPage() {
       if (data.weeklySchedules && typeof data.weeklySchedules === "object") {
         Object.entries(data.weeklySchedules as Record<string, unknown>).forEach(
           ([code, sched]) => {
-            weeklyMap[String(code).trim().toUpperCase()] = sanitizeWeeklySchedule(
-              sched,
+            const cleanCode = String(code).trim().toUpperCase();
+            weeklyMap[cleanCode] = mergeWeeklyPreservingPM(
+              manualWeeklyLockRef.current[cleanCode],
+              mergeWeeklyPreservingPM(sched, weeklyMap[cleanCode], "P"),
               "P"
             );
           }
@@ -1965,11 +1992,19 @@ export default function AbsensiMultiServerPage() {
                 const defCode = shiftTimeToCode(
                   e.shift_start_time || prevMatch?.shift_start_time
                 );
-                const serverSchedule = e.weekly_schedule
-                  ? sanitizeWeeklySchedule(e.weekly_schedule, defCode)
-                  : weeklyMap[codeUpper]
-                  ? sanitizeWeeklySchedule(weeklyMap[codeUpper], defCode)
-                  : sanitizeWeeklySchedule(prevMatch?.weekly_schedule, defCode);
+                const serverSchedule = mergeWeeklyPreservingPM(
+                  manualWeeklyLockRef.current[codeUpper],
+                  mergeWeeklyPreservingPM(
+                    e.weekly_schedule,
+                    mergeWeeklyPreservingPM(
+                      weeklyMap[codeUpper],
+                      prevMatch?.weekly_schedule,
+                      defCode
+                    ),
+                    defCode
+                  ),
+                  defCode
+                );
 
                 weeklyMap[codeUpper] = serverSchedule;
                 return {
@@ -1978,15 +2013,33 @@ export default function AbsensiMultiServerPage() {
                   pin_code: String(
                     e.pin_code || prevMatch?.pin_code || "1001"
                   ).trim(),
-                  shift_start_time:
+                  shift_start_time: normalizeShiftTime(
                     e.shift_start_time ||
-                    prevMatch?.shift_start_time ||
-                    shiftCodeToStartTime(serverSchedule.Senin || "P"),
+                      prevMatch?.shift_start_time ||
+                      shiftCodeToStartTime(serverSchedule.Senin || "P")
+                  ),
                   weekly_schedule: serverSchedule,
                   last_device: e.last_device || prevMatch?.last_device,
                 };
               })
-            : prevEmps;
+            : prevEmps.map((pe) => {
+                const codeUpper = pe.emp_code.toUpperCase();
+                const defCode = shiftTimeToCode(pe.shift_start_time);
+                const mergedWk = mergeWeeklyPreservingPM(
+                  manualWeeklyLockRef.current[codeUpper],
+                  mergeWeeklyPreservingPM(
+                    pe.weekly_schedule,
+                    weeklyMap[codeUpper],
+                    defCode
+                  ),
+                  defCode
+                );
+                weeklyMap[codeUpper] = mergedWk;
+                return {
+                  ...pe,
+                  weekly_schedule: mergedWk,
+                };
+              });
 
         localStorage.setItem(WEEKLY_SCHED_KEY, JSON.stringify(weeklyMap));
         const nextEmps = ensureLockedEmployees(baseList, weeklyMap, devReg);
@@ -3345,17 +3398,16 @@ export default function AbsensiMultiServerPage() {
             r.full_name.toLowerCase() === emp.full_name.toLowerCase()
         );
         if (!match) return emp;
-        const nextWeekly: WeeklyScheduleMap = sanitizeWeeklySchedule(
-          {
-            ...(emp.weekly_schedule ||
-              buildDefaultWeeklySchedule(match.shift_code)),
-            ...(match.weekly || {}),
-          },
+        const nextWeekly: WeeklyScheduleMap = mergeWeeklyPreservingPM(
+          match.weekly,
+          emp.weekly_schedule || buildDefaultWeeklySchedule(match.shift_code),
           match.shift_code
         );
         if (!match.weekly) {
           DAYS_OF_WEEK.forEach((d) => {
-            if (d !== "Minggu") nextWeekly[d] = match.shift_code;
+            if (d !== "Minggu" && nextWeekly[d] !== "P/M") {
+              nextWeekly[d] = match.shift_code;
+            }
           });
         }
         weeklyMap[emp.emp_code.toUpperCase()] = nextWeekly;
@@ -3818,7 +3870,11 @@ export default function AbsensiMultiServerPage() {
 
   const beginEditEmployeeCard = (emp: Employee) => {
     const defCode = shiftTimeToCode(emp.shift_start_time);
-    const wk = sanitizeWeeklySchedule(emp.weekly_schedule, defCode);
+    const wk = mergeWeeklyPreservingPM(
+      emp.weekly_schedule,
+      manualWeeklyLockRef.current[emp.emp_code.toUpperCase()],
+      defCode
+    );
     const todayCode = wk[getJakartaDayKey(syncedIsoNow)] || wk.Senin || defCode;
     setEmpForm({
       id: emp.id,
@@ -3857,17 +3913,21 @@ export default function AbsensiMultiServerPage() {
       empForm.weekly_schedule,
       shiftTimeToCode(empForm.shift_start_time)
     );
+    const hasAnyPM = DAYS_OF_WEEK.some((d) => cleanedWeekly[d] === "P/M");
     const todayCode =
       cleanedWeekly[getJakartaDayKey(syncedIsoNow)] ||
       cleanedWeekly.Senin ||
       "P";
     const resolvedStartTime =
-      todayCode === "P/M" || empForm.shift_start_time === "P/M"
+      hasAnyPM ||
+      todayCode === "P/M" ||
+      empForm.shift_start_time === "P/M"
         ? "P/M"
         : empForm.shift_start_time || shiftCodeToStartTime(todayCode);
 
+    manualWeeklyLockRef.current[cleanCode] = { ...cleanedWeekly };
     const weeklyMap = loadWeeklySchedulesMap();
-    weeklyMap[cleanCode] = cleanedWeekly;
+    weeklyMap[cleanCode] = { ...cleanedWeekly };
     localStorage.setItem(WEEKLY_SCHED_KEY, JSON.stringify(weeklyMap));
 
     const payload = {
@@ -3878,7 +3938,7 @@ export default function AbsensiMultiServerPage() {
       department: empForm.department.trim() || "Security Dormitory Batang",
       pin_code: empForm.pin_code.trim() || "1234",
       shift_start_time: normalizeShiftTime(resolvedStartTime),
-      weekly_schedule: cleanedWeekly,
+      weekly_schedule: { ...cleanedWeekly },
     };
 
     const matchedExisting = employees.some(
@@ -3892,7 +3952,12 @@ export default function AbsensiMultiServerPage() {
         ? employees.map((e) =>
             (empForm.id && Number(e.id) === Number(empForm.id)) ||
             e.emp_code.toUpperCase() === cleanCode
-              ? { ...e, ...payload, id: e.id, weekly_schedule: cleanedWeekly }
+              ? {
+                  ...e,
+                  ...payload,
+                  id: e.id,
+                  weekly_schedule: { ...cleanedWeekly },
+                }
               : e
           )
         : [
@@ -3900,7 +3965,7 @@ export default function AbsensiMultiServerPage() {
             {
               ...payload,
               id: Date.now(),
-              weekly_schedule: cleanedWeekly,
+              weekly_schedule: { ...cleanedWeekly },
             },
           ],
       weeklyMap,
@@ -5821,8 +5886,10 @@ export default function AbsensiMultiServerPage() {
                                   ...empForm,
                                   weekly_schedule: nextWk,
                                   shift_start_time:
-                                    day === getJakartaDayKey(syncedIsoNow) ||
-                                    day === "Senin"
+                                    nextCode === "P/M"
+                                      ? "P/M"
+                                      : day === getJakartaDayKey(syncedIsoNow) ||
+                                        day === "Senin"
                                       ? shiftCodeToStartTime(nextCode)
                                       : empForm.shift_start_time,
                                 });
