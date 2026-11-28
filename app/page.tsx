@@ -491,9 +491,17 @@ function mergeWeeklyPreservingPM(
   DAYS_OF_WEEK.forEach((day) => {
     if (pMap[day] === "P/M" || sMap[day] === "P/M") {
       merged[day] = "P/M";
-    } else if (primary && typeof primary === "object" && (primary as Record<string, unknown>)[day] !== undefined) {
+    } else if (
+      primary &&
+      typeof primary === "object" &&
+      (primary as Record<string, unknown>)[day] !== undefined
+    ) {
       merged[day] = pMap[day];
-    } else if (secondary && typeof secondary === "object" && (secondary as Record<string, unknown>)[day] !== undefined) {
+    } else if (
+      secondary &&
+      typeof secondary === "object" &&
+      (secondary as Record<string, unknown>)[day] !== undefined
+    ) {
       merged[day] = sMap[day];
     } else {
       merged[day] = pMap[day];
@@ -528,12 +536,6 @@ function shiftTimeToCode(raw?: string | null): ShiftCode {
 function shiftCodeToStartTime(code: ShiftCode): string {
   if (code === "P/M") return "P/M";
   return SHIFT_PRESETS[code]?.start || "07.00";
-}
-
-function shiftCodeToLabel(code: ShiftCode): string {
-  if (code === "OFF") return "OFF (Libur)";
-  const p = SHIFT_PRESETS[code];
-  return `( ${code} ) ${p.name} • ${p.rangeLabel}`;
 }
 
 function normalizeShiftTime(raw?: string | null): string {
@@ -934,236 +936,6 @@ function haversineMeters(
   return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
-function extractLinesFromPdfBytes(bytes: Uint8Array): string[] {
-  const raw = new TextDecoder("latin1").decode(bytes);
-  const lines: string[] = [];
-
-  const parenMatches = raw.match(/\(([^()\\]{1,180})\)/g) || [];
-  for (const m of parenMatches) {
-    const cleaned = m
-      .slice(1, -1)
-      .replace(/\\([()\\])/g, "$1")
-      .replace(/[^\x20-\x7E]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (cleaned.length >= 2 && /[a-zA-Z]{2,}/.test(cleaned)) {
-      lines.push(cleaned);
-    }
-  }
-
-  return lines;
-}
-
-function detectShiftCodeFromText(text: string): ShiftCode {
-  const upper = text.toUpperCase();
-  const lower = text.toLowerCase();
-
-  if (/\bOFF\b/.test(upper) || lower.includes("libur") || lower.includes("off")) {
-    return "OFF";
-  }
-  if (
-    /\bP\/M\b/.test(upper) ||
-    (lower.includes("pagi") && lower.includes("malam"))
-  ) {
-    return "P/M";
-  }
-  if (
-    /\bM\b/.test(upper) ||
-    lower.includes("malam") ||
-    text.includes("23.00") ||
-    text.includes("23:00")
-  ) {
-    return "M";
-  }
-  if (
-    /\bS\b/.test(upper) ||
-    lower.includes("siang") ||
-    text.includes("15.00") ||
-    text.includes("15:00")
-  ) {
-    return "S";
-  }
-  return "P";
-}
-
-function parseScheduleLines(
-  lines: string[],
-  knownEmployees: Employee[]
-): ParsedScheduleItem[] {
-  const parsed: ParsedScheduleItem[] = [];
-  const staffCandidates = knownEmployees.filter((e) => e.role === "STAFF");
-  const joinedText = lines.join(" \n ");
-
-  for (const emp of staffCandidates) {
-    const codeUpper = emp.emp_code.toUpperCase();
-    const nameUpper = emp.full_name.toUpperCase();
-    const matchedLine = lines.find((l) => {
-      const u = l.toUpperCase();
-      return u.includes(codeUpper) || u.includes(nameUpper);
-    });
-
-    const hasMention =
-      joinedText.toUpperCase().includes(codeUpper) ||
-      joinedText.toUpperCase().includes(nameUpper);
-
-    if (!matchedLine && !hasMention) continue;
-
-    const contextText = matchedLine || joinedText;
-    const shiftCode = detectShiftCodeFromText(contextText);
-    const dayTokens = contextText.match(/\b(P\/M|OFF|P|S|M)\b/gi);
-    const weekly: Partial<WeeklyScheduleMap> = {};
-    if (dayTokens && dayTokens.length >= 7) {
-      DAYS_OF_WEEK.forEach((d, idx) => {
-        const tok = normalizeShiftCodeToken(dayTokens[idx]);
-        weekly[d] = tok || "P";
-      });
-    }
-
-    parsed.push({
-      emp_code: emp.emp_code,
-      full_name: emp.full_name,
-      shift_code: shiftCode,
-      shift_label: shiftCodeToLabel(shiftCode),
-      shift_time: shiftCodeToStartTime(shiftCode),
-      weekly: Object.keys(weekly).length > 0 ? weekly : undefined,
-    });
-  }
-
-  return parsed;
-}
-
-function renderDepartureBoardPosterDataUrl(
-  fileName: string,
-  uploadedAtLabel: string,
-  staffEmployees: Employee[],
-  parsedItems: ParsedScheduleItem[]
-): string {
-  if (typeof document === "undefined") return "";
-  const width = 960;
-  const rowH = 44;
-  const headerH = 142;
-  const footerH = 46;
-  const rowsToDraw =
-    staffEmployees.length > 0
-      ? staffEmployees
-      : DEFAULT_EMPLOYEES.filter((e) => e.role === "STAFF");
-  const height = headerH + rowsToDraw.length * rowH + footerH;
-
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return "";
-
-  ctx.fillStyle = "#FFFFFF";
-  ctx.fillRect(0, 0, width, height);
-
-  ctx.fillStyle = "#082A63";
-  ctx.fillRect(0, 0, width, 86);
-
-  ctx.fillStyle = "#FFFFFF";
-  ctx.font = "900 22px sans-serif";
-  ctx.fillText("JADWAL KEBERANGKATAN MINGGUAN KARYAWAN", 22, 34);
-
-  ctx.fillStyle = "#BAE6FD";
-  ctx.font = "bold 13px sans-serif";
-  ctx.fillText(
-    `SECURITY DORMITORY BATANG • Sumber PDF Admin: ${fileName}`,
-    22,
-    58
-  );
-
-  ctx.fillStyle = "#93C5FD";
-  ctx.font = "11px monospace";
-  ctx.fillText(`Diunggah Admin: ${uploadedAtLabel}`, 22, 76);
-
-  ctx.fillStyle = "#F1F5F9";
-  ctx.fillRect(0, 86, width, 24);
-  ctx.fillStyle = "#0F172A";
-  ctx.font = "bold 10.5px sans-serif";
-  ctx.fillText(
-    "SHIFT: [ P ] Pagi 07.00-15.00 • [ S ] Siang 15.00-23.00 • [ M ] Malam 23.00-07.00 • [ P/M ] Pagi & Malam • [ OFF ] Libur",
-    22,
-    102
-  );
-
-  const colNameW = 290;
-  const dayColW = (width - colNameW) / 7;
-  const tblHeaderY = 110;
-  ctx.fillStyle = "#0F172A";
-  ctx.fillRect(0, tblHeaderY, width, 32);
-
-  ctx.fillStyle = "#FFFFFF";
-  ctx.font = "bold 12px sans-serif";
-  ctx.fillText("NAMA & ID ANGGOTA", 18, tblHeaderY + 20);
-
-  DAYS_OF_WEEK.forEach((day, idx) => {
-    const x = colNameW + idx * dayColW;
-    ctx.fillText(day.toUpperCase(), x + 16, tblHeaderY + 20);
-  });
-
-  rowsToDraw.forEach((emp, rIdx) => {
-    const y = headerH + rIdx * rowH;
-    ctx.fillStyle = rIdx % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
-    ctx.fillRect(0, y, width, rowH);
-
-    ctx.strokeStyle = "#CBD5E1";
-    ctx.lineWidth = 1;
-    ctx.strokeRect(0, y, width, rowH);
-
-    ctx.fillStyle = "#0F172A";
-    ctx.font = "bold 13px sans-serif";
-    ctx.fillText(emp.full_name, 16, y + 19);
-
-    ctx.fillStyle = "#475569";
-    ctx.font = "10px monospace";
-    ctx.fillText(emp.emp_code, 16, y + 34);
-
-    const matchedParsed = parsedItems.find(
-      (p) =>
-        p.emp_code.toUpperCase() === emp.emp_code.toUpperCase() ||
-        p.full_name.toLowerCase() === emp.full_name.toLowerCase()
-    );
-    const wk: WeeklyScheduleMap = mergeWeeklyPreservingPM(
-      emp.weekly_schedule,
-      matchedParsed?.weekly,
-      shiftTimeToCode(emp.shift_start_time)
-    );
-
-    DAYS_OF_WEEK.forEach((day, dIdx) => {
-      const code: ShiftCode = wk[day] || "P";
-      const preset = SHIFT_PRESETS[code] || SHIFT_PRESETS.P;
-      const cellX = colNameW + dIdx * dayColW;
-      ctx.strokeRect(cellX, y, dayColW, rowH);
-
-      const badgeX = cellX + 10;
-      const badgeY = y + 8;
-      const badgeW = dayColW - 20;
-      const badgeH = rowH - 16;
-
-      ctx.fillStyle = preset.posterBg;
-      ctx.fillRect(badgeX, badgeY, badgeW, badgeH);
-
-      ctx.fillStyle = preset.posterText;
-      ctx.font = "900 11.5px sans-serif";
-      ctx.fillText(preset.shortLabel, badgeX + 8, badgeY + 18);
-    });
-  });
-
-  const footerY = headerH + rowsToDraw.length * rowH;
-  ctx.fillStyle = "#082A63";
-  ctx.fillRect(0, footerY, width, footerH);
-  ctx.fillStyle = "#E2E8F0";
-  ctx.font = "bold 11px sans-serif";
-  ctx.fillText(
-    "Tampil Otomatis di Board Aplikasi Admin & Aplikasi Karyawan • Wajib Hadir Maksimal +5 Menit Toleransi",
-    22,
-    footerY + 27
-  );
-
-  return canvas.toDataURL("image/png");
-}
-
 function parseSavedLocation(raw: string | null): LocationItem | null {
   if (!raw) return null;
   try {
@@ -1277,8 +1049,6 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
     );
   }
 
-  const activePoster = params.posterCleared ? null : params.poster;
-
   const normalizedEmployees = ensureLockedEmployees(
     params.employees,
     weeklyMap,
@@ -1286,28 +1056,11 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
   ).map((emp) => {
     const codeUpper = emp.emp_code.toUpperCase();
     const defCode = shiftTimeToCode(emp.shift_start_time);
-    let wk = mergeWeeklyPreservingPM(
+    const wk = mergeWeeklyPreservingPM(
       emp.weekly_schedule,
       weeklyMap[codeUpper],
       defCode
     );
-
-    const posterMatch = activePoster?.summaryRows?.find(
-      (r) =>
-        r.emp_code.toUpperCase() === codeUpper ||
-        r.full_name.toLowerCase() === emp.full_name.toLowerCase()
-    );
-
-    if (posterMatch) {
-      matchedCount++;
-      if (posterMatch.weekly && Object.keys(posterMatch.weekly).length > 0) {
-        wk = mergeWeeklyPreservingPM(
-          posterMatch.weekly,
-          wk,
-          posterMatch.shift_code
-        );
-      }
-    }
 
     const empEntries = cleanEntries.filter(
       (e) =>
@@ -1332,13 +1085,13 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
   const staffOnly = normalizedEmployees.filter((e) => e.role === "STAFF");
   if (findings.length === 0) {
     findings.push(
-      "Seluruh data absensi, PIN anggota, dan jadwal mingguan sinkron tanpa error."
+      "Seluruh data absensi, PIN anggota, dan jadwal manual mingguan sinkron tanpa error."
     );
   }
   findings.push(
-    params.posterCleared
-      ? `File/gambar jadwal PDF telah dibersihkan; jadwal manual ${staffOnly.length} karyawan tetap sinkron.`
-      : `Jadwal keberangkatan otomatis tersinkron ke ${staffOnly.length} akun karyawan & papan Admin.`
+    params.posterCleared || !params.poster
+      ? `Gambar jadwal mingguan belum dipasang/dibersihkan; jadwal manual ${staffOnly.length} karyawan tetap terjaga.`
+      : `Gambar jadwal mingguan (${params.poster.fileName}) tampil di Admin & Karyawan tanpa menimpa jadwal manual anggota.`
   );
 
   const healthScore = Math.max(85, Math.min(100, 100 - cleanedAnomalies * 2));
@@ -1545,6 +1298,8 @@ export default function AbsensiMultiServerPage() {
   const [officeQrCode, setOfficeQrCode] = useState<string>(boot.qrCode);
   const [qrInput, setQrInput] = useState("");
   const [qrCameraOn, setQrCameraOn] = useState(false);
+  const [selfieErrorOccurred, setSelfieErrorOccurred] = useState(false);
+  const [selfieErrorMessage, setSelfieErrorMessage] = useState("");
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(
     null
   );
@@ -1558,7 +1313,7 @@ export default function AbsensiMultiServerPage() {
     "idle" | "scanning" | "detected" | "no_face" | "fallback"
   >("idle");
   const [faceText, setFaceText] = useState(
-    "Arahkan wajah ke kamera depan lalu klik Ambil Foto Selfie."
+    "Klik tombol Absen Masuk / Keluar untuk foto selfie langsung."
   );
 
   const [dismissedLateUuid, setDismissedLateUuid] = useState<string | null>(null);
@@ -1587,7 +1342,7 @@ export default function AbsensiMultiServerPage() {
     boot.posterCleared
   );
   const [scheduleFileName, setScheduleFileName] = useState(
-    boot.schedulePoster?.fileName || "Tidak ada file yang dipilih"
+    boot.schedulePoster?.fileName || "Tidak ada file gambar yang dipilih"
   );
   const [schedulePreview, setSchedulePreview] = useState<ParsedScheduleItem[]>(
     boot.schedulePoster?.summaryRows || []
@@ -1653,6 +1408,7 @@ export default function AbsensiMultiServerPage() {
   const entriesRef = useRef<TimeEntry[]>(boot.entries);
   const posterRef = useRef<UploadedSchedulePoster | null>(boot.schedulePoster);
   const manualWeeklyLockRef = useRef<Record<string, WeeklyScheduleMap>>({});
+  const activeActionRef = useRef<"CLOCK_IN" | "CLOCK_OUT">("CLOCK_IN");
 
   useEffect(() => {
     posterClearedRef.current = posterCleared;
@@ -1669,6 +1425,10 @@ export default function AbsensiMultiServerPage() {
   useEffect(() => {
     posterRef.current = schedulePoster;
   }, [schedulePoster]);
+
+  useEffect(() => {
+    activeActionRef.current = selectedAction;
+  }, [selectedAction]);
 
   const notify = useCallback((type: "ok" | "warn" | "err", text: string) => {
     setToast({ type, text });
@@ -1905,7 +1665,7 @@ export default function AbsensiMultiServerPage() {
         if (!opts?.silent) {
           notify(
             "ok",
-            `AI Gemini Kontrol (${finalReport.healthScore}/100 • ${finalReport.statusLabel}): data absen & jadwal sinkron otomatis ke Admin & Karyawan.`
+            `AI Gemini Kontrol (${finalReport.healthScore}/100 • ${finalReport.statusLabel}): data absen & jadwal sinkron otomatis.`
           );
         }
       } catch {
@@ -1937,7 +1697,7 @@ export default function AbsensiMultiServerPage() {
         posterClearedRef.current = true;
         setSchedulePoster(null);
         setSchedulePreview([]);
-        setScheduleFileName("Tidak ada file yang dipilih");
+        setScheduleFileName("Tidak ada file gambar yang dipilih");
         setScheduleImageZoomOpen(false);
         setSchedulePosterClearedFlag(true);
       } else if (
@@ -1949,7 +1709,7 @@ export default function AbsensiMultiServerPage() {
         setPosterCleared(false);
         posterClearedRef.current = false;
         setSchedulePoster(poster);
-        setScheduleFileName(poster.fileName || "Jadwal PDF");
+        setScheduleFileName(poster.fileName || "Jadwal Gambar");
         setSchedulePosterClearedFlag(false);
         localStorage.setItem(SCHEDULE_POSTER_KEY, JSON.stringify(poster));
       }
@@ -2283,7 +2043,7 @@ export default function AbsensiMultiServerPage() {
         posterClearedRef.current = true;
         setSchedulePoster(null);
         setSchedulePreview([]);
-        setScheduleFileName("Tidak ada file yang dipilih");
+        setScheduleFileName("Tidak ada file gambar yang dipilih");
         setScheduleImageZoomOpen(false);
       }
       if (custom.detail?.weeklySchedules) {
@@ -2300,7 +2060,7 @@ export default function AbsensiMultiServerPage() {
           posterClearedRef.current = true;
           setSchedulePoster(null);
           setSchedulePreview([]);
-          setScheduleFileName("Tidak ada file yang dipilih");
+          setScheduleFileName("Tidak ada file gambar yang dipilih");
           setScheduleImageZoomOpen(false);
         } else {
           setPosterCleared(false);
@@ -2312,14 +2072,14 @@ export default function AbsensiMultiServerPage() {
           try {
             const parsed = JSON.parse(ev.newValue) as UploadedSchedulePoster;
             setSchedulePoster(parsed);
-            setScheduleFileName(parsed.fileName || "Jadwal PDF");
+            setScheduleFileName(parsed.fileName || "Jadwal Gambar");
           } catch {
             // Abaikan
           }
         } else if (!ev.newValue) {
           setSchedulePoster(null);
           setSchedulePreview([]);
-          setScheduleFileName("Tidak ada file yang dipilih");
+          setScheduleFileName("Tidak ada file gambar yang dipilih");
           setScheduleImageZoomOpen(false);
         }
       }
@@ -2594,8 +2354,214 @@ export default function AbsensiMultiServerPage() {
     return attendanceGuard.inCooldown;
   };
 
-  const startScannerCamera = async () => {
+  const submitAttendance = useCallback(
+    async (
+      typeOverride?: "CLOCK_IN" | "CLOCK_OUT",
+      manualCodeOverride?: string,
+      selfieOverride?: string | null,
+      viaQrOnSelfieError = false
+    ) => {
+      unlockAudioContext();
+      if (!activeUser) return;
+      const syncedNow = Date.now() + offsetRef.current;
+      setNowMs(syncedNow);
+
+      const entryType = typeOverride || activeActionRef.current;
+
+      if (entryType === "CLOCK_IN" && attendanceGuard.hasClockInToday) {
+        notify(
+          "err",
+          "Sudah absen MASUK 1 kali hari ini (tidak bisa absen ganda). Hubungi Admin jika perlu reset/hapus data."
+        );
+        return;
+      }
+
+      if (entryType === "CLOCK_OUT" && attendanceGuard.hasClockOutToday) {
+        notify(
+          "err",
+          "Sudah absen KELUAR 1 kali hari ini (tidak bisa absen ganda). Hubungi Admin jika perlu reset/hapus data."
+        );
+        return;
+      }
+
+      if (attendanceGuard.inCooldown) {
+        notify(
+          "err",
+          `Harus menunggu 6 jam setelah absen terakhir (sisa ${attendanceGuard.remainingText}).`
+        );
+        return;
+      }
+
+      const enteredCode = (manualCodeOverride ?? qrInput).trim().toUpperCase();
+      const effectiveQr =
+        enteredCode ||
+        officeQrCode.trim().toUpperCase() ||
+        "ABSENSI-KANTOR-MPI-BTG";
+
+      if (enteredCode && enteredCode !== officeQrCode.trim().toUpperCase()) {
+        notify(
+          "err",
+          `Kode Barcode/QR salah! Gunakan QR resmi (${officeQrCode}).`
+        );
+        return;
+      }
+
+      const selfieDataToSend =
+        selfieOverride !== undefined ? selfieOverride : capturedSelfie;
+
+      if (!selfieDataToSend && !viaQrOnSelfieError) {
+        notify(
+          "err",
+          "Absensi wajib melalui foto selfie satu klik (atau gunakan QR Code saat terjadi error foto selfie)."
+        );
+        return;
+      }
+
+      if (isKaryawanMode) {
+        if (!gpsCoords) {
+          notify("err", "Aktifkan GPS lokasi untuk memverifikasi titik absen.");
+          return;
+        }
+        if (geofence && !geofence.inside) {
+          notify(
+            "err",
+            `Di luar radius kantor (${geofence.distance}m > ${targetLocation.radius_meters}m).`
+          );
+          return;
+        }
+      }
+
+      const punchedAtIso = new Date(syncedNow).toISOString();
+      const devInfo = collectHpDeviceSystemInfo(punchedAtIso);
+      setCurrentHpDevice(devInfo);
+
+      const devReg = loadDeviceRegistry();
+      devReg[activeUser.emp_code] = devInfo;
+      localStorage.setItem(DEVICE_REG_KEY, JSON.stringify(devReg));
+      setEmployees((prev) =>
+        prev.map((emp) =>
+          emp.emp_code.toUpperCase() === activeUser.emp_code.toUpperCase()
+            ? { ...emp, last_device: devInfo }
+            : emp
+        )
+      );
+
+      const shiftToday = getEmployeeShiftForIso(activeUser, punchedAtIso);
+      const lateInfo =
+        entryType === "CLOCK_IN"
+          ? calcLateDetail(punchedAtIso, shiftToday.startTime)
+          : { rawDiffMinutes: 0, lateMinutes: 0, isLate: false, statusNote: "" };
+
+      const uuid =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${syncedNow}-${Math.random().toString(36).slice(2)}`;
+
+      const latVal = gpsCoords?.lat ?? targetLocation.latitude;
+      const lngVal = gpsCoords?.lng ?? targetLocation.longitude;
+      const locStampNote = viaQrOnSelfieError
+        ? `Fallback QR Error Selfie • GPS ${latVal}, ${lngVal} (${
+            geofence?.distance ?? 0
+          }m)`
+        : `TimeMark GPS ${latVal}, ${lngVal} (${geofence?.distance ?? 0}m)`;
+      const authSeal = buildPhotoAuthSeal({
+        uuid,
+        empCode: activeUser.emp_code,
+        entryType,
+        punchedAt: punchedAtIso,
+        lat: latVal,
+        lng: lngVal,
+        deviceSummary: devInfo.summary,
+      });
+
+      const newPunch: TimeEntry = {
+        client_uuid: uuid,
+        employee_id: Number(activeUser.id),
+        entry_type: entryType,
+        punched_at: punchedAtIso,
+        is_offline_sync: !navigator.onLine,
+        qr_code: effectiveQr,
+        mode: selfieDataToSend
+          ? "SELFIE 1-KLIK + GPS"
+          : "QR FALLBACK (ERROR SELFIE)",
+        notes: lateInfo.isLate
+          ? `${lateInfo.statusNote} • ${locStampNote}`
+          : locStampNote,
+        latitude: latVal,
+        longitude: lngVal,
+        distance_meters: geofence?.distance ?? 0,
+        is_within_geofence: geofence ? geofence.inside : true,
+        selfie_data: selfieDataToSend || null,
+        face_detected: Boolean(selfieDataToSend && faceStatus !== "no_face"),
+        auth_seal: authSeal,
+        full_name: activeUser.full_name,
+        emp_code: activeUser.emp_code,
+        device_info: devInfo.summary,
+      };
+
+      const nextQueue = [newPunch, ...offlineQueue];
+      setOfflineQueue(nextQueue);
+      localStorage.setItem(QUEUE_KEY, JSON.stringify(nextQueue));
+      setQrInput("");
+      setCapturedSelfie(null);
+      setSelfieErrorOccurred(false);
+      setSelfieErrorMessage("");
+      setFaceStatus("idle");
+      setFaceText("Klik tombol Absen Masuk / Keluar untuk foto selfie langsung.");
+
+      if (entryType === "CLOCK_IN") {
+        if (isAdminServer) {
+          speakIndonesian("Terimakasih Sudah Hadir, Selamat Bertempur");
+        } else if (lateInfo.isLate) {
+          speakIndonesian(
+            `Perhatian, ${activeUser.full_name} terlambat ${lateInfo.lateMinutes} menit dari jam masuk ${shiftToday.startTime}.`
+          );
+        } else {
+          speakIndonesian(
+            `Absen masuk ${activeUser.full_name} tercatat tepat waktu.`
+          );
+        }
+      } else {
+        speakIndonesian("Terimakasih, semoga selamat sampai rumah");
+      }
+
+      if (navigator.onLine) {
+        await syncOfflineQueue(nextQueue, true);
+        await refreshServer(true);
+      }
+      notify(
+        "ok",
+        entryType === "CLOCK_IN"
+          ? lateInfo.isLate
+            ? `Absen MASUK tercatat (TERLAMBAT ${lateInfo.lateMinutes} menit)!`
+            : "Terimakasih Sudah Hadir, Selamat Bertempur!"
+          : "Terimakasih, semoga selamat sampai rumah!"
+      );
+    },
+    [
+      activeUser,
+      attendanceGuard,
+      qrInput,
+      officeQrCode,
+      capturedSelfie,
+      isKaryawanMode,
+      gpsCoords,
+      geofence,
+      targetLocation,
+      faceStatus,
+      offlineQueue,
+      isAdminServer,
+      syncOfflineQueue,
+      refreshServer,
+      notify,
+    ]
+  );
+
+  const startScannerCamera = async (forAction?: "CLOCK_IN" | "CLOCK_OUT") => {
     try {
+      const targetAct = forAction || activeActionRef.current;
+      setSelectedAction(targetAct);
+      activeActionRef.current = targetAct;
       stopSelfieCam();
       setQrCameraOn(true);
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -2628,7 +2594,8 @@ export default function AbsensiMultiServerPage() {
             if (raw) {
               setQrInput(raw);
               stopQrCam();
-              notify("ok", `Barcode/QR terbaca: ${raw}`);
+              notify("ok", `QR terbaca (${raw}) — memproses absen otomatis...`);
+              void submitAttendance(targetAct, raw, null, true);
               return;
             }
           } catch {
@@ -2640,12 +2607,12 @@ export default function AbsensiMultiServerPage() {
       } else {
         notify(
           "warn",
-          "Kamera scanner aktif. Ketik kode manual jika tidak terbaca otomatis."
+          "Kamera scanner aktif. Ketik kode QR resmi lalu pilih Masuk/Keluar QR jika tidak terbaca otomatis."
         );
       }
     } catch {
       setQrCameraOn(false);
-      notify("warn", "Kamera terkendala. Masukkan kode barcode/QR manual.");
+      notify("warn", "Kamera QR terkendala. Ketik kode QR resmi secara manual.");
     }
   };
 
@@ -2662,7 +2629,7 @@ export default function AbsensiMultiServerPage() {
     if (!FD) {
       setFaceStatus("fallback");
       setFaceText(
-        "Kamera depan aktif; klik Ambil Foto Selfie untuk cap waktu & lokasi."
+        "Kamera depan aktif; klik Ambil Foto Selfie untuk langsung absen."
       );
       return;
     }
@@ -2684,7 +2651,7 @@ export default function AbsensiMultiServerPage() {
         }
       } catch {
         setFaceStatus("fallback");
-        setFaceText("Klik Ambil Foto Selfie untuk menyimpan foto.");
+        setFaceText("Klik Ambil Foto Selfie untuk langsung menyimpan absen.");
         return;
       }
       faceRafRef.current = requestAnimationFrame(loop);
@@ -2693,11 +2660,15 @@ export default function AbsensiMultiServerPage() {
   }, []);
 
   const openSelfieCamera = async (forAction?: "CLOCK_IN" | "CLOCK_OUT") => {
+    const act = forAction || selectedAction;
+    setSelectedAction(act);
+    activeActionRef.current = act;
     try {
-      if (forAction) setSelectedAction(forAction);
       stopQrCam();
       stopSelfieCam();
       setCapturedSelfie(null);
+      setSelfieErrorOccurred(false);
+      setSelfieErrorMessage("");
       setSelfieCameraOn(true);
 
       let stream: MediaStream;
@@ -2724,12 +2695,27 @@ export default function AbsensiMultiServerPage() {
       runFaceLoop();
     } catch {
       setSelfieCameraOn(false);
-      notify("err", "Izinkan kamera depan untuk selfie absen masuk/keluar.");
+      const errMsg =
+        "Kamera selfie gagal dibuka / izin kamera error. Gunakan QR Code untuk absen Masuk/Keluar.";
+      setSelfieErrorOccurred(true);
+      setSelfieErrorMessage(errMsg);
+      setFaceStatus("no_face");
+      setFaceText(errMsg);
+      notify("err", errMsg);
     }
   };
 
   const takeSelfiePhoto = async () => {
-    if (!selfieVideoRef.current || !selfieCanvasRef.current) return;
+    const act = activeActionRef.current;
+    if (!selfieVideoRef.current || !selfieCanvasRef.current) {
+      const errMsg =
+        "Kamera selfie tidak siap. Gunakan QR Code untuk absen Masuk/Keluar.";
+      setSelfieErrorOccurred(true);
+      setSelfieErrorMessage(errMsg);
+      notify("err", errMsg);
+      return;
+    }
+
     const FD = (
       window as unknown as {
         FaceDetector?: new (opts?: {
@@ -2751,9 +2737,13 @@ export default function AbsensiMultiServerPage() {
     }
 
     if (FD && !detected) {
+      const errMsg =
+        "Wajah tidak terdeteksi / error foto selfie. Arahkan wajah atau pakai QR Code untuk absen.";
       setFaceStatus("no_face");
-      setFaceText("Wajah tidak terdeteksi. Arahkan wajah ke kamera depan.");
-      notify("err", "Wajah belum terdeteksi!");
+      setFaceText(errMsg);
+      setSelfieErrorOccurred(true);
+      setSelfieErrorMessage(errMsg);
+      notify("err", errMsg);
       return;
     }
 
@@ -2763,7 +2753,14 @@ export default function AbsensiMultiServerPage() {
     c.width = width;
     c.height = height;
     const ctx = c.getContext("2d");
-    if (!ctx) return;
+    if (!ctx) {
+      const errMsg =
+        "Gagal memproses foto selfie. Gunakan QR Code untuk absen Masuk/Keluar.";
+      setSelfieErrorOccurred(true);
+      setSelfieErrorMessage(errMsg);
+      notify("err", errMsg);
+      return;
+    }
 
     ctx.save();
     ctx.translate(width, 0);
@@ -2781,12 +2778,8 @@ export default function AbsensiMultiServerPage() {
         ? "IN RADIUS"
         : "OUT RADIUS"
       : "CAM VERIFIED";
-    const faceTag = FD
-      ? detected
-        ? "FACE VERIFIED"
-        : "CAM LIVE"
-      : "CAM LIVE";
-    const actionLabel = selectedAction === "CLOCK_OUT" ? "KELUAR" : "MASUK";
+    const faceTag = FD ? (detected ? "FACE VERIFIED" : "CAM LIVE") : "CAM LIVE";
+    const actionLabel = act === "CLOCK_OUT" ? "KELUAR" : "MASUK";
     const userLabel = activeUser
       ? `${activeUser.full_name} • ${activeUser.emp_code}`
       : "KARYAWAN";
@@ -2837,194 +2830,29 @@ export default function AbsensiMultiServerPage() {
 
     const dataUrl = c.toDataURL("image/jpeg", 0.78);
     setCapturedSelfie(dataUrl);
+    setSelfieErrorOccurred(false);
+    setSelfieErrorMessage("");
     setFaceStatus(FD ? "detected" : "fallback");
-    setFaceText(
-      `Foto TimeMark (${actionLabel}) siap dengan cap waktu, lokasi & verifikasi.`
-    );
+    setFaceText(`Foto ${actionLabel} diambil — mengirim absen otomatis...`);
     stopSelfieCam();
-    notify(
-      "ok",
-      `Foto selfie ${actionLabel} dengan watermark waktu & lokasi berhasil diambil.`
-    );
+
+    void submitAttendance(act, undefined, dataUrl, false);
   };
 
-  const submitAttendance = async (
-    typeOverride?: "CLOCK_IN" | "CLOCK_OUT",
-    manualCodeOverride?: string
-  ) => {
-    unlockAudioContext();
-    if (!activeUser) return;
-    const syncedNow = Date.now() + offsetRef.current;
-    setNowMs(syncedNow);
-
-    const entryType = typeOverride || selectedAction;
-
-    if (entryType === "CLOCK_IN" && attendanceGuard.hasClockInToday) {
+  const handleQrFallbackSubmit = (act: "CLOCK_IN" | "CLOCK_OUT") => {
+    setSelectedAction(act);
+    activeActionRef.current = act;
+    const codeClean = qrInput.trim().toUpperCase();
+    if (!codeClean) {
       notify(
         "err",
-        "Sudah absen MASUK 1 kali hari ini (tidak bisa absen ganda). Hubungi Admin jika perlu reset/hapus data."
+        `Scan atau masukkan kode QR resmi (${officeQrCode}) untuk absen ${
+          act === "CLOCK_OUT" ? "KELUAR" : "MASUK"
+        } saat error selfie.`
       );
       return;
     }
-
-    if (entryType === "CLOCK_OUT" && attendanceGuard.hasClockOutToday) {
-      notify(
-        "err",
-        "Sudah absen KELUAR 1 kali hari ini (tidak bisa absen ganda). Hubungi Admin jika perlu reset/hapus data."
-      );
-      return;
-    }
-
-    if (attendanceGuard.inCooldown) {
-      notify(
-        "err",
-        `Harus menunggu 6 jam setelah absen terakhir (sisa ${attendanceGuard.remainingText}).`
-      );
-      return;
-    }
-
-    const enteredCode = (manualCodeOverride ?? qrInput).trim().toUpperCase();
-    const effectiveQr =
-      enteredCode ||
-      officeQrCode.trim().toUpperCase() ||
-      "ABSENSI-KANTOR-MPI-BTG";
-
-    if (enteredCode && enteredCode !== officeQrCode.trim().toUpperCase()) {
-      notify(
-        "err",
-        `Kode Barcode/QR salah! Gunakan QR resmi (${officeQrCode}).`
-      );
-      return;
-    }
-
-    if (isKaryawanMode) {
-      if (!gpsCoords) {
-        notify("err", "Aktifkan GPS lokasi untuk memverifikasi titik absen.");
-        return;
-      }
-      if (geofence && !geofence.inside) {
-        notify(
-          "err",
-          `Di luar radius kantor (${geofence.distance}m > ${targetLocation.radius_meters}m).`
-        );
-        return;
-      }
-      if (!capturedSelfie) {
-        notify(
-          "err",
-          `Wajib ambil foto selfie kamera depan sebelum absen ${
-            entryType === "CLOCK_IN" ? "MASUK" : "KELUAR"
-          }.`
-        );
-        void openSelfieCamera(entryType);
-        return;
-      }
-    }
-
-    const punchedAtIso = new Date(syncedNow).toISOString();
-    const devInfo = collectHpDeviceSystemInfo(punchedAtIso);
-    setCurrentHpDevice(devInfo);
-
-    const devReg = loadDeviceRegistry();
-    devReg[activeUser.emp_code] = devInfo;
-    localStorage.setItem(DEVICE_REG_KEY, JSON.stringify(devReg));
-    setEmployees((prev) =>
-      prev.map((emp) =>
-        emp.emp_code.toUpperCase() === activeUser.emp_code.toUpperCase()
-          ? { ...emp, last_device: devInfo }
-          : emp
-      )
-    );
-
-    const shiftToday = getEmployeeShiftForIso(activeUser, punchedAtIso);
-    const lateInfo =
-      entryType === "CLOCK_IN"
-        ? calcLateDetail(punchedAtIso, shiftToday.startTime)
-        : { rawDiffMinutes: 0, lateMinutes: 0, isLate: false, statusNote: "" };
-
-    const uuid =
-      typeof crypto !== "undefined" && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `${syncedNow}-${Math.random().toString(36).slice(2)}`;
-
-    const latVal = gpsCoords?.lat ?? targetLocation.latitude;
-    const lngVal = gpsCoords?.lng ?? targetLocation.longitude;
-    const locStampNote = `TimeMark GPS ${latVal}, ${lngVal} (${
-      geofence?.distance ?? 0
-    }m)`;
-    const authSeal = buildPhotoAuthSeal({
-      uuid,
-      empCode: activeUser.emp_code,
-      entryType,
-      punchedAt: punchedAtIso,
-      lat: latVal,
-      lng: lngVal,
-      deviceSummary: devInfo.summary,
-    });
-
-    const newPunch: TimeEntry = {
-      client_uuid: uuid,
-      employee_id: Number(activeUser.id),
-      entry_type: entryType,
-      punched_at: punchedAtIso,
-      is_offline_sync: !navigator.onLine,
-      qr_code: effectiveQr,
-      mode: capturedSelfie
-        ? "TIMEMARK + BARCODE + WAJAH"
-        : enteredCode
-        ? "BARCODE + GPS"
-        : "MANUAL KLIK",
-      notes: lateInfo.isLate
-        ? `${lateInfo.statusNote} • ${locStampNote}`
-        : locStampNote,
-      latitude: latVal,
-      longitude: lngVal,
-      distance_meters: geofence?.distance ?? 0,
-      is_within_geofence: geofence ? geofence.inside : true,
-      selfie_data: capturedSelfie,
-      face_detected: Boolean(capturedSelfie && faceStatus !== "no_face"),
-      auth_seal: authSeal,
-      full_name: activeUser.full_name,
-      emp_code: activeUser.emp_code,
-      device_info: devInfo.summary,
-    };
-
-    const nextQueue = [newPunch, ...offlineQueue];
-    setOfflineQueue(nextQueue);
-    localStorage.setItem(QUEUE_KEY, JSON.stringify(nextQueue));
-    setQrInput("");
-    setCapturedSelfie(null);
-    setFaceStatus("idle");
-    setFaceText("Arahkan wajah ke kamera depan lalu klik Ambil Foto Selfie.");
-
-    if (entryType === "CLOCK_IN") {
-      if (isAdminServer) {
-        speakIndonesian("Terimakasih Sudah Hadir, Selamat Bertempur");
-      } else if (lateInfo.isLate) {
-        speakIndonesian(
-          `Perhatian, ${activeUser.full_name} terlambat ${lateInfo.lateMinutes} menit dari jam masuk ${shiftToday.startTime}.`
-        );
-      } else {
-        speakIndonesian(
-          `Absen masuk ${activeUser.full_name} tercatat tepat waktu.`
-        );
-      }
-    } else {
-      speakIndonesian("Terimakasih, semoga selamat sampai rumah");
-    }
-
-    if (navigator.onLine) {
-      await syncOfflineQueue(nextQueue, true);
-      await refreshServer(true);
-    }
-    notify(
-      "ok",
-      entryType === "CLOCK_IN"
-        ? lateInfo.isLate
-          ? `Absen MASUK tercatat (TERLAMBAT ${lateInfo.lateMinutes} menit)!`
-          : "Terimakasih Sudah Hadir, Selamat Bertempur!"
-        : "Terimakasih, semoga selamat sampai rumah!"
-    );
+    void submitAttendance(act, codeClean, null, true);
   };
 
   const lockDeviceToKaryawan = () => {
@@ -3306,11 +3134,11 @@ export default function AbsensiMultiServerPage() {
     }
   };
 
-  const handleDeleteSchedulePdf = async () => {
+  const handleDeleteScheduleImage = async () => {
     if (!isAdminServer) {
       notify(
         "err",
-        "Akses ditolak: hanya Admin yang dapat menghapus file input jadwal PDF & gambar jadwal."
+        "Akses ditolak: hanya Admin yang dapat menghapus gambar jadwal mingguan."
       );
       return;
     }
@@ -3319,7 +3147,7 @@ export default function AbsensiMultiServerPage() {
     posterClearedRef.current = true;
     setSchedulePoster(null);
     setSchedulePreview([]);
-    setScheduleFileName("Tidak ada file yang dipilih");
+    setScheduleFileName("Tidak ada file gambar yang dipilih");
     setScheduleImageZoomOpen(false);
     setSchedulePosterClearedFlag(true);
     broadcastLiveSync({ posterCleared: true });
@@ -3353,29 +3181,31 @@ export default function AbsensiMultiServerPage() {
 
     notify(
       "ok",
-      "File PDF & gambar jadwal keberangkatan berhasil dihapus dan disembunyikan dari dashboard."
+      "Gambar jadwal mingguan berhasil dihapus dari dasbor Admin dan Karyawan."
     );
   };
 
-  const handleScheduleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleScheduleImageFile = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
     if (!isAdminServer) {
       notify(
         "err",
-        "Akses ditolak: hanya Admin yang dapat memasukkan file jadwal PDF di dasbor Admin."
+        "Akses ditolak: hanya Admin yang dapat mengunggah gambar jadwal mingguan."
       );
       return;
     }
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const isPdf =
-      file.type === "application/pdf" ||
-      file.name.toLowerCase().endsWith(".pdf");
+    const isImage =
+      file.type.startsWith("image/") ||
+      /\.(png|jpe?g|webp|gif)$/i.test(file.name);
 
-    if (!isPdf) {
+    if (!isImage) {
       notify(
         "err",
-        "Gunakan file PDF jadwal resmi yang dibuat Admin (.pdf)."
+        "Gunakan file gambar jadwal (JPG, PNG, WEBP) untuk dasbor Admin & Karyawan."
       );
       if (scheduleInputRef.current) scheduleInputRef.current.value = "";
       return;
@@ -3383,68 +3213,35 @@ export default function AbsensiMultiServerPage() {
 
     setScheduleFileName(file.name);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const parsed = parseScheduleLines(
-        extractLinesFromPdfBytes(bytes),
-        employees
-      );
-      setSchedulePreview(parsed);
-
-      const weeklyMap = loadWeeklySchedulesMap();
-      const updatedEmployees = employees.map((emp) => {
-        const match = parsed.find(
-          (r) =>
-            r.emp_code.toLowerCase() === emp.emp_code.toLowerCase() ||
-            r.full_name.toLowerCase() === emp.full_name.toLowerCase()
-        );
-        if (!match) return emp;
-        const nextWeekly: WeeklyScheduleMap = mergeWeeklyPreservingPM(
-          match.weekly,
-          emp.weekly_schedule || buildDefaultWeeklySchedule(match.shift_code),
-          match.shift_code
-        );
-        if (!match.weekly) {
-          DAYS_OF_WEEK.forEach((d) => {
-            if (d !== "Minggu" && nextWeekly[d] !== "P/M") {
-              nextWeekly[d] = match.shift_code;
-            }
-          });
-        }
-        weeklyMap[emp.emp_code.toUpperCase()] = nextWeekly;
-        return {
-          ...emp,
-          full_name: match.full_name || emp.full_name,
-          shift_start_time: match.shift_time,
-          weekly_schedule: nextWeekly,
+      const imageDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === "string") {
+            resolve(reader.result);
+          } else {
+            reject(new Error("Gagal membaca gambar"));
+          }
         };
+        reader.onerror = () => reject(new Error("Gagal membaca gambar"));
+        reader.readAsDataURL(file);
       });
 
-      setPosterCleared(false);
-      posterClearedRef.current = false;
-      setSchedulePosterClearedFlag(false);
-      localStorage.setItem(WEEKLY_SCHED_KEY, JSON.stringify(weeklyMap));
-      setEmployees(updatedEmployees);
-
-      const staffOnly = updatedEmployees.filter((emp) => emp.role === "STAFF");
       const uploadedAtLabel = formatFullTimestampWIB(nowMs);
-      const posterDataUrl = renderDepartureBoardPosterDataUrl(
-        file.name,
-        uploadedAtLabel,
-        staffOnly,
-        parsed
-      );
-
       const posterObj: UploadedSchedulePoster = {
         fileName: file.name,
         uploadedAt: uploadedAtLabel,
         uploadedBy: activeUser?.full_name || "Admin Operasional",
-        imageDataUrl: posterDataUrl,
-        summaryRows: parsed,
+        imageDataUrl,
+        summaryRows: [],
       };
 
+      setPosterCleared(false);
+      posterClearedRef.current = false;
+      setSchedulePosterClearedFlag(false);
+      setSchedulePreview([]);
       setSchedulePoster(posterObj);
       localStorage.setItem(SCHEDULE_POSTER_KEY, JSON.stringify(posterObj));
-      broadcastLiveSync({ posterCleared: false, weeklySchedules: weeklyMap });
+      broadcastLiveSync({ posterCleared: false });
 
       if (navigator.onLine) {
         try {
@@ -3455,8 +3252,6 @@ export default function AbsensiMultiServerPage() {
               action: "SAVE_SCHEDULE_POSTER",
               payload: {
                 poster: posterObj,
-                weeklySchedules: weeklyMap,
-                employees: updatedEmployees,
               },
             }),
             cache: "no-store",
@@ -3472,7 +3267,6 @@ export default function AbsensiMultiServerPage() {
 
       void runGeminiServerGuardAndSync({
         silent: true,
-        targetEmployees: updatedEmployees,
         targetPoster: posterObj,
         forceCleared: false,
         syncToBackend: true,
@@ -3480,10 +3274,10 @@ export default function AbsensiMultiServerPage() {
 
       notify(
         "ok",
-        `File PDF ${file.name} berhasil diunggah Admin, dicocokkan AI Gemini & otomatis sinkron ke jadwal keberangkatan!`
+        `Gambar jadwal ${file.name} berhasil masuk ke dasbor Admin & Karyawan (jadwal anggota tetap manual oleh Admin).`
       );
     } catch {
-      notify("err", `Gagal memproses file PDF ${file.name}.`);
+      notify("err", `Gagal memuat gambar jadwal ${file.name}.`);
     } finally {
       if (scheduleInputRef.current) scheduleInputRef.current.value = "";
     }
@@ -3660,7 +3454,7 @@ export default function AbsensiMultiServerPage() {
             : g.shiftInfo.code === "OFF"
             ? "LIBUR (OFF)"
             : "HADIR",
-          g.inEntry?.mode || g.outEntry?.mode || "BARCODE + GPS",
+          g.inEntry?.mode || g.outEntry?.mode || "SELFIE 1-KLIK + GPS",
         ];
       });
 
@@ -3718,7 +3512,7 @@ export default function AbsensiMultiServerPage() {
           <td>0j 00m</td>
           <td>${telatHtml}</td>
           <td>${ketText}</td>
-          <td>${g.inEntry?.mode || g.outEntry?.mode || "BARCODE + GPS"}</td>
+          <td>${g.inEntry?.mode || g.outEntry?.mode || "SELFIE 1-KLIK + GPS"}</td>
         </tr>`;
       })
       .join("");
@@ -4024,7 +3818,7 @@ export default function AbsensiMultiServerPage() {
             });
             notify(
               "ok",
-              `Tersimpan & sinkron realtime: jadwal ${payload.full_name} (termasuk kode P/M) langsung masuk ke dashboard jadwal & anggota!`
+              `Tersimpan & sinkron realtime: jadwal manual ${payload.full_name} (termasuk kode P/M) langsung masuk ke dashboard jadwal & anggota!`
             );
             return;
           }
@@ -4046,7 +3840,7 @@ export default function AbsensiMultiServerPage() {
     });
     notify(
       "ok",
-      `Jadwal ${payload.full_name} (termasuk kode P/M) diperbarui & sinkron realtime ke board Admin & Karyawan.`
+      `Jadwal manual ${payload.full_name} (termasuk kode P/M) diperbarui & sinkron realtime ke board Admin & Karyawan.`
     );
   };
 
@@ -4595,12 +4389,12 @@ export default function AbsensiMultiServerPage() {
               <p className="text-[10px] text-slate-500">
                 {isKaryawanMode
                   ? `Jadwal Mingguan: ${activeUser?.full_name} (${activeUser?.emp_code})`
-                  : "Sinkron Realtime ke Board Admin & Board Setiap Anggota"}
+                  : "Jadwal Anggota Manual oleh Admin & Gambar Jadwal Sinkron"}
               </p>
             </div>
             <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold uppercase shrink-0">
               {schedulePoster && !posterCleared
-                ? "PDF ADMIN AKTIF"
+                ? "GAMBAR JADWAL AKTIF"
                 : "REALTIME NEON"}
             </span>
           </div>
@@ -4729,7 +4523,7 @@ export default function AbsensiMultiServerPage() {
             <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-[10px] font-extrabold text-[#082A63] truncate">
-                  Gambar Jadwal Keberangkatan Resmi ({schedulePoster.fileName})
+                  Gambar Jadwal Keberangkatan ({schedulePoster.fileName})
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
@@ -4742,7 +4536,7 @@ export default function AbsensiMultiServerPage() {
                   {isAdminServer && (
                     <button
                       type="button"
-                      onClick={() => void handleDeleteSchedulePdf()}
+                      onClick={() => void handleDeleteScheduleImage()}
                       className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[9px] font-bold"
                     >
                       Hapus Gambar
@@ -4822,8 +4616,8 @@ export default function AbsensiMultiServerPage() {
                   AI Gemini Kontrol Data Server &amp; Auto-Sync Jadwal
                 </h2>
                 <p className="text-[10px] text-slate-500">
-                  Mencocokkan data absen &amp; input jadwal agar sinkron
-                  otomatis ke Admin &amp; Karyawan serta menjaga server prima.
+                  Menjaga kesehatan data server &amp; gambar jadwal tanpa
+                  menimpa jadwal manual anggota.
                 </p>
               </div>
               <button
@@ -5131,7 +4925,7 @@ export default function AbsensiMultiServerPage() {
         <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-emerald-600 border border-slate-200/80 shadow-sm space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-extrabold text-slate-800">
-              1. Absen Masuk &amp; Keluar (Barcode/QR + Foto TimeMark + GPS)
+              1. Absen Masuk &amp; Keluar Satu Klik Foto Selfie (QR Cadangan Error)
             </h2>
             <span className="text-[10px] font-bold text-slate-500">
               Shift: {activeUserTodayShift.code} (
@@ -5140,9 +4934,10 @@ export default function AbsensiMultiServerPage() {
           </div>
 
           <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[10px] text-slate-600">
-            Aturan anti-ganda: <b>1x Absen Masuk</b> &amp;{" "}
-            <b>1x Absen Keluar</b> per hari, dengan jeda minimal <b>6 jam</b>{" "}
-            antar absen. Toleransi keterlambatan: <b>5 menit</b>.
+            Klik <b>Absen Masuk</b> atau <b>Absen Keluar</b> untuk foto selfie
+            langsung (otomatis terkirim tanpa tombol kirim terpisah). Jika
+            terjadi error foto selfie, gunakan <b>QR Code</b> untuk absen
+            Masuk/Keluar. Toleransi keterlambatan: <b>5 menit</b>.
           </div>
 
           {(attendanceGuard.hasClockInToday ||
@@ -5172,70 +4967,41 @@ export default function AbsensiMultiServerPage() {
             <button
               type="button"
               disabled={isActionLocked("CLOCK_IN")}
-              onClick={() => {
-                setSelectedAction("CLOCK_IN");
-                if (isKaryawanMode) {
-                  void openSelfieCamera("CLOCK_IN");
-                } else {
-                  void submitAttendance("CLOCK_IN");
-                }
-              }}
+              onClick={() => void openSelfieCamera("CLOCK_IN")}
               className={`py-2.5 rounded-xl text-xs font-extrabold shadow-sm ${
                 isActionLocked("CLOCK_IN")
                   ? "bg-slate-200 text-slate-400 cursor-not-allowed"
-                  : selectedAction === "CLOCK_IN"
-                  ? "bg-emerald-600 text-white"
-                  : "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  : "bg-emerald-600 hover:bg-emerald-700 text-white"
               }`}
             >
               {attendanceGuard.hasClockInToday
                 ? "Sudah Absen Masuk"
-                : isKaryawanMode
-                ? "Foto & Absen Masuk"
-                : "Absen Masuk"}
+                : "Absen Masuk (1-Klik Selfie)"}
             </button>
             <button
               type="button"
               disabled={isActionLocked("CLOCK_OUT")}
-              onClick={() => {
-                setSelectedAction("CLOCK_OUT");
-                if (isKaryawanMode) {
-                  void openSelfieCamera("CLOCK_OUT");
-                } else {
-                  void submitAttendance("CLOCK_OUT");
-                }
-              }}
+              onClick={() => void openSelfieCamera("CLOCK_OUT")}
               className={`py-2.5 rounded-xl text-xs font-extrabold shadow-sm ${
                 isActionLocked("CLOCK_OUT")
                   ? "bg-slate-200 text-slate-400 cursor-not-allowed"
-                  : selectedAction === "CLOCK_OUT"
-                  ? "bg-rose-600 text-white"
-                  : "bg-rose-50 text-rose-700 border border-rose-200"
+                  : "bg-rose-600 hover:bg-rose-700 text-white"
               }`}
             >
               {attendanceGuard.hasClockOutToday
                 ? "Sudah Absen Keluar"
-                : isKaryawanMode
-                ? "Foto & Absen Keluar"
-                : "Absen Keluar"}
+                : "Absen Keluar (1-Klik Selfie)"}
             </button>
           </div>
 
           <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold text-slate-700">
-                Kamera Foto TimeMark (Depan + Cap Waktu &amp; Lokasi)
+                Kamera Foto Selfie Otomatis (
+                {selectedAction === "CLOCK_OUT" ? "KELUAR" : "MASUK"})
               </span>
               <div className="flex items-center gap-1.5">
-                {!selfieCameraOn ? (
-                  <button
-                    type="button"
-                    onClick={() => void openSelfieCamera()}
-                    className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[10px] font-bold"
-                  >
-                    Buka Kamera Selfie
-                  </button>
-                ) : (
+                {selfieCameraOn && (
                   <>
                     <button
                       type="button"
@@ -5258,14 +5024,16 @@ export default function AbsensiMultiServerPage() {
 
             <div
               className={`text-[10px] font-semibold px-2 py-1 rounded ${
-                faceStatus === "detected"
-                  ? "bg-emerald-100 text-emerald-800"
-                  : faceStatus === "no_face"
+                selfieErrorOccurred || faceStatus === "no_face"
                   ? "bg-rose-100 text-rose-800"
+                  : faceStatus === "detected"
+                  ? "bg-emerald-100 text-emerald-800"
                   : "bg-white text-slate-600 border border-slate-200"
               }`}
             >
-              {faceText}
+              {selfieErrorOccurred && selfieErrorMessage
+                ? selfieErrorMessage
+                : faceText}
             </div>
 
             <video
@@ -5277,49 +5045,63 @@ export default function AbsensiMultiServerPage() {
               }`}
             />
             <canvas ref={selfieCanvasRef} className="hidden" />
-
-            {capturedSelfie && (
-              <div className="space-y-1.5">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={capturedSelfie}
-                  alt="Preview Selfie TimeMark"
-                  className="w-full max-h-52 object-cover rounded-lg border border-emerald-300"
-                />
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-emerald-700 font-bold">
-                    Foto TimeMark siap dikirim bersama absen{" "}
-                    {selectedAction === "CLOCK_OUT" ? "KELUAR" : "MASUK"}.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void openSelfieCamera(selectedAction)}
-                    className="text-[10px] text-blue-700 underline font-bold"
-                  >
-                    Foto Ulang
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
 
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              placeholder="Scan / ketik kode Barcode atau QR kantor..."
-              value={qrInput}
-              onChange={(e) => setQrInput(e.target.value)}
-              className="flex-1 min-w-0 rounded-lg border border-slate-300 px-3 py-2 text-xs uppercase"
-            />
-            <button
-              type="button"
-              onClick={() =>
-                qrCameraOn ? stopQrCam() : void startScannerCamera()
-              }
-              className="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0"
-            >
-              {qrCameraOn ? "Stop" : "Scan QR"}
-            </button>
+          <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-extrabold text-amber-950">
+                QR Code Absen Masuk / Keluar (Saat Error Foto Selfie)
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 text-[9px] font-extrabold">
+                {selfieErrorOccurred ? "ERROR SELFIE AKTIF" : "CADANGAN ERROR"}
+              </span>
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                placeholder="Scan / ketik kode QR kantor saat error selfie..."
+                value={qrInput}
+                onChange={(e) => setQrInput(e.target.value)}
+                className="flex-1 min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs uppercase"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  qrCameraOn
+                    ? stopQrCam()
+                    : void startScannerCamera(selectedAction)
+                }
+                className="px-3 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0"
+              >
+                {qrCameraOn ? "Stop" : "Scan QR"}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={isActionLocked("CLOCK_IN")}
+                onClick={() => handleQrFallbackSubmit("CLOCK_IN")}
+                className={`py-2 rounded-lg text-[11px] font-extrabold ${
+                  isActionLocked("CLOCK_IN")
+                    ? "bg-slate-200 text-slate-400 cursor-not-allowed"
+                    : "bg-emerald-700 hover:bg-emerald-800 text-white"
+                }`}
+              >
+                Absen Masuk via QR
+              </button>
+              <button
+                type="button"
+                disabled={isActionLocked("CLOCK_OUT")}
+                onClick={() => handleQrFallbackSubmit("CLOCK_OUT")}
+                className={`py-2 rounded-lg text-[11px] font-extrabold ${
+                  isActionLocked("CLOCK_OUT")
+                    ? "bg-slate-200 text-slate-400 cursor-not-allowed"
+                    : "bg-rose-700 hover:bg-rose-800 text-white"
+                }`}
+              >
+                Absen Keluar via QR
+              </button>
+            </div>
           </div>
 
           <video
@@ -5341,23 +5123,6 @@ export default function AbsensiMultiServerPage() {
               Ambil GPS
             </button>
           </div>
-
-          <button
-            type="button"
-            disabled={isActionLocked(selectedAction)}
-            onClick={() => void submitAttendance()}
-            className={`w-full py-2.5 rounded-xl text-white text-xs font-extrabold shadow-sm ${
-              isActionLocked(selectedAction)
-                ? "bg-slate-400 cursor-not-allowed"
-                : "bg-blue-600 hover:bg-blue-700"
-            }`}
-          >
-            {isActionLocked(selectedAction)
-              ? "Absen Hari Ini Sudah Tercatat / Menunggu Jeda 6 Jam"
-              : `Kirim Absen ${
-                  selectedAction === "CLOCK_OUT" ? "KELUAR" : "MASUK"
-                }`}
-          </button>
 
           {isKaryawanMode && (
             <div className="pt-1 space-y-1">
@@ -5394,26 +5159,26 @@ export default function AbsensiMultiServerPage() {
               <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-amber-500 border border-slate-200/80 shadow-sm space-y-2.5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-extrabold text-slate-800">
-                    2. Input Jadwal Mingguan Karyawan (File .PDF Khusus Admin)
+                    2. Input Jadwal Mingguan Karyawan (Gambar Khusus Admin)
                   </h2>
                   <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-extrabold uppercase">
                     KHUSUS ADMIN
                   </span>
                 </div>
                 <p className="text-[10px] text-slate-500">
-                  Unggah file <b>.PDF</b> jadwal yang dibuat Admin. Setelah
-                  diunggah, <b>Gambar Jadwal Keberangkatan Karyawan</b>{" "}
-                  otomatis muncul di board dasbor Admin maupun setiap dasbor
-                  Karyawan.
+                  Unggah <b>gambar jadwal</b> (JPG, PNG, WEBP) untuk
+                  ditampilkan di dasbor Admin maupun Karyawan tanpa
+                  menyinkronkan otomatis jadwal anggota (jadwal anggota diisi
+                  manual oleh Admin).
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold cursor-pointer shrink-0">
-                    Pilih File PDF
+                    Pilih Gambar Jadwal
                     <input
                       ref={scheduleInputRef}
                       type="file"
-                      accept=".pdf,application/pdf"
-                      onChange={(e) => void handleScheduleFile(e)}
+                      accept="image/*"
+                      onChange={(e) => void handleScheduleImageFile(e)}
                       className="hidden"
                     />
                   </label>
@@ -5424,39 +5189,13 @@ export default function AbsensiMultiServerPage() {
                     (schedulePoster || schedulePreview.length > 0) && (
                       <button
                         type="button"
-                        onClick={() => void handleDeleteSchedulePdf()}
+                        onClick={() => void handleDeleteScheduleImage()}
                         className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold shrink-0"
                       >
-                        Hapus File PDF
+                        Hapus Gambar
                       </button>
                     )}
                 </div>
-
-                {!posterCleared && schedulePreview.length > 0 && (
-                  <div className="space-y-1 pt-1 max-h-40 overflow-y-auto">
-                    {schedulePreview.map((r, i) => (
-                      <div
-                        key={i}
-                        className="flex items-center justify-between text-[11px] bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-100"
-                      >
-                        <span className="font-bold">
-                          {r.full_name} ({r.emp_code})
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
-                            r.shift_code === "OFF"
-                              ? "bg-rose-100 text-rose-700"
-                              : r.shift_code === "P/M"
-                              ? "bg-purple-100 text-purple-800"
-                              : "bg-emerald-100 text-emerald-800"
-                          }`}
-                        >
-                          {r.shift_label}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </section>
             )}
 
@@ -5704,7 +5443,7 @@ export default function AbsensiMultiServerPage() {
                                 {item.device_info ||
                                   emp?.last_device?.summary ||
                                   "Perangkat HP"}{" "}
-                                • {item.mode || "MANUAL KLIK"}
+                                • {item.mode || "SELFIE 1-KLIK + GPS"}
                               </div>
                               {item.notes && (
                                 <div className="text-[10px] text-slate-600 truncate">
@@ -5857,7 +5596,7 @@ export default function AbsensiMultiServerPage() {
 
                   <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                     <div className="text-[10px] font-extrabold text-slate-700">
-                      Jadwal Mingguan per Hari (Senin – Minggu):
+                      Jadwal Mingguan Manual per Hari (Senin – Minggu):
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
                       {DAYS_OF_WEEK.map((day) => {
