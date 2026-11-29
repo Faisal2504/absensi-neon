@@ -1,462 +1,616 @@
-import { NextResponse } from "next/server";
-import { Pool } from "pg";
+import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
-const globalForPg = globalThis as unknown as {
-  absensiPool?: Pool;
-  memoryStore?: {
-    officeQr: string;
-    schedulePoster: Record<string, unknown> | null;
-    posterCleared: boolean;
-    weeklySchedules: Record<string, Record<string, string>>;
-    qrPerEmployee: Record<string, boolean>;
-    qrNotifications: Record<string, string>;
-    pinMap: Record<string, string>;
-  };
+type RoleType = "ADMIN" | "MANAGER" | "STAFF";
+type ShiftCode = "P" | "S" | "M" | "P/M" | "OFF";
+type DayKey =
+  | "Senin"
+  | "Selasa"
+  | "Rabu"
+  | "Kamis"
+  | "Jumat"
+  | "Sabtu"
+  | "Minggu";
+type WeeklyScheduleMap = Record<DayKey, ShiftCode>;
+
+interface EmployeeRecord {
+  id: number;
+  emp_code: string;
+  full_name: string;
+  role: RoleType;
+  department: string;
+  pin_code: string;
+  shift_start_time?: string;
+  weekly_schedule?: WeeklyScheduleMap;
+  qr_enabled?: boolean;
+}
+
+interface LocationRecord {
+  id: number;
+  name: string;
+  latitude: number;
+  longitude: number;
+  radius_meters: number;
+}
+
+interface PunchRecord {
+  id?: number;
+  client_uuid: string;
+  employee_id: number;
+  entry_type: "CLOCK_IN" | "CLOCK_OUT";
+  punched_at: string;
+  is_offline_sync?: boolean;
+  qr_code?: string;
+  mode?: string;
+  notes?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  distance_meters?: number | null;
+  is_within_geofence?: boolean;
+  selfie_data?: string | null;
+  face_detected?: boolean;
+  auth_seal?: string;
+  full_name?: string;
+  emp_code?: string;
+  device_info?: string;
+}
+
+interface SchedulePosterRecord {
+  fileName: string;
+  uploadedAt: string;
+  uploadedBy: string;
+  imageDataUrl: string;
+  pdfDataUrl?: string;
+  summaryRows?: unknown[];
+}
+
+interface ServerStore {
+  officeQr: string;
+  employees: EmployeeRecord[];
+  locations: LocationRecord[];
+  entries: PunchRecord[];
+  weeklySchedules: Record<string, WeeklyScheduleMap>;
+  qrPerEmployee: Record<string, boolean>;
+  qrNotifications: Record<string, string>;
+  pinMap: Record<string, string>;
+  schedulePoster: SchedulePosterRecord | null;
+  posterCleared: boolean;
+}
+
+const DEFAULT_WEEKLY: WeeklyScheduleMap = {
+  Senin: "P",
+  Selasa: "P",
+  Rabu: "P",
+  Kamis: "P",
+  Jumat: "P",
+  Sabtu: "P",
+  Minggu: "OFF",
 };
 
-if (!globalForPg.memoryStore) {
-  globalForPg.memoryStore = {
-    officeQr: "ABSENSI-KANTOR-MPI-BTG",
-    schedulePoster: null,
-    posterCleared: false,
-    weeklySchedules: {},
-    qrPerEmployee: {},
-    qrNotifications: {},
-    pinMap: {},
-  };
-}
+const DEFAULT_STORE: ServerStore = {
+  officeQr: "ABSENSI-KANTOR-MPI-BTG",
+  employees: [
+    {
+      id: 1,
+      emp_code: "ADM-001",
+      full_name: "Admin Operasional",
+      role: "ADMIN",
+      department: "Administrator",
+      pin_code: "0000",
+      shift_start_time: "07.00",
+      weekly_schedule: { ...DEFAULT_WEEKLY },
+      qr_enabled: true,
+    },
+    {
+      id: 2,
+      emp_code: "MGR-001",
+      full_name: "Manager Operasional",
+      role: "MANAGER",
+      department: "Manajemen",
+      pin_code: "2026",
+      shift_start_time: "07.00",
+      weekly_schedule: { ...DEFAULT_WEEKLY },
+      qr_enabled: true,
+    },
+    {
+      id: 3,
+      emp_code: "AP-SCRTY-MPI.22112026.0001",
+      full_name: "ANGGAR PERMADI",
+      role: "STAFF",
+      department: "Security Dormitory Batang",
+      pin_code: "1001",
+      shift_start_time: "07.00",
+      weekly_schedule: { ...DEFAULT_WEEKLY },
+      qr_enabled: false,
+    },
+    {
+      id: 4,
+      emp_code: "DDS-SCRTY-MPI.22112026.0002",
+      full_name: "DANAR SETIAN SUGIYANTO",
+      role: "STAFF",
+      department: "Security Dormitory Batang",
+      pin_code: "0002",
+      shift_start_time: "15.00",
+      weekly_schedule: { ...DEFAULT_WEEKLY, Senin: "S", Selasa: "S", Rabu: "S", Kamis: "S", Jumat: "S", Sabtu: "S" },
+      qr_enabled: false,
+    },
+    {
+      id: 5,
+      emp_code: "JRA-SCRTY-MPI.22112026.0003",
+      full_name: "JULDA REKSA ADI",
+      role: "STAFF",
+      department: "Security Dormitory Batang",
+      pin_code: "0003",
+      shift_start_time: "23.00",
+      weekly_schedule: { ...DEFAULT_WEEKLY, Senin: "M", Selasa: "M", Rabu: "M", Kamis: "M", Jumat: "M", Sabtu: "M" },
+      qr_enabled: false,
+    },
+    {
+      id: 6,
+      emp_code: "LJ-SCRTY-MPI.22112026.0004",
+      full_name: "LATIF JUNIYANTON",
+      role: "STAFF",
+      department: "Security Dormitory Batang",
+      pin_code: "0004",
+      shift_start_time: "07.00",
+      weekly_schedule: { ...DEFAULT_WEEKLY },
+      qr_enabled: false,
+    },
+  ],
+  locations: [
+    {
+      id: 1,
+      name: "Kantor Utama",
+      latitude: -6.9148609,
+      longitude: 109.744683,
+      radius_meters: 150,
+    },
+  ],
+  entries: [],
+  weeklySchedules: {},
+  qrPerEmployee: {},
+  qrNotifications: {},
+  pinMap: {
+    "ADM-001": "0000",
+    "MGR-001": "2026",
+    "AP-SCRTY-MPI.22112026.0001": "1001",
+    "DDS-SCRTY-MPI.22112026.0002": "0002",
+    "JRA-SCRTY-MPI.22112026.0003": "0003",
+    "LJ-SCRTY-MPI.22112026.0004": "0004",
+  },
+  schedulePoster: null,
+  posterCleared: false,
+};
 
-function getPool(): Pool | null {
-  const conn = process.env.DATABASE_URL;
-  if (!conn) return null;
-  if (!globalForPg.absensiPool) {
-    globalForPg.absensiPool = new Pool({
-      connectionString: conn,
-      ssl: { rejectUnauthorized: false },
-    });
+const globalForAbsen = globalThis as unknown as {
+  __absensiMemoryStore?: ServerStore;
+  __pgPool?: {
+    query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
+  } | null;
+  __pgSchemaReady?: boolean;
+};
+
+function getMemoryStore(): ServerStore {
+  if (!globalForAbsen.__absensiMemoryStore) {
+    globalForAbsen.__absensiMemoryStore = JSON.parse(
+      JSON.stringify(DEFAULT_STORE)
+    ) as ServerStore;
   }
-  return globalForPg.absensiPool;
+  return globalForAbsen.__absensiMemoryStore;
 }
 
-async function ensureTables(pool: Pool) {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS app_kv_settings (
-      setting_key TEXT PRIMARY KEY,
-      setting_value JSONB NOT NULL,
-      updated_at TIMESTAMPTZ DEFAULT NOW()
-    );
-  `);
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS employees (
-      id SERIAL PRIMARY KEY,
-      emp_code TEXT UNIQUE NOT NULL,
-      full_name TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'STAFF',
-      department TEXT DEFAULT 'Security Dormitory Batang',
-      pin_code TEXT NOT NULL DEFAULT '1001',
-      shift_start_time TEXT DEFAULT '07.00',
-      weekly_schedule JSONB DEFAULT '{}'::jsonb,
-      qr_enabled BOOLEAN DEFAULT FALSE,
-      last_device JSONB DEFAULT NULL
-    );
-  `);
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS locations (
-      id SERIAL PRIMARY KEY,
-      name TEXT NOT NULL DEFAULT 'Kantor Utama',
-      latitude DOUBLE PRECISION NOT NULL DEFAULT -6.9148609,
-      longitude DOUBLE PRECISION NOT NULL DEFAULT 109.744683,
-      radius_meters INTEGER NOT NULL DEFAULT 150
-    );
-  `);
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS time_entries (
-      id SERIAL PRIMARY KEY,
-      client_uuid TEXT UNIQUE NOT NULL,
-      employee_id INTEGER NOT NULL,
-      entry_type TEXT NOT NULL,
-      punched_at TIMESTAMPTZ NOT NULL,
-      is_offline_sync BOOLEAN DEFAULT FALSE,
-      qr_code TEXT,
-      mode TEXT,
-      notes TEXT,
-      latitude DOUBLE PRECISION,
-      longitude DOUBLE PRECISION,
-      distance_meters INTEGER,
-      is_within_geofence BOOLEAN DEFAULT TRUE,
-      selfie_data TEXT,
-      face_detected BOOLEAN DEFAULT FALSE,
-      auth_seal TEXT,
-      full_name TEXT,
-      emp_code TEXT,
-      device_info TEXT
-    );
-  `);
+async function getPgPool() {
+  const connString = process.env.DATABASE_URL;
+  if (!connString) return null;
+  if (globalForAbsen.__pgPool !== undefined) {
+    return globalForAbsen.__pgPool;
+  }
+  try {
+    const pgModule = await import("pg");
+    const PoolCtor = pgModule.Pool || pgModule.default?.Pool;
+    if (!PoolCtor) {
+      globalForAbsen.__pgPool = null;
+      return null;
+    }
+    const pool = new PoolCtor({
+      connectionString: connString,
+      ssl: connString.includes("localhost")
+        ? false
+        : { rejectUnauthorized: false },
+    });
+    globalForAbsen.__pgPool = pool;
+    return pool;
+  } catch {
+    globalForAbsen.__pgPool = null;
+    return null;
+  }
 }
 
-async function readSetting(pool: Pool, key: string) {
-  const res = await pool.query(
-    `SELECT setting_value FROM app_kv_settings WHERE setting_key = $1 LIMIT 1`,
-    [key]
-  );
-  return res.rows[0]?.setting_value ?? null;
-}
-
-async function writeSetting(pool: Pool, key: string, value: unknown) {
-  await pool.query(
-    `INSERT INTO app_kv_settings (setting_key, setting_value, updated_at)
-     VALUES ($1, $2::jsonb, NOW())
-     ON CONFLICT (setting_key)
-     DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`,
-    [key, JSON.stringify(value)]
-  );
-}
-
-async function buildFullState(pool: Pool | null) {
-  const mem = globalForPg.memoryStore!;
+async function ensurePgSchemaAndLoad(): Promise<{
+  store: ServerStore;
+  dbConnected: boolean;
+  dbError?: string;
+}> {
+  const mem = getMemoryStore();
+  const pool = await getPgPool();
   if (!pool) {
     return {
-      ok: true,
+      store: mem,
       dbConnected: false,
-      officeQr: mem.officeQr,
-      schedulePoster: mem.posterCleared ? null : mem.schedulePoster,
-      posterCleared: mem.posterCleared,
-      weeklySchedules: mem.weeklySchedules,
-      qrPerEmployee: mem.qrPerEmployee,
-      qrNotifications: mem.qrNotifications,
-      pinMap: mem.pinMap,
-      employees: [],
-      locations: [],
-      entries: [],
+      dbError: process.env.DATABASE_URL
+        ? "Driver pg tidak tersedia, menggunakan store memori."
+        : "DATABASE_URL belum diatur.",
     };
   }
 
-  await ensureTables(pool);
-
-  const [empRes, locRes, entryRes, posterVal, clearedVal, qrVal, weeklyVal, qrEmpVal, qrNotifVal, pinMapVal] =
-    await Promise.all([
-      pool.query(`SELECT * FROM employees ORDER BY id ASC`),
-      pool.query(`SELECT * FROM locations ORDER BY id ASC`),
-      pool.query(`SELECT * FROM time_entries ORDER BY punched_at DESC LIMIT 600`),
-      readSetting(pool, "schedule_poster"),
-      readSetting(pool, "poster_cleared"),
-      readSetting(pool, "office_qr"),
-      readSetting(pool, "weekly_schedules"),
-      readSetting(pool, "qr_per_employee"),
-      readSetting(pool, "qr_notifications"),
-      readSetting(pool, "pin_map"),
-    ]);
-
-  const isCleared = Boolean(clearedVal?.cleared ?? mem.posterCleared);
-  const resolvedPoster = isCleared ? null : posterVal ?? mem.schedulePoster;
-
-  return {
-    ok: true,
-    dbConnected: true,
-    officeQr: (qrVal?.code as string) || mem.officeQr,
-    schedulePoster: resolvedPoster,
-    posterCleared: isCleared,
-    weeklySchedules: (weeklyVal as Record<string, Record<string, string>>) || mem.weeklySchedules,
-    qrPerEmployee: (qrEmpVal as Record<string, boolean>) || mem.qrPerEmployee,
-    qrNotifications: (qrNotifVal as Record<string, string>) || mem.qrNotifications,
-    pinMap: (pinMapVal as Record<string, string>) || mem.pinMap,
-    employees: empRes.rows,
-    locations: locRes.rows,
-    entries: entryRes.rows,
-  };
-}
-
-export async function GET() {
-  const pool = getPool();
   try {
-    const state = await buildFullState(pool);
-    return NextResponse.json(state, {
-      headers: { "Cache-Control": "no-store, max-age=0" },
-    });
+    if (!globalForAbsen.__pgSchemaReady) {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS absensi_app_state (
+          id INTEGER PRIMARY KEY,
+          state_json JSONB NOT NULL,
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+        );
+      `);
+      globalForAbsen.__pgSchemaReady = true;
+    }
+
+    const res = await pool.query(
+      "SELECT state_json FROM absensi_app_state WHERE id = 1 LIMIT 1"
+    );
+    if (res.rows.length > 0 && res.rows[0].state_json) {
+      const saved = res.rows[0].state_json as Partial<ServerStore>;
+      const merged: ServerStore = {
+        ...mem,
+        ...saved,
+        employees:
+          Array.isArray(saved.employees) && saved.employees.length > 0
+            ? saved.employees
+            : mem.employees,
+        locations:
+          Array.isArray(saved.locations) && saved.locations.length > 0
+            ? saved.locations
+            : mem.locations,
+        entries: Array.isArray(saved.entries) ? saved.entries : mem.entries,
+        weeklySchedules:
+          saved.weeklySchedules && typeof saved.weeklySchedules === "object"
+            ? saved.weeklySchedules
+            : mem.weeklySchedules,
+        qrPerEmployee:
+          saved.qrPerEmployee && typeof saved.qrPerEmployee === "object"
+            ? saved.qrPerEmployee
+            : mem.qrPerEmployee,
+        qrNotifications:
+          saved.qrNotifications && typeof saved.qrNotifications === "object"
+            ? saved.qrNotifications
+            : mem.qrNotifications,
+        pinMap:
+          saved.pinMap && typeof saved.pinMap === "object"
+            ? saved.pinMap
+            : mem.pinMap,
+        schedulePoster:
+          saved.posterCleared ? null : saved.schedulePoster ?? mem.schedulePoster,
+        posterCleared: Boolean(saved.posterCleared),
+      };
+      globalForAbsen.__absensiMemoryStore = merged;
+      return { store: merged, dbConnected: true };
+    }
+
+    await pool.query(
+      `INSERT INTO absensi_app_state (id, state_json, updated_at)
+       VALUES (1, $1::jsonb, NOW())
+       ON CONFLICT (id) DO NOTHING`,
+      [JSON.stringify(mem)]
+    );
+    return { store: mem, dbConnected: true };
   } catch (err) {
-    const mem = globalForPg.memoryStore!;
-    return NextResponse.json({
-      ok: true,
+    return {
+      store: mem,
       dbConnected: false,
-      dbError: err instanceof Error ? err.message : "DB Error",
-      officeQr: mem.officeQr,
-      schedulePoster: mem.posterCleared ? null : mem.schedulePoster,
-      posterCleared: mem.posterCleared,
-      weeklySchedules: mem.weeklySchedules,
-      qrPerEmployee: mem.qrPerEmployee,
-      qrNotifications: mem.qrNotifications,
-      pinMap: mem.pinMap,
-      employees: [],
-      locations: [],
-      entries: [],
-    });
+      dbError: err instanceof Error ? err.message : "Koneksi DB gagal",
+    };
   }
 }
 
-export async function POST(req: Request) {
-  const pool = getPool();
-  const mem = globalForPg.memoryStore!;
+async function persistStore(store: ServerStore): Promise<boolean> {
+  globalForAbsen.__absensiMemoryStore = store;
+  const pool = await getPgPool();
+  if (!pool) return false;
+  try {
+    if (!globalForAbsen.__pgSchemaReady) {
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS absensi_app_state (
+          id INTEGER PRIMARY KEY,
+          state_json JSONB NOT NULL,
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+        );
+      `);
+      globalForAbsen.__pgSchemaReady = true;
+    }
+    await pool.query(
+      `INSERT INTO absensi_app_state (id, state_json, updated_at)
+       VALUES (1, $1::jsonb, NOW())
+       ON CONFLICT (id) DO UPDATE
+       SET state_json = EXCLUDED.state_json, updated_at = NOW()`,
+      [JSON.stringify(store)]
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
 
+function buildStateResponse(
+  store: ServerStore,
+  dbConnected: boolean,
+  extra: Record<string, unknown> = {}
+) {
+  return NextResponse.json({
+    ok: true,
+    dbConnected,
+    officeQr: store.officeQr,
+    employees: store.employees,
+    locations: store.locations,
+    entries: store.entries,
+    weeklySchedules: store.weeklySchedules,
+    qrPerEmployee: store.qrPerEmployee,
+    qrNotifications: store.qrNotifications,
+    pinMap: store.pinMap,
+    schedulePoster: store.posterCleared ? null : store.schedulePoster,
+    posterCleared: store.posterCleared,
+    ...extra,
+  });
+}
+
+export async function GET() {
+  const { store, dbConnected, dbError } = await ensurePgSchemaAndLoad();
+  return buildStateResponse(store, dbConnected, dbError ? { dbError } : {});
+}
+
+export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const action = String(body?.action || "");
-    const payload = body?.payload || {};
+    const payload =
+      body?.payload && typeof body.payload === "object"
+        ? (body.payload as Record<string, unknown>)
+        : {};
 
-    if (pool) {
-      await ensureTables(pool);
-    }
-
-    if (action === "SAVE_SCHEDULE_POSTER") {
-      const poster = payload?.poster || null;
-      mem.posterCleared = false;
-      mem.schedulePoster = poster;
-      if (pool && poster) {
-        await writeSetting(pool, "poster_cleared", { cleared: false });
-        await writeSetting(pool, "schedule_poster", poster);
-      }
-      const state = await buildFullState(pool);
-      return NextResponse.json(state);
-    }
-
-    if (action === "DELETE_SCHEDULE_POSTER") {
-      mem.posterCleared = true;
-      mem.schedulePoster = null;
-      if (pool) {
-        await writeSetting(pool, "poster_cleared", { cleared: true });
-        await writeSetting(pool, "schedule_poster", null);
-      }
-      const state = await buildFullState(pool);
-      return NextResponse.json(state);
-    }
-
-    if (action === "SAVE_QR") {
-      const code = String(payload?.qrCode || "ABSENSI-KANTOR-MPI-BTG").trim().toUpperCase();
-      mem.officeQr = code;
-      if (pool) {
-        await writeSetting(pool, "office_qr", { code });
-      }
-      const state = await buildFullState(pool);
-      return NextResponse.json(state);
-    }
-
-    if (action === "SET_EMPLOYEE_QR_MODE") {
-      const code = String(payload?.emp_code || "").trim().toUpperCase();
-      const enabled = Boolean(payload?.qr_enabled);
-      const notif = String(payload?.notification || "");
-      if (code) {
-        mem.qrPerEmployee[code] = enabled;
-        if (notif) mem.qrNotifications[code] = notif;
-      }
-      if (pool && code) {
-        await pool.query(`UPDATE employees SET qr_enabled = $1 WHERE UPPER(emp_code) = $2`, [
-          enabled,
-          code,
-        ]);
-        await writeSetting(pool, "qr_per_employee", mem.qrPerEmployee);
-        await writeSetting(pool, "qr_notifications", mem.qrNotifications);
-      }
-      const state = await buildFullState(pool);
-      return NextResponse.json(state);
-    }
-
-    if (action === "SAVE_LOCATION") {
-      const lat = Number(payload?.latitude ?? -6.9148609);
-      const lng = Number(payload?.longitude ?? 109.744683);
-      const rad = Math.max(150, Math.round(Number(payload?.radius_meters ?? 150)));
-      if (pool) {
-        await pool.query(
-          `INSERT INTO locations (id, name, latitude, longitude, radius_meters)
-           VALUES (1, 'Kantor Utama', $1, $2, $3)
-           ON CONFLICT (id)
-           DO UPDATE SET latitude = EXCLUDED.latitude, longitude = EXCLUDED.longitude, radius_meters = EXCLUDED.radius_meters`,
-          [lat, lng, rad]
-        );
-      }
-      const state = await buildFullState(pool);
-      return NextResponse.json(state);
-    }
-
-    if (action === "SAVE_EMPLOYEE") {
-      const code = String(payload?.emp_code || "").trim().toUpperCase();
-      const fullName = String(payload?.full_name || "").trim();
-      const role = String(payload?.role || "STAFF").toUpperCase();
-      const dept = String(payload?.department || "Security Dormitory Batang").trim();
-      const pin = String(payload?.pin_code || "1001").trim();
-      const shiftStart = String(payload?.shift_start_time || "07.00").trim();
-      const wk = payload?.weekly_schedule || {};
-      const qrEnabled = Boolean(payload?.qr_enabled);
-
-      if (code) {
-        mem.pinMap[code] = pin;
-        mem.weeklySchedules[code] = wk;
-        mem.qrPerEmployee[code] = qrEnabled;
-      }
-
-      if (pool && code && fullName) {
-        await pool.query(
-          `INSERT INTO employees (emp_code, full_name, role, department, pin_code, shift_start_time, weekly_schedule, qr_enabled)
-           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
-           ON CONFLICT (emp_code)
-           DO UPDATE SET
-             full_name = EXCLUDED.full_name,
-             role = EXCLUDED.role,
-             department = EXCLUDED.department,
-             pin_code = EXCLUDED.pin_code,
-             shift_start_time = EXCLUDED.shift_start_time,
-             weekly_schedule = EXCLUDED.weekly_schedule,
-             qr_enabled = EXCLUDED.qr_enabled`,
-          [code, fullName, role, dept, pin, shiftStart, JSON.stringify(wk), qrEnabled]
-        );
-        if (body?.weeklySchedules) {
-          mem.weeklySchedules = { ...mem.weeklySchedules, ...body.weeklySchedules };
-        }
-        if (body?.pinMap) {
-          mem.pinMap = { ...mem.pinMap, ...body.pinMap };
-        }
-        await writeSetting(pool, "weekly_schedules", mem.weeklySchedules);
-        await writeSetting(pool, "pin_map", mem.pinMap);
-        await writeSetting(pool, "qr_per_employee", mem.qrPerEmployee);
-      }
-      const state = await buildFullState(pool);
-      return NextResponse.json(state);
-    }
-
-    if (action === "DELETE_EMPLOYEE") {
-      const id = Number(payload?.id || 0);
-      const code = String(payload?.emp_code || "").trim().toUpperCase();
-      if (pool) {
-        if (id > 0) await pool.query(`DELETE FROM employees WHERE id = $1`, [id]);
-        if (code) await pool.query(`DELETE FROM employees WHERE UPPER(emp_code) = $1`, [code]);
-      }
-      const state = await buildFullState(pool);
-      return NextResponse.json(state);
-    }
+    const { store, dbConnected } = await ensurePgSchemaAndLoad();
+    let syncedCount = 0;
+    const syncedUuids: string[] = [];
 
     if (action === "SUBMIT_PUNCH") {
-      const punches = Array.isArray(body?.punches) ? body.punches : [];
-      const syncedUuids: string[] = [];
+      const punches = Array.isArray(body?.punches)
+        ? (body.punches as PunchRecord[])
+        : [];
+      const existingUuids = new Set(store.entries.map((e) => e.client_uuid));
+
       for (const p of punches) {
-        if (!p?.client_uuid) continue;
-        syncedUuids.push(String(p.client_uuid));
-        if (pool) {
-          await pool.query(
-            `INSERT INTO time_entries (
-              client_uuid, employee_id, entry_type, punched_at, is_offline_sync,
-              qr_code, mode, notes, latitude, longitude, distance_meters,
-              is_within_geofence, selfie_data, face_detected, auth_seal,
-              full_name, emp_code, device_info
-            ) VALUES (
-              $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18
-            ) ON CONFLICT (client_uuid) DO NOTHING`,
-            [
-              String(p.client_uuid),
-              Number(p.employee_id) || 0,
-              String(p.entry_type || "CLOCK_IN"),
-              p.punched_at || new Date().toISOString(),
-              Boolean(p.is_offline_sync),
-              p.qr_code || null,
-              p.mode || null,
-              p.notes || null,
-              p.latitude ?? null,
-              p.longitude ?? null,
-              p.distance_meters ?? null,
-              p.is_within_geofence ?? true,
-              p.selfie_data || null,
-              Boolean(p.face_detected),
-              p.auth_seal || null,
-              p.full_name || null,
-              p.emp_code || null,
-              p.device_info || null,
-            ]
+        const uuid =
+          String(p.client_uuid || "").trim() ||
+          `srv-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        syncedUuids.push(uuid);
+        if (!existingUuids.has(uuid)) {
+          existingUuids.add(uuid);
+          const nextId =
+            store.entries.reduce((m, item) => Math.max(m, item.id || 0), 0) + 1;
+          store.entries.unshift({
+            ...p,
+            id: nextId,
+            client_uuid: uuid,
+            entry_type:
+              String(p.entry_type).toUpperCase() === "CLOCK_OUT"
+                ? "CLOCK_OUT"
+                : "CLOCK_IN",
+            punched_at: p.punched_at || new Date().toISOString(),
+            is_offline_sync: false,
+          });
+          syncedCount++;
+        } else {
+          store.entries = store.entries.map((item) =>
+            item.client_uuid === uuid ? { ...item, is_offline_sync: false } : item
           );
         }
       }
-      const state = await buildFullState(pool);
-      return NextResponse.json({
-        ...state,
-        syncedUuids,
-        syncedCount: syncedUuids.length,
+    } else if (action === "UPDATE_ENTRY") {
+      const uuid = String(payload.client_uuid || "");
+      const id = Number(payload.id || 0);
+      store.entries = store.entries.map((item) => {
+        const match =
+          (uuid && item.client_uuid === uuid) || (id > 0 && item.id === id);
+        if (!match) return item;
+        return {
+          ...item,
+          entry_type:
+            String(payload.entry_type || item.entry_type).toUpperCase() ===
+            "CLOCK_OUT"
+              ? "CLOCK_OUT"
+              : "CLOCK_IN",
+          punched_at: String(payload.punched_at || item.punched_at),
+          notes:
+            payload.notes !== undefined ? String(payload.notes) : item.notes,
+        };
       });
-    }
-
-    if (action === "UPDATE_ENTRY") {
-      if (pool && payload?.client_uuid) {
-        await pool.query(
-          `UPDATE time_entries
-           SET entry_type = $1, punched_at = $2, notes = $3
-           WHERE client_uuid = $4`,
-          [
-            String(payload.entry_type || "CLOCK_IN"),
-            payload.punched_at,
-            payload.notes || "",
-            String(payload.client_uuid),
-          ]
-        );
-      }
-      const state = await buildFullState(pool);
-      return NextResponse.json(state);
-    }
-
-    if (action === "DELETE_ENTRY") {
-      if (pool && payload?.client_uuid) {
-        await pool.query(`DELETE FROM time_entries WHERE client_uuid = $1`, [
-          String(payload.client_uuid),
-        ]);
-      }
-      const state = await buildFullState(pool);
-      return NextResponse.json(state);
-    }
-
-    if (action === "VERIFY_LOGIN") {
-      const code = String(payload?.emp_code || "").trim().toUpperCase();
-      const pin = String(payload?.pin_code || "").trim();
-      const state = await buildFullState(pool);
-      const matched = (state.employees as Array<Record<string, unknown>>).find(
-        (e) =>
-          (String(e.emp_code || "").toUpperCase() === code ||
-            String(e.full_name || "").toUpperCase() === code) &&
-          String(e.pin_code || "").trim() === pin
+    } else if (action === "DELETE_ENTRY") {
+      const uuid = String(payload.client_uuid || "");
+      const id = Number(payload.id || 0);
+      store.entries = store.entries.filter(
+        (item) =>
+          !(
+            (uuid && item.client_uuid === uuid) ||
+            (id > 0 && item.id === id)
+          )
       );
-      if (pool && matched && payload?.device_detail) {
-        await pool.query(
-          `UPDATE employees SET last_device = $1::jsonb WHERE UPPER(emp_code) = $2`,
-          [JSON.stringify(payload.device_detail), String(matched.emp_code).toUpperCase()]
-        );
-      }
-      return NextResponse.json({
-        ...state,
-        matchedEmployee: matched || null,
-      });
-    }
+    } else if (action === "SAVE_EMPLOYEE") {
+      const code = String(payload.emp_code || "")
+        .trim()
+        .toUpperCase();
+      const name = String(payload.full_name || "").trim();
+      const pin = String(payload.pin_code ?? "").trim();
+      if (code && name) {
+        const roleRaw = String(payload.role || "STAFF").toUpperCase();
+        const role: RoleType =
+          roleRaw === "ADMIN" || roleRaw === "MANAGER" ? roleRaw : "STAFF";
+        const weekly =
+          payload.weekly_schedule && typeof payload.weekly_schedule === "object"
+            ? (payload.weekly_schedule as WeeklyScheduleMap)
+            : { ...DEFAULT_WEEKLY };
 
-    if (action === "AI_GEMINI_SYNC_SCHEDULE") {
-      if (payload?.poster && !payload?.posterCleared) {
-        mem.posterCleared = false;
-        mem.schedulePoster = payload.poster;
-        if (pool) {
-          await writeSetting(pool, "poster_cleared", { cleared: false });
-          await writeSetting(pool, "schedule_poster", payload.poster);
+        store.weeklySchedules[code] = weekly;
+        if (pin) {
+          store.pinMap[code] = pin;
+        }
+        if (payload.qr_enabled !== undefined) {
+          store.qrPerEmployee[code] = Boolean(payload.qr_enabled);
+        }
+
+        const idx = store.employees.findIndex(
+          (e) =>
+            e.emp_code.toUpperCase() === code ||
+            (Number(payload.id || 0) > 0 && e.id === Number(payload.id))
+        );
+        const record: EmployeeRecord = {
+          id:
+            idx >= 0
+              ? store.employees[idx].id
+              : Number(payload.id) || Date.now(),
+          emp_code: code,
+          full_name: name,
+          role,
+          department: String(
+            payload.department || "Security Dormitory Batang"
+          ),
+          pin_code: pin || (idx >= 0 ? store.employees[idx].pin_code : "1001"),
+          shift_start_time: String(payload.shift_start_time || "07.00"),
+          weekly_schedule: weekly,
+          qr_enabled:
+            payload.qr_enabled !== undefined
+              ? Boolean(payload.qr_enabled)
+              : idx >= 0
+              ? Boolean(store.employees[idx].qr_enabled)
+              : false,
+        };
+
+        if (idx >= 0) {
+          store.employees[idx] = { ...store.employees[idx], ...record };
+        } else {
+          store.employees.push(record);
         }
       }
-      const state = await buildFullState(pool);
-      return NextResponse.json({
-        ...state,
-        aiReport: payload?.healthReport || null,
+    } else if (action === "DELETE_EMPLOYEE") {
+      const code = String(payload.emp_code || "")
+        .trim()
+        .toUpperCase();
+      const id = Number(payload.id || 0);
+      store.employees = store.employees.filter(
+        (e) =>
+          !((code && e.emp_code.toUpperCase() === code) || (id > 0 && e.id === id))
+      );
+      if (code) {
+        delete store.pinMap[code];
+        delete store.qrPerEmployee[code];
+      }
+    } else if (action === "SAVE_LOCATION") {
+      const lat = Number(payload.latitude);
+      const lng = Number(payload.longitude);
+      const rad = Math.max(150, Math.round(Number(payload.radius_meters) || 150));
+      if (!isNaN(lat) && !isNaN(lng)) {
+        store.locations = [
+          {
+            id: Number(payload.id) || 1,
+            name: String(payload.name || "Kantor Utama"),
+            latitude: lat,
+            longitude: lng,
+            radius_meters: rad,
+          },
+        ];
+      }
+    } else if (action === "SAVE_QR") {
+      const nextQr = String(payload.qrCode || "")
+        .trim()
+        .toUpperCase();
+      if (nextQr) store.officeQr = nextQr;
+    } else if (action === "SET_EMPLOYEE_QR_MODE") {
+      const code = String(payload.emp_code || "")
+        .trim()
+        .toUpperCase();
+      const enabled = Boolean(payload.qr_enabled);
+      if (code) {
+        store.qrPerEmployee[code] = enabled;
+        if (typeof payload.notification === "string") {
+          store.qrNotifications[code] = payload.notification;
+        }
+        store.employees = store.employees.map((e) =>
+          e.emp_code.toUpperCase() === code ? { ...e, qr_enabled: enabled } : e
+        );
+      }
+    } else if (action === "SAVE_SCHEDULE_POSTER") {
+      const poster = payload.poster as SchedulePosterRecord | undefined;
+      if (poster && poster.imageDataUrl) {
+        store.posterCleared = false;
+        store.schedulePoster = poster;
+      }
+    } else if (action === "DELETE_SCHEDULE_POSTER") {
+      store.posterCleared = true;
+      store.schedulePoster = null;
+    } else if (action === "VERIFY_LOGIN") {
+      const codeOrName = String(payload.emp_code || "")
+        .trim()
+        .toUpperCase();
+      const pin = String(payload.pin_code ?? "").trim();
+      const matched = store.employees.find((e) => {
+        const empCode = e.emp_code.toUpperCase();
+        const empPin = String(store.pinMap[empCode] ?? e.pin_code ?? "").trim();
+        return (
+          (empCode === codeOrName || e.full_name.toUpperCase() === codeOrName) &&
+          empPin === pin
+        );
       });
+      await persistStore(store);
+      return buildStateResponse(store, dbConnected, {
+        matchedEmployee: matched || null,
+      });
+    } else if (action === "AI_GEMINI_SYNC_SCHEDULE") {
+      const p =
+        body?.payload && typeof body.payload === "object"
+          ? (body.payload as Record<string, unknown>)
+          : {};
+      if (p.weeklySchedules && typeof p.weeklySchedules === "object") {
+        store.weeklySchedules = {
+          ...store.weeklySchedules,
+          ...(p.weeklySchedules as Record<string, WeeklyScheduleMap>),
+        };
+      }
+      if (p.posterCleared) {
+        store.posterCleared = true;
+        store.schedulePoster = null;
+      } else if (
+        p.poster &&
+        typeof p.poster === "object" &&
+        (p.poster as SchedulePosterRecord).imageDataUrl
+      ) {
+        store.posterCleared = false;
+        store.schedulePoster = p.poster as SchedulePosterRecord;
+      }
     }
 
-    const state = await buildFullState(pool);
-    return NextResponse.json(state);
+    const savedToDb = await persistStore(store);
+    return buildStateResponse(store, dbConnected || savedToDb, {
+      syncedCount,
+      syncedUuids,
+    });
   } catch (err) {
+    const store = getMemoryStore();
     return NextResponse.json(
       {
         ok: false,
-        error: err instanceof Error ? err.message : "Server error",
+        dbConnected: false,
+        error: err instanceof Error ? err.message : "Kesalahan server",
+        employees: store.employees,
+        locations: store.locations,
+        entries: store.entries,
       },
       { status: 500 }
     );
