@@ -125,7 +125,7 @@ const APP_LOGO_SRC = "/fast-absensi-pro-mfr.png";
 
 const DEFAULT_LAT = -6.9148609;
 const DEFAULT_LNG = 109.744683;
-const DEFAULT_RADIUS = 500;
+const DEFAULT_RADIUS = 800;
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const LATE_GRACE_MINUTES = 5;
 
@@ -771,6 +771,7 @@ function ensureLockedEmployees(
     return {
       ...e,
       emp_code: empCodeClean,
+      pin_code: String(e.pin_code || "").trim() || "1001",
       role: normalizeRole(e.role),
       shift_start_time: normalizeShiftTime(e.shift_start_time),
       weekly_schedule: resolvedSchedule,
@@ -805,6 +806,45 @@ function ensureLockedEmployees(
   });
 
   return normalized;
+}
+
+function getAllKnownEmployeesForLogin(currentStateEmployees: Employee[]): Employee[] {
+  const merged = new Map<string, Employee>();
+
+  const pushEmp = (raw: Employee) => {
+    const code = String(raw.emp_code || "").trim().toUpperCase();
+    const name = String(raw.full_name || "").trim().toUpperCase();
+    const key = code || name || `ID-${raw.id}`;
+    const existing = merged.get(key);
+    merged.set(key, {
+      ...(existing || {}),
+      ...raw,
+      emp_code: code || existing?.emp_code || "",
+      full_name: String(raw.full_name || existing?.full_name || "").trim(),
+      pin_code: String(raw.pin_code ?? existing?.pin_code ?? "").trim(),
+      role: normalizeRole(raw.role || existing?.role),
+    });
+  };
+
+  DEFAULT_EMPLOYEES.forEach(pushEmp);
+
+  if (typeof window !== "undefined") {
+    try {
+      const rawCache = localStorage.getItem(CACHE_KEY);
+      if (rawCache) {
+        const parsed = JSON.parse(rawCache);
+        if (Array.isArray(parsed?.employees)) {
+          parsed.employees.forEach(pushEmp);
+        }
+      }
+    } catch {
+      // Abaikan error cache
+    }
+  }
+
+  currentStateEmployees.forEach(pushEmp);
+
+  return Array.from(merged.values());
 }
 
 const DEFAULT_LOCATIONS: LocationItem[] = [
@@ -1930,12 +1970,15 @@ export default function AbsensiMultiServerPage() {
                     : Boolean(prevMatch?.qr_enabled);
                 nextQrMap[codeUpper] = resolvedQr;
 
+                const resolvedPin =
+                  String(e.pin_code || "").trim() ||
+                  String(prevMatch?.pin_code || "").trim() ||
+                  "1001";
+
                 return {
                   ...e,
                   emp_code: codeUpper,
-                  pin_code: String(
-                    e.pin_code || prevMatch?.pin_code || "1001"
-                  ).trim(),
+                  pin_code: resolvedPin,
                   shift_start_time: normalizeShiftTime(
                     e.shift_start_time ||
                       prevMatch?.shift_start_time ||
@@ -2417,7 +2460,17 @@ export default function AbsensiMultiServerPage() {
     const devInfo = collectHpDeviceSystemInfo(new Date(nowMs).toISOString());
     setCurrentHpDevice(devInfo);
 
-    let matched: Employee | undefined;
+    const candidatePool = getAllKnownEmployeesForLogin(employees);
+    const findLocalMatch = (list: Employee[]): Employee | undefined =>
+      list.find((emp) => {
+        const empCode = String(emp.emp_code || "").trim().toUpperCase();
+        const empName = String(emp.full_name || "").trim().toUpperCase();
+        const empPin = String(emp.pin_code ?? "").trim();
+        const idOrNameMatch = empCode === codeClean || empName === codeClean;
+        return idOrNameMatch && empPin === pinClean;
+      });
+
+    let matched: Employee | undefined = findLocalMatch(candidatePool);
 
     if (navigator.onLine) {
       try {
@@ -2438,27 +2491,13 @@ export default function AbsensiMultiServerPage() {
         if (res.ok && data?.ok && data.matchedEmployee) {
           applyServerState(data);
           matched = data.matchedEmployee as Employee;
-        } else if (res.status === 401) {
-          setIsLoggingInStaff(false);
-          notify(
-            "err",
-            data?.error ||
-              "ID Karyawan atau PIN salah / belum sinkron di server Admin."
-          );
-          return;
+        } else if (Array.isArray(data?.employees) && data.employees.length > 0) {
+          const fromSrv = findLocalMatch(data.employees as Employee[]);
+          if (fromSrv) matched = fromSrv;
         }
       } catch {
-        // Fallback ke daftar karyawan lokal jika jaringan terputus
+        // Fallback ke data lokal/cache jika permintaan jaringan gagal
       }
-    }
-
-    if (!matched) {
-      matched = employees.find(
-        (emp) =>
-          emp.role === "STAFF" &&
-          emp.emp_code.trim().toUpperCase() === codeClean &&
-          String(emp.pin_code || "").trim() === pinClean
-      );
     }
 
     setIsLoggingInStaff(false);
@@ -2466,34 +2505,92 @@ export default function AbsensiMultiServerPage() {
     if (!matched) {
       notify(
         "err",
-        "ID Karyawan atau PIN salah / belum terdaftar di server Admin."
+        "ID Karyawan atau PIN salah. Pastikan ID Karyawan dan PIN sesuai yang diatur Admin."
       );
       return;
     }
 
+    const resolvedCode = String(matched.emp_code || codeClean)
+      .trim()
+      .toUpperCase();
+    const resolvedPin = String(matched.pin_code || pinClean).trim();
+
+    const syncedEmp: Employee = {
+      ...matched,
+      emp_code: resolvedCode,
+      pin_code: resolvedPin,
+      role: normalizeRole(matched.role),
+      last_device: devInfo,
+    };
+
     const devReg = loadDeviceRegistry();
-    devReg[matched.emp_code] = devInfo;
+    devReg[resolvedCode] = devInfo;
     localStorage.setItem(DEVICE_REG_KEY, JSON.stringify(devReg));
 
-    setEmployees((prev) =>
-      prev.map((emp) =>
-        emp.emp_code.toUpperCase() === matched!.emp_code.toUpperCase()
-          ? { ...emp, last_device: devInfo }
-          : emp
-      )
-    );
+    setEmployees((prev) => {
+      const exists = prev.some(
+        (emp) =>
+          emp.emp_code.toUpperCase() === resolvedCode ||
+          Number(emp.id) === Number(syncedEmp.id)
+      );
+      const next = exists
+        ? prev.map((emp) =>
+            emp.emp_code.toUpperCase() === resolvedCode ||
+            Number(emp.id) === Number(syncedEmp.id)
+              ? { ...emp, ...syncedEmp, last_device: devInfo }
+              : emp
+          )
+        : [...prev, syncedEmp];
 
-    setStaffEmpId(Number(matched.id));
-    setStaffEmpCode(matched.emp_code.toUpperCase());
-    localStorage.setItem(STAFF_EMP_KEY, String(matched.id));
-    localStorage.setItem(STAFF_EMP_CODE_KEY, matched.emp_code.toUpperCase());
+      try {
+        const rawCache = localStorage.getItem(CACHE_KEY);
+        const parsedCache = rawCache ? JSON.parse(rawCache) : {};
+        localStorage.setItem(
+          CACHE_KEY,
+          JSON.stringify({
+            ...parsedCache,
+            employees: next,
+          })
+        );
+      } catch {
+        // Abaikan error cache
+      }
+      return next;
+    });
+
+    if (navigator.onLine) {
+      void fetch("/api/absen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "SAVE_EMPLOYEE",
+          payload: {
+            id: syncedEmp.id,
+            emp_code: resolvedCode,
+            full_name: syncedEmp.full_name,
+            role: syncedEmp.role,
+            department: syncedEmp.department || "Security Dormitory Batang",
+            pin_code: resolvedPin,
+            shift_start_time: normalizeShiftTime(syncedEmp.shift_start_time),
+            weekly_schedule: syncedEmp.weekly_schedule,
+            qr_enabled: Boolean(syncedEmp.qr_enabled),
+          },
+        }),
+        cache: "no-store",
+      }).catch(() => {});
+    }
+
+    setStaffEmpId(Number(syncedEmp.id) || 3);
+    setStaffEmpCode(resolvedCode);
+    localStorage.setItem(STAFF_EMP_KEY, String(Number(syncedEmp.id) || 3));
+    localStorage.setItem(STAFF_EMP_CODE_KEY, resolvedCode);
     localStorage.setItem(STAFF_SESSION_KEY, "1");
     setIsStaffLoggedIn(true);
     setStaffLoginPin("");
 
     notify(
       "ok",
-      `Login berhasil: ${matched.full_name} (${matched.emp_code}) • Data & jadwal sinkron dari Admin!`
+      `Login berhasil: ${syncedEmp.full_name} (${resolvedCode}) • Data & jadwal sinkron!`
     );
   };
 
@@ -3251,7 +3348,7 @@ export default function AbsensiMultiServerPage() {
     if (isKaryawanMode && !isQrModeActiveForActiveUser) {
       notify(
         "err",
-        "Mode QR Code untuk akun Anda sedang NONAKTIF. Silakan izin dulu ke Admin untuk mengaktifkan absen QR Code saat terjadi error foto selfie."
+        "Mode QR Code untuk akun Anda sedang NONAKTIF. Silakan izin dulu ke Admin agar absen QR diaktifkan saat terjadi error foto selfie."
       );
       return;
     }
@@ -6417,100 +6514,95 @@ export default function AbsensiMultiServerPage() {
                       onClick={fillFromCurrentGps}
                       className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold"
                     >
-                      Isi dari GPS
+                      Ambil GPS
                     </button>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <div>
-                      <label className="block text-[9px] font-bold text-slate-500 mb-0.5">
-                        Latitude
-                      </label>
-                      <input
-                        type="text"
-                        value={latInput}
-                        onChange={(e) => setLatInput(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[9px] font-bold text-slate-500 mb-0.5">
-                        Longitude
-                      </label>
-                      <input
-                        type="text"
-                        value={lngInput}
-                        onChange={(e) => setLngInput(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[9px] font-bold text-slate-500 mb-0.5">
-                        Radius (m)
-                      </label>
-                      <input
-                        type="number"
-                        value={radiusInput}
-                        onChange={(e) => setRadiusInput(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                      />
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void saveCustomLocation()}
-                    className="w-full py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
-                  >
-                    Simpan Titik Koordinat &amp; Radius
-                  </button>
-                </section>
-
-                <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-slate-800 border border-slate-200/80 shadow-sm space-y-2.5">
-                  <h2 className="text-xs font-extrabold text-slate-800">
-                    6. Barcode / QR Kantor Resmi
-                  </h2>
-                  <div className="flex gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
                     <input
                       type="text"
-                      value={officeQrCode}
-                      onChange={(e) =>
-                        setOfficeQrCode(e.target.value.toUpperCase())
-                      }
-                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold uppercase"
+                      placeholder="Latitude"
+                      value={latInput}
+                      onChange={(e) => setLatInput(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Longitude"
+                      value={lngInput}
+                      onChange={(e) => setLngInput(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="number"
+                      min={10}
+                      placeholder="Radius (meter)"
+                      value={radiusInput}
+                      onChange={(e) => setRadiusInput(e.target.value)}
+                      className="w-32 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                     />
                     <button
                       type="button"
-                      onClick={() => {
-                        void saveOfficeQrToServer(officeQrCode);
-                        notify("ok", `QR Kantor disimpan: ${officeQrCode}`);
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold"
+                      onClick={() => void saveCustomLocation()}
+                      className="flex-1 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
                     >
-                      Simpan QR
+                      Simpan Lokasi &amp; Radius
                     </button>
-                  </div>
-                  <div className="flex items-center gap-3 pt-1">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={qrUrl}
-                      alt="QR Kantor"
-                      className="w-24 h-24 rounded-lg border border-slate-200 bg-white p-1"
-                    />
-                    <div className="space-y-1.5 text-[11px] text-slate-600">
-                      <div className="font-mono font-bold text-slate-800">
-                        {officeQrCode}
-                      </div>
-                      <a
-                        href={qrUrl}
-                        download={`QR_${officeQrCode}.png`}
-                        className="inline-block px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
-                      >
-                        Unduh Gambar QR
-                      </a>
-                    </div>
                   </div>
                 </section>
               </>
             )}
+
+            <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-slate-800 border border-slate-200/80 shadow-sm space-y-2.5">
+              <h2 className="text-xs font-extrabold text-slate-800">
+                6. QR Code Resmi Kantor (Cadangan Saat Error Selfie)
+              </h2>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={officeQrCode}
+                  onChange={(e) => setOfficeQrCode(e.target.value.toUpperCase())}
+                  className="flex-1 min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs uppercase"
+                />
+                {isAdminServer && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void saveOfficeQrToServer(officeQrCode);
+                      notify("ok", "QR Code resmi tersimpan.");
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0"
+                  >
+                    Simpan
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-col items-center gap-2 pt-1">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={qrUrl}
+                  alt="QR Code Kantor"
+                  className="w-40 h-40 rounded-xl border border-slate-200 p-1.5 bg-white"
+                />
+                <div className="flex gap-2">
+                  <a
+                    href={qrUrl}
+                    download={`QR-${officeQrCode}.png`}
+                    className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-bold"
+                  >
+                    Download QR
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold"
+                  >
+                    Print QR
+                  </button>
+                </div>
+              </div>
+            </section>
           </>
         )}
       </div>
