@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { neon } from "@neondatabase/serverless";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 
 type RoleType = "ADMIN" | "MANAGER" | "STAFF";
 type ShiftCode = "P" | "S" | "M" | "P/M" | "OFF";
@@ -132,7 +134,15 @@ const DEFAULT_STORE: ServerStore = {
       department: "Security Dormitory Batang",
       pin_code: "0002",
       shift_start_time: "15.00",
-      weekly_schedule: { ...DEFAULT_WEEKLY, Senin: "S", Selasa: "S", Rabu: "S", Kamis: "S", Jumat: "S", Sabtu: "S" },
+      weekly_schedule: {
+        ...DEFAULT_WEEKLY,
+        Senin: "S",
+        Selasa: "S",
+        Rabu: "S",
+        Kamis: "S",
+        Jumat: "S",
+        Sabtu: "S",
+      },
       qr_enabled: false,
     },
     {
@@ -143,7 +153,15 @@ const DEFAULT_STORE: ServerStore = {
       department: "Security Dormitory Batang",
       pin_code: "0003",
       shift_start_time: "23.00",
-      weekly_schedule: { ...DEFAULT_WEEKLY, Senin: "M", Selasa: "M", Rabu: "M", Kamis: "M", Jumat: "M", Sabtu: "M" },
+      weekly_schedule: {
+        ...DEFAULT_WEEKLY,
+        Senin: "M",
+        Selasa: "M",
+        Rabu: "M",
+        Kamis: "M",
+        Jumat: "M",
+        Sabtu: "M",
+      },
       qr_enabled: false,
     },
     {
@@ -185,10 +203,7 @@ const DEFAULT_STORE: ServerStore = {
 
 const globalForAbsen = globalThis as unknown as {
   __absensiMemoryStore?: ServerStore;
-  __pgPool?: {
-    query: (sql: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>;
-  } | null;
-  __pgSchemaReady?: boolean;
+  __neonSchemaReady?: boolean;
 };
 
 function getMemoryStore(): ServerStore {
@@ -200,67 +215,68 @@ function getMemoryStore(): ServerStore {
   return globalForAbsen.__absensiMemoryStore;
 }
 
-async function getPgPool() {
-  const connString = process.env.DATABASE_URL;
-  if (!connString) return null;
-  if (globalForAbsen.__pgPool !== undefined) {
-    return globalForAbsen.__pgPool;
-  }
-  try {
-    const pgModule = await import("pg");
-    const PoolCtor = pgModule.Pool || pgModule.default?.Pool;
-    if (!PoolCtor) {
-      globalForAbsen.__pgPool = null;
-      return null;
+function resolveDatabaseUrl(): string {
+  const candidates = [
+    process.env.DATABASE_URL,
+    process.env.POSTGRES_URL,
+    process.env.NEON_DATABASE_URL,
+    process.env.POSTGRES_PRISMA_URL,
+    process.env.DATABASE_URL_UNPOOLED,
+  ];
+  for (const raw of candidates) {
+    const cleaned = String(raw || "")
+      .trim()
+      .replace(/^["']|["']$/g, "");
+    if (
+      cleaned.startsWith("postgres://") ||
+      cleaned.startsWith("postgresql://")
+    ) {
+      return cleaned;
     }
-    const pool = new PoolCtor({
-      connectionString: connString,
-      ssl: connString.includes("localhost")
-        ? false
-        : { rejectUnauthorized: false },
-    });
-    globalForAbsen.__pgPool = pool;
-    return pool;
-  } catch {
-    globalForAbsen.__pgPool = null;
-    return null;
   }
+  return "";
 }
 
-async function ensurePgSchemaAndLoad(): Promise<{
+async function ensureNeonSchemaAndLoad(): Promise<{
   store: ServerStore;
   dbConnected: boolean;
   dbError?: string;
 }> {
   const mem = getMemoryStore();
-  const pool = await getPgPool();
-  if (!pool) {
+  const dbUrl = resolveDatabaseUrl();
+  if (!dbUrl) {
     return {
       store: mem,
       dbConnected: false,
-      dbError: process.env.DATABASE_URL
-        ? "Driver pg tidak tersedia, menggunakan store memori."
-        : "DATABASE_URL belum diatur.",
+      dbError:
+        "DATABASE_URL belum terbaca di Vercel Environment Variables (tambahkan DATABASE_URL Neon lalu Redeploy).",
     };
   }
 
   try {
-    if (!globalForAbsen.__pgSchemaReady) {
-      await pool.query(`
+    const sql = neon(dbUrl);
+
+    if (!globalForAbsen.__neonSchemaReady) {
+      await sql`
         CREATE TABLE IF NOT EXISTS absensi_app_state (
           id INTEGER PRIMARY KEY,
           state_json JSONB NOT NULL,
           updated_at TIMESTAMPTZ DEFAULT NOW()
-        );
-      `);
-      globalForAbsen.__pgSchemaReady = true;
+        )
+      `;
+      globalForAbsen.__neonSchemaReady = true;
     }
 
-    const res = await pool.query(
-      "SELECT state_json FROM absensi_app_state WHERE id = 1 LIMIT 1"
-    );
-    if (res.rows.length > 0 && res.rows[0].state_json) {
-      const saved = res.rows[0].state_json as Partial<ServerStore>;
+    const rows = await sql`
+      SELECT state_json FROM absensi_app_state WHERE id = 1 LIMIT 1
+    `;
+
+    if (Array.isArray(rows) && rows.length > 0 && rows[0]?.state_json) {
+      const rawJson = rows[0].state_json;
+      const saved = (
+        typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson
+      ) as Partial<ServerStore>;
+
       const merged: ServerStore = {
         ...mem,
         ...saved,
@@ -289,52 +305,57 @@ async function ensurePgSchemaAndLoad(): Promise<{
           saved.pinMap && typeof saved.pinMap === "object"
             ? saved.pinMap
             : mem.pinMap,
-        schedulePoster:
-          saved.posterCleared ? null : saved.schedulePoster ?? mem.schedulePoster,
+        schedulePoster: saved.posterCleared
+          ? null
+          : saved.schedulePoster ?? mem.schedulePoster,
         posterCleared: Boolean(saved.posterCleared),
       };
+
       globalForAbsen.__absensiMemoryStore = merged;
       return { store: merged, dbConnected: true };
     }
 
-    await pool.query(
-      `INSERT INTO absensi_app_state (id, state_json, updated_at)
-       VALUES (1, $1::jsonb, NOW())
-       ON CONFLICT (id) DO NOTHING`,
-      [JSON.stringify(mem)]
-    );
+    const initialPayload = JSON.stringify(mem);
+    await sql`
+      INSERT INTO absensi_app_state (id, state_json, updated_at)
+      VALUES (1, ${initialPayload}::jsonb, NOW())
+      ON CONFLICT (id) DO NOTHING
+    `;
     return { store: mem, dbConnected: true };
   } catch (err) {
     return {
       store: mem,
       dbConnected: false,
-      dbError: err instanceof Error ? err.message : "Koneksi DB gagal",
+      dbError: err instanceof Error ? err.message : "Koneksi Neon gagal",
     };
   }
 }
 
 async function persistStore(store: ServerStore): Promise<boolean> {
   globalForAbsen.__absensiMemoryStore = store;
-  const pool = await getPgPool();
-  if (!pool) return false;
+  const dbUrl = resolveDatabaseUrl();
+  if (!dbUrl) return false;
+
   try {
-    if (!globalForAbsen.__pgSchemaReady) {
-      await pool.query(`
+    const sql = neon(dbUrl);
+    if (!globalForAbsen.__neonSchemaReady) {
+      await sql`
         CREATE TABLE IF NOT EXISTS absensi_app_state (
           id INTEGER PRIMARY KEY,
           state_json JSONB NOT NULL,
           updated_at TIMESTAMPTZ DEFAULT NOW()
-        );
-      `);
-      globalForAbsen.__pgSchemaReady = true;
+        )
+      `;
+      globalForAbsen.__neonSchemaReady = true;
     }
-    await pool.query(
-      `INSERT INTO absensi_app_state (id, state_json, updated_at)
-       VALUES (1, $1::jsonb, NOW())
-       ON CONFLICT (id) DO UPDATE
-       SET state_json = EXCLUDED.state_json, updated_at = NOW()`,
-      [JSON.stringify(store)]
-    );
+
+    const serialized = JSON.stringify(store);
+    await sql`
+      INSERT INTO absensi_app_state (id, state_json, updated_at)
+      VALUES (1, ${serialized}::jsonb, NOW())
+      ON CONFLICT (id) DO UPDATE
+      SET state_json = EXCLUDED.state_json, updated_at = NOW()
+    `;
     return true;
   } catch {
     return false;
@@ -364,7 +385,7 @@ function buildStateResponse(
 }
 
 export async function GET() {
-  const { store, dbConnected, dbError } = await ensurePgSchemaAndLoad();
+  const { store, dbConnected, dbError } = await ensureNeonSchemaAndLoad();
   return buildStateResponse(store, dbConnected, dbError ? { dbError } : {});
 }
 
@@ -377,7 +398,7 @@ export async function POST(req: NextRequest) {
         ? (body.payload as Record<string, unknown>)
         : {};
 
-    const { store, dbConnected } = await ensurePgSchemaAndLoad();
+    const { store, dbConnected } = await ensureNeonSchemaAndLoad();
     let syncedCount = 0;
     const syncedUuids: string[] = [];
 
@@ -568,8 +589,8 @@ export async function POST(req: NextRequest) {
           empPin === pin
         );
       });
-      await persistStore(store);
-      return buildStateResponse(store, dbConnected, {
+      const saved = await persistStore(store);
+      return buildStateResponse(store, dbConnected || saved, {
         matchedEmployee: matched || null,
       });
     } else if (action === "AI_GEMINI_SYNC_SCHEDULE") {
