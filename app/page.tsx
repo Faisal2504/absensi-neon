@@ -2602,11 +2602,13 @@ export default function AbsensiMultiServerPage() {
             ? formatMinutesToClockWIB(arrivalMinutesSum / clockInCount)
             : "-";
 
-        // Skor 1 bulan (0-100): akumulasi poin absen masuk dikurangi penalti menit telat & frekuensi telat
         const rawScore =
           clockInCount === 0
             ? 75
-            : 100 - totalLateMinutes * 0.6 - lateCount * 4 + Math.min(10, onTimeCount * 0.5);
+            : 100 -
+              totalLateMinutes * 0.6 -
+              lateCount * 4 +
+              Math.min(10, onTimeCount * 0.5);
         const score = Math.max(0, Math.min(100, Math.round(rawScore)));
 
         const daysElapsed =
@@ -2786,7 +2788,7 @@ export default function AbsensiMultiServerPage() {
       if (viaQrOnSelfieError && isKaryawanMode && !isQrModeActiveForActiveUser) {
         notify(
           "err",
-          "Mode QR Code untuk akun Anda sedang NONAKTIF. Silakan izin terlebih dahulu ke Admin untuk mengaktifkan absen QR Code saat error selfie."
+          "Mode QR Code untuk akun Anda sedang NONAKTIF. Silakan izin terlebih dahulu kepada Admin untuk mengaktifkan absen QR Code saat terjadi error selfie."
         );
         return;
       }
@@ -3249,7 +3251,7 @@ export default function AbsensiMultiServerPage() {
     if (isKaryawanMode && !isQrModeActiveForActiveUser) {
       notify(
         "err",
-        "Mode QR Code untuk akun Anda sedang NONAKTIF. Silakan izin dulu ke Admin untuk mengaktifkan absen QR Code saat error foto selfie."
+        "Mode QR Code untuk akun Anda sedang NONAKTIF. Silakan izin dulu ke Admin untuk mengaktifkan absen QR Code saat terjadi error foto selfie."
       );
       return;
     }
@@ -4140,7 +4142,10 @@ export default function AbsensiMultiServerPage() {
     weeklyMap[cleanCode] = { ...cleanedWeekly };
     localStorage.setItem(WEEKLY_SCHED_KEY, JSON.stringify(weeklyMap));
 
-    const nextQrMap = { ...loadQrPerEmpMap(), [cleanCode]: Boolean(empForm.qr_enabled) };
+    const nextQrMap = {
+      ...loadQrPerEmpMap(),
+      [cleanCode]: Boolean(empForm.qr_enabled),
+    };
     setQrPerEmpMap(nextQrMap);
     saveQrPerEmpMap(nextQrMap);
 
