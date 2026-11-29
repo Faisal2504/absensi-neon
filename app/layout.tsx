@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import React from "react";
+import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Fast Absensi",
-  description: "Sistem Absensi",
+  title: "APLIKASI ABSENSI QR & GPS",
+  description: "Sistem Absensi Admin dan Karyawan",
 };
 
 export default function RootLayout({
