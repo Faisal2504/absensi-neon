@@ -125,7 +125,7 @@ const APP_LOGO_SRC = "/fast-absensi-pro-mfr.png";
 
 const DEFAULT_LAT = -6.9148609;
 const DEFAULT_LNG = 109.744683;
-const DEFAULT_RADIUS = 2000;
+const DEFAULT_RADIUS = 500;
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const LATE_GRACE_MINUTES = 5;
 
@@ -5570,59 +5570,7 @@ export default function AbsensiMultiServerPage() {
             </button>
           </div>
 
-          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold text-slate-700">
-                Kamera Foto Selfie Otomatis (
-                {selectedAction === "CLOCK_OUT" ? "KELUAR" : "MASUK"})
-              </span>
-              <div className="flex items-center gap-1.5">
-                {selfieCameraOn && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void takeSelfiePhoto()}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold"
-                    >
-                      Ambil Foto Selfie
-                    </button>
-                    <button
-                      type="button"
-                      onClick={stopSelfieCam}
-                      className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold"
-                    >
-                      Tutup
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-
-            <div
-              className={`text-[10px] font-semibold px-2 py-1 rounded ${
-                selfieErrorOccurred || faceStatus === "no_face"
-                  ? "bg-rose-100 text-rose-800"
-                  : faceStatus === "detected"
-                  ? "bg-emerald-100 text-emerald-800"
-                  : "bg-white text-slate-600 border border-slate-200"
-              }`}
-            >
-              {selfieErrorOccurred && selfieErrorMessage
-                ? selfieErrorMessage
-                : faceText}
-            </div>
-
-            <video
-              ref={selfieVideoRef}
-              playsInline
-              muted
-              className={`w-full max-h-52 rounded-lg bg-black object-cover -scale-x-100 ${
-                selfieCameraOn ? "block" : "hidden"
-              }`}
-            />
-            <canvas ref={selfieCanvasRef} className="hidden" />
-          </div>
-
+          {/* Blok QR Code ditempatkan di atas Absen Selfie */}
           <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-extrabold text-amber-950">
@@ -5705,6 +5653,59 @@ export default function AbsensiMultiServerPage() {
               qrCameraOn ? "block" : "hidden"
             }`}
           />
+
+          {/* Blok Kamera Selfie dengan tombol Ambil Foto Selfie & Tutup di bawah gambar */}
+          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-700">
+                Kamera Foto Selfie Otomatis (
+                {selectedAction === "CLOCK_OUT" ? "KELUAR" : "MASUK"})
+              </span>
+            </div>
+
+            <div
+              className={`text-[10px] font-semibold px-2 py-1 rounded ${
+                selfieErrorOccurred || faceStatus === "no_face"
+                  ? "bg-rose-100 text-rose-800"
+                  : faceStatus === "detected"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : "bg-white text-slate-600 border border-slate-200"
+              }`}
+            >
+              {selfieErrorOccurred && selfieErrorMessage
+                ? selfieErrorMessage
+                : faceText}
+            </div>
+
+            <video
+              ref={selfieVideoRef}
+              playsInline
+              muted
+              className={`w-full max-h-52 rounded-lg bg-black object-cover -scale-x-100 ${
+                selfieCameraOn ? "block" : "hidden"
+              }`}
+            />
+            <canvas ref={selfieCanvasRef} className="hidden" />
+
+            {selfieCameraOn && (
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => void takeSelfiePhoto()}
+                  className="py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm"
+                >
+                  Ambil Foto Selfie
+                </button>
+                <button
+                  type="button"
+                  onClick={stopSelfieCam}
+                  className="py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-sm"
+                >
+                  Tutup
+                </button>
+              </div>
+            )}
+          </div>
 
           <div className="flex items-center justify-between gap-2 text-[11px] text-slate-600 bg-slate-50 px-2.5 py-2 rounded-lg border border-slate-200">
             <span className="truncate">{geofenceLabel}</span>
