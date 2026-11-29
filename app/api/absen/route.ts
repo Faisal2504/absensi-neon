@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { neon } from "@neondatabase/serverless";
+import { createClient } from "@libsql/client";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -203,7 +203,7 @@ const DEFAULT_STORE: ServerStore = {
 
 const globalForAbsen = globalThis as unknown as {
   __absensiMemoryStore?: ServerStore;
-  __neonSchemaReady?: boolean;
+  __tursoSchemaReady?: boolean;
 };
 
 function getMemoryStore(): ServerStore {
@@ -215,91 +215,56 @@ function getMemoryStore(): ServerStore {
   return globalForAbsen.__absensiMemoryStore;
 }
 
-function sanitizePostgresUri(raw?: string): string {
-  if (!raw) return "";
-  let cleaned = String(raw).trim();
-  const match = cleaned.match(/postgres(?:ql)?:\/\/[^\s'"]+/i);
-  if (match) {
-    cleaned = match[0];
-  } else {
-    cleaned = cleaned.replace(/^psql\s+/i, "").replace(/^['"]|['"]$/g, "");
-  }
-  if (
-    !cleaned.startsWith("postgres://") &&
-    !cleaned.startsWith("postgresql://")
-  ) {
-    return "";
-  }
-  try {
-    const u = new URL(cleaned);
-    u.searchParams.delete("channel_binding");
-    if (!u.searchParams.has("sslmode")) {
-      u.searchParams.set("sslmode", "require");
-    }
-    return u.toString();
-  } catch {
-    return cleaned;
-  }
+function getTursoClient() {
+  const url = (
+    process.env.TURSO_DATABASE_URL ||
+    process.env.LIBSQL_URL ||
+    ""
+  ).trim();
+  const authToken = (
+    process.env.TURSO_AUTH_TOKEN ||
+    process.env.LIBSQL_AUTH_TOKEN ||
+    ""
+  ).trim();
+
+  if (!url) return null;
+  return createClient({ url, authToken });
 }
 
-function resolveDatabaseUrl(): string {
-  const candidates = [
-    process.env.DATABASE_URL,
-    process.env.POSTGRES_URL,
-    process.env.NEON_DATABASE_URL,
-    process.env.POSTGRES_PRISMA_URL,
-    process.env.DATABASE_URL_UNPOOLED,
-    process.env.POSTGRES_URL_NON_POOLING,
-  ];
-  for (const raw of candidates) {
-    const valid = sanitizePostgresUri(raw);
-    if (valid) return valid;
-  }
-  for (const [key, val] of Object.entries(process.env)) {
-    if (/postgres|neon|database_url/i.test(key)) {
-      const valid = sanitizePostgresUri(val);
-      if (valid) return valid;
-    }
-  }
-  return "";
-}
-
-async function ensureNeonSchemaAndLoad(): Promise<{
+async function ensureTursoSchemaAndLoad(): Promise<{
   store: ServerStore;
   dbConnected: boolean;
   dbError?: string;
 }> {
   const mem = getMemoryStore();
-  const dbUrl = resolveDatabaseUrl();
-  if (!dbUrl) {
+  const turso = getTursoClient();
+  if (!turso) {
     return {
       store: mem,
       dbConnected: false,
       dbError:
-        "DATABASE_URL belum diatur di Vercel Environment Variables (tambahkan DATABASE_URL Neon lalu Redeploy).",
+        "TURSO_DATABASE_URL belum diatur di Vercel Environment Variables (pastikan integrasi Turso terhubung lalu Redeploy).",
     };
   }
 
   try {
-    const sql = neon(dbUrl);
-
-    if (!globalForAbsen.__neonSchemaReady) {
-      await sql`
+    if (!globalForAbsen.__tursoSchemaReady) {
+      await turso.execute(`
         CREATE TABLE IF NOT EXISTS absensi_app_state (
           id INTEGER PRIMARY KEY,
-          state_json JSONB NOT NULL,
-          updated_at TIMESTAMPTZ DEFAULT NOW()
+          state_json TEXT NOT NULL,
+          updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
-      `;
-      globalForAbsen.__neonSchemaReady = true;
+      `);
+      globalForAbsen.__tursoSchemaReady = true;
     }
 
-    const rows = await sql`
-      SELECT state_json FROM absensi_app_state WHERE id = 1 LIMIT 1
-    `;
+    const res = await turso.execute(
+      "SELECT state_json FROM absensi_app_state WHERE id = 1 LIMIT 1"
+    );
 
-    if (Array.isArray(rows) && rows.length > 0 && rows[0]?.state_json) {
-      const rawJson = rows[0].state_json;
+    if (res.rows && res.rows.length > 0 && res.rows[0]?.state_json) {
+      const rawJson = res.rows[0].state_json;
       const saved = (
         typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson
       ) as Partial<ServerStore>;
@@ -343,46 +308,51 @@ async function ensureNeonSchemaAndLoad(): Promise<{
     }
 
     const initialPayload = JSON.stringify(mem);
-    await sql`
-      INSERT INTO absensi_app_state (id, state_json, updated_at)
-      VALUES (1, ${initialPayload}::jsonb, NOW())
-      ON CONFLICT (id) DO NOTHING
-    `;
+    await turso.execute({
+      sql: `
+        INSERT INTO absensi_app_state (id, state_json, updated_at)
+        VALUES (1, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(id) DO NOTHING
+      `,
+      args: [initialPayload],
+    });
     return { store: mem, dbConnected: true };
   } catch (err) {
     return {
       store: mem,
       dbConnected: false,
-      dbError: err instanceof Error ? err.message : "Koneksi Neon gagal",
+      dbError: err instanceof Error ? err.message : "Koneksi Turso gagal",
     };
   }
 }
 
 async function persistStore(store: ServerStore): Promise<boolean> {
   globalForAbsen.__absensiMemoryStore = store;
-  const dbUrl = resolveDatabaseUrl();
-  if (!dbUrl) return false;
+  const turso = getTursoClient();
+  if (!turso) return false;
 
   try {
-    const sql = neon(dbUrl);
-    if (!globalForAbsen.__neonSchemaReady) {
-      await sql`
+    if (!globalForAbsen.__tursoSchemaReady) {
+      await turso.execute(`
         CREATE TABLE IF NOT EXISTS absensi_app_state (
           id INTEGER PRIMARY KEY,
-          state_json JSONB NOT NULL,
-          updated_at TIMESTAMPTZ DEFAULT NOW()
+          state_json TEXT NOT NULL,
+          updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
-      `;
-      globalForAbsen.__neonSchemaReady = true;
+      `);
+      globalForAbsen.__tursoSchemaReady = true;
     }
 
     const serialized = JSON.stringify(store);
-    await sql`
-      INSERT INTO absensi_app_state (id, state_json, updated_at)
-      VALUES (1, ${serialized}::jsonb, NOW())
-      ON CONFLICT (id) DO UPDATE
-      SET state_json = EXCLUDED.state_json, updated_at = NOW()
-    `;
+    await turso.execute({
+      sql: `
+        INSERT INTO absensi_app_state (id, state_json, updated_at)
+        VALUES (1, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(id) DO UPDATE
+        SET state_json = excluded.state_json, updated_at = CURRENT_TIMESTAMP
+      `,
+      args: [serialized],
+    });
     return true;
   } catch {
     return false;
@@ -412,7 +382,7 @@ function buildStateResponse(
 }
 
 export async function GET() {
-  const { store, dbConnected, dbError } = await ensureNeonSchemaAndLoad();
+  const { store, dbConnected, dbError } = await ensureTursoSchemaAndLoad();
   return buildStateResponse(store, dbConnected, dbError ? { dbError } : {});
 }
 
@@ -425,7 +395,7 @@ export async function POST(req: NextRequest) {
         ? (body.payload as Record<string, unknown>)
         : {};
 
-    const { store, dbConnected } = await ensureNeonSchemaAndLoad();
+    const { store, dbConnected } = await ensureTursoSchemaAndLoad();
     let syncedCount = 0;
     const syncedUuids: string[] = [];
 
