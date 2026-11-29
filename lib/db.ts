@@ -1,9 +1,20 @@
-import { neon } from "@neondatabase/serverless";
+import { createClient } from "@libsql/client";
 
-const connectionString =
-  process.env.DATABASE_URL ||
-  process.env.POSTGRES_URL ||
-  process.env.NEON_DATABASE_URL ||
-  "";
+const url = process.env.TURSO_DATABASE_URL || "";
+const authToken = process.env.TURSO_AUTH_TOKEN || "";
 
-export const sql = connectionString ? neon(connectionString) : null;
+export const turso = url
+  ? createClient({ url, authToken })
+  : null;
+
+// Wrapper agar pemanggilan sql`...` tetap berjalan lancar di Turso
+export const sql = turso
+  ? async (strings: TemplateStringsArray, ...values: any[]) => {
+      let query = "";
+      strings.forEach((str, i) => {
+        query += str + (i < values.length ? "?" : "");
+      });
+      const result = await turso.execute({ sql: query, args: values });
+      return result.rows as Record<string, any>[];
+    }
+  : null;
