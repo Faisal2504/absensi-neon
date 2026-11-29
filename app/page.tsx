@@ -125,7 +125,7 @@ const APP_LOGO_SRC = "/fast-absensi-pro-mfr.png";
 
 const DEFAULT_LAT = -6.9148609;
 const DEFAULT_LNG = 109.744683;
-const DEFAULT_RADIUS = 2000;
+const DEFAULT_RADIUS = 500;
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const LATE_GRACE_MINUTES = 5;
 
