@@ -1,239 +1,198 @@
-/* ==========================================================================
-   MURINDA COMPLETE ENGINE (LOGO + DYNAMIC QR + INSTANT QR LOGIN + SYNC)
-   - Aman di-copy-paste (tanpa error sintaks / runtime)
-   - Tidak mengubah desain, warna, ukuran, maupun layout admin & karyawan
-   - Login langsung saat QR di-scan tanpa pop-up dan tanpa PIN Chrome
-   ========================================================================== */
 (function (global) {
   'use strict';
+  if (global.MurindaApp && global.MurindaApp.__v4) return;
 
-  if (global.MurindaApp && global.MurindaApp.__ready) {
-    return;
-  }
+  var KEY_LOGO = 'murinda_logo_v4';
+  var KEY_EMP = 'murinda_emp_v4';
+  var KEY_SES = 'murinda_ses_v4';
+  var BUS_NAME = 'murinda_bus_v4';
 
-  var CFG = {
-    LOGO_KEY: 'murinda_logo_v1',
-    EMP_KEY: 'murinda_emp_v1',
-    SES_KEY: 'murinda_ses_v1',
-    BUS_NAME: 'murinda_bus_v1',
-    API_LOGO: '/api/settings/logo',
-    API_EMP: '/api/employees',
-    API_LOGIN: '/api/auth/qr-login',
-    QR_CDN: 'https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js'
-  };
-
-  var listeners = [];
-  var channel = null;
-
+  var subs = [];
+  var bc = null;
   try {
     if (typeof global.BroadcastChannel !== 'undefined') {
-      channel = new global.BroadcastChannel(CFG.BUS_NAME);
-      channel.onmessage = function (ev) {
-        if (ev && ev.data && ev.data.type) {
-          emitLocal(ev.data.type, ev.data.payload);
-        }
+      bc = new global.BroadcastChannel(BUS_NAME);
+      bc.onmessage = function (e) {
+        if (e && e.data && e.data.type) notify(e.data.type, e.data.payload);
       };
     }
-  } catch (_) {
-    channel = null;
-  }
+  } catch (_) {}
 
-  function emitLocal(type, payload) {
-    for (var i = 0; i < listeners.length; i++) {
-      try {
-        listeners[i]({ type: type, payload: payload, ts: Date.now() });
-      } catch (_) {}
+  function notify(type, payload) {
+    for (var i = 0; i < subs.length; i++) {
+      try { subs[i]({ type: type, payload: payload }); } catch (_) {}
     }
   }
 
-  function emitAll(type, payload) {
-    emitLocal(type, payload);
-    if (channel) {
-      try {
-        channel.postMessage({ type: type, payload: payload, ts: Date.now() });
-      } catch (_) {}
+  function broadcast(type, payload) {
+    notify(type, payload);
+    if (bc) {
+      try { bc.postMessage({ type: type, payload: payload }); } catch (_) {}
     }
   }
 
   function onUpdate(fn) {
-    if (typeof fn !== 'function') return function () {};
-    listeners.push(fn);
-    return function () {
-      var idx = listeners.indexOf(fn);
-      if (idx !== -1) listeners.splice(idx, 1);
-    };
+    if (typeof fn === 'function') subs.push(fn);
   }
 
-  function readStorage(key) {
-    try {
-      return global.localStorage ? global.localStorage.getItem(key) || '' : '';
-    } catch (_) {
-      return '';
-    }
+  function readLs(k) {
+    try { return global.localStorage ? global.localStorage.getItem(k) || '' : ''; } catch (_) { return ''; }
   }
 
-  function writeStorage(key, val) {
+  function writeLs(k, v) {
     try {
       if (!global.localStorage) return false;
-      global.localStorage.setItem(key, String(val));
+      global.localStorage.setItem(k, String(v));
       return true;
+    } catch (_) { return false; }
+  }
+
+  function toB64(str) {
+    try {
+      var bytes = new TextEncoder().encode(String(str || ''));
+      var bin = '';
+      for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      return global.btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     } catch (_) {
-      return false;
+      try {
+        return global.btoa(unescape(encodeURIComponent(String(str || '')))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      } catch (__) { return ''; }
     }
   }
 
-  function encodeB64(text) {
-    var s = String(text || '');
+  function fromB64(b64) {
+    var s = String(b64 || '').replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4) s += '=';
     try {
-      if (typeof global.TextEncoder !== 'undefined') {
-        var bytes = new global.TextEncoder().encode(s);
-        var bin = '';
-        for (var i = 0; i < bytes.length; i++) {
-          bin += String.fromCharCode(bytes[i]);
-        }
-        return global.btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      }
-    } catch (_) {}
-    try {
-      return global
-        .btoa(unescape(encodeURIComponent(s)))
-        .replace(/\+/g, '-')
-        .replace(/\//g, '_')
-        .replace(/=+$/, '');
+      var bin = global.atob(s);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder().decode(bytes);
     } catch (_) {
-      return '';
+      try { return decodeURIComponent(escape(global.atob(s))); } catch (__) { return ''; }
     }
   }
 
-  function decodeB64(b64) {
-    var norm = String(b64 || '').replace(/-/g, '+').replace(/_/g, '/');
-    while (norm.length % 4) norm += '=';
-    try {
-      var bin = global.atob(norm);
-      if (typeof global.TextDecoder !== 'undefined') {
-        var bytes = new Uint8Array(bin.length);
-        for (var i = 0; i < bin.length; i++) {
-          bytes[i] = bin.charCodeAt(i);
-        }
-        return new global.TextDecoder().decode(bytes);
-      }
-      return decodeURIComponent(escape(bin));
-    } catch (_) {
-      return '';
-    }
-  }
-
-  function sendJson(url, data) {
+  function postJson(url, data) {
     if (!url || typeof global.fetch !== 'function') return;
     try {
-      global
-        .fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(data || {})
-        })
+      global.fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data || {})
+      }).catch(function () {});
+    } catch (_) {}
+  }
+
+  function getJson(url, cb) {
+    if (!url || typeof global.fetch !== 'function') return;
+    try {
+      global.fetch(url, { method: 'GET' })
+        .then(function (r) { return r && r.ok ? r.json() : null; })
+        .then(function (d) { if (d && typeof cb === 'function') cb(d); })
         .catch(function () {});
     } catch (_) {}
   }
 
-  function fetchJson(url, cb) {
-    if (!url || typeof global.fetch !== 'function') return;
-    try {
-      global
-        .fetch(url, { method: 'GET' })
-        .then(function (r) {
-          return r && r.ok ? r.json() : null;
-        })
-        .then(function (d) {
-          if (d && typeof cb === 'function') cb(d);
-        })
-        .catch(function () {});
-    } catch (_) {}
+  function ensureQrLib(cb) {
+    if (global.QRCode && typeof global.QRCode.toCanvas === 'function') { cb(true); return; }
+    if (!global.document) { cb(false); return; }
+    var old = global.document.querySelector('script[data-qr-murinda-v4="1"]');
+    if (old) {
+      old.addEventListener('load', function () { cb(Boolean(global.QRCode && global.QRCode.toCanvas)); });
+      old.addEventListener('error', function () { cb(false); });
+      return;
+    }
+    var el = global.document.createElement('script');
+    el.src = 'https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js';
+    el.async = true;
+    el.setAttribute('data-qr-murinda-v4', '1');
+    el.onload = function () { cb(Boolean(global.QRCode && global.QRCode.toCanvas)); };
+    el.onerror = function () { cb(false); };
+    global.document.head.appendChild(el);
   }
 
-  function loadQrLib(cb) {
-    if (global.QRCode && typeof global.QRCode.toCanvas === 'function') {
-      cb(true);
-      return;
+  /* ---- LOGO MURINDA (MENDUKUNG <img> MAUPUN KOTAK/BADGE MURINDA) ---- */
+  function temukanWadahLogo() {
+    if (!global.document) return [];
+    var hasil = [];
+    var semua = global.document.querySelectorAll(
+      '[data-murinda-logo], #murinda-logo, #murinda-logo-preview, .murinda-logo, img, div, span, a, button'
+    );
+    for (var i = 0; i < semua.length; i++) {
+      var el = semua[i];
+      if (!el || el.getAttribute('data-murinda-uploader') === '1') continue;
+      if (el.getAttribute('data-murinda-logo') === 'true') {
+        hasil.push(el);
+        continue;
+      }
+      var alt = (el.getAttribute('alt') || '').toLowerCase();
+      var src = (el.getAttribute('src') || '').toLowerCase();
+      var txt = (el.textContent || '').trim().toUpperCase();
+      if (
+        (el.tagName === 'IMG' && (alt.indexOf('murinda') !== -1 || src.indexOf('murinda') !== -1)) ||
+        (el.children.length <= 2 && txt === 'MURINDA' && el.offsetWidth > 0 && el.offsetWidth < 260)
+      ) {
+        hasil.push(el);
+      }
     }
-    if (!global.document) {
-      cb(false);
-      return;
-    }
-    var prev = global.document.querySelector('script[data-murinda-qr="1"]');
-    if (prev) {
-      prev.addEventListener('load', function () {
-        cb(Boolean(global.QRCode && global.QRCode.toCanvas));
-      });
-      prev.addEventListener('error', function () {
-        cb(false);
-      });
-      return;
-    }
-    var tag = global.document.createElement('script');
-    tag.src = CFG.QR_CDN;
-    tag.async = true;
-    tag.setAttribute('data-murinda-qr', '1');
-    tag.onload = function () {
-      cb(Boolean(global.QRCode && global.QRCode.toCanvas));
-    };
-    tag.onerror = function () {
-      cb(false);
-    };
-    global.document.head.appendChild(tag);
+    return hasil;
   }
-
-  /* ---------------- LOGO MURINDA (PNG, JPG, DLL.) ---------------- */
 
   function terapkanLogo(dataUrl) {
     if (!dataUrl || !global.document) return;
-    var imgs = global.document.querySelectorAll(
-      '[data-murinda-logo], #murinda-logo, #murinda-logo-preview, .murinda-logo, img[alt*="murinda" i], img[src*="murinda" i]'
-    );
-    for (var i = 0; i < imgs.length; i++) {
-      if (imgs[i] && imgs[i].tagName === 'IMG') {
-        imgs[i].src = dataUrl;
-        if (!imgs[i].style.objectFit) {
-          imgs[i].style.objectFit = 'contain';
+    var targets = temukanWadahLogo();
+    for (var i = 0; i < targets.length; i++) {
+      var el = targets[i];
+      if (!el) continue;
+      if (el.tagName === 'IMG') {
+        el.src = dataUrl;
+        el.style.objectFit = 'contain';
+      } else {
+        var existingImg = el.querySelector('img[data-murinda-injected="1"]');
+        if (!existingImg) {
+          existingImg = global.document.createElement('img');
+          existingImg.setAttribute('data-murinda-injected', '1');
+          existingImg.alt = 'Logo Murinda';
+          existingImg.style.maxWidth = '100%';
+          existingImg.style.maxHeight = '42px';
+          existingImg.style.objectFit = 'contain';
+          existingImg.style.display = 'block';
+          el.innerHTML = '';
+          el.appendChild(existingImg);
         }
+        existingImg.src = dataUrl;
       }
     }
   }
 
-  function uploadLogoFile(file, onOk, onErr) {
+  function uploadLogoFile(file, onDone, onErr) {
     if (!file) {
       if (onErr) onErr('Pilih file logo terlebih dahulu.');
       return;
     }
-    var allowedMime = [
-      'image/png',
-      'image/jpeg',
-      'image/jpg',
-      'image/webp',
-      'image/gif',
-      'image/svg+xml'
-    ];
-    var allowedExt = /\.(png|jpe?g|webp|gif|svg)$/i.test(String(file.name || ''));
-    if (allowedMime.indexOf(file.type) === -1 && !allowedExt) {
+    var okMime = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif', 'image/svg+xml'];
+    var okExt = /\.(png|jpe?g|webp|gif|svg)$/i.test(String(file.name || ''));
+    if (okMime.indexOf(file.type) === -1 && !okExt) {
       if (onErr) onErr('Format harus PNG, JPG, JPEG, WEBP, GIF, atau SVG.');
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      if (onErr) onErr('Ukuran maksimal 2 MB agar tidak lag.');
+    if (file.size > 3 * 1024 * 1024) {
+      if (onErr) onErr('Ukuran file maksimal 3 MB.');
       return;
     }
     var reader = new FileReader();
     reader.onload = function () {
-      var res = String(reader.result || '');
-      if (!res) {
+      var dataUrl = String(reader.result || '');
+      if (!dataUrl) {
         if (onErr) onErr('File logo kosong.');
         return;
       }
-      writeStorage(CFG.LOGO_KEY, res);
-      terapkanLogo(res);
-      emitAll('LOGO', res);
-      sendJson(CFG.API_LOGO, { logo_url: res, updated_at: new Date().toISOString() });
-      if (onOk) onOk(res);
+      writeLs(KEY_LOGO, dataUrl);
+      terapkanLogo(dataUrl);
+      broadcast('LOGO', dataUrl);
+      postJson('/api/settings/logo', { logo_url: dataUrl, updated_at: new Date().toISOString() });
+      if (onDone) onDone(dataUrl);
     };
     reader.onerror = function () {
       if (onErr) onErr('Gagal membaca file logo.');
@@ -241,69 +200,63 @@
     reader.readAsDataURL(file);
   }
 
-  function pasangInputLogo(wadahId) {
+  function pasangKolomUploadLogo(wadah) {
     if (!global.document) return;
-    var box =
-      typeof wadahId === 'string' ? global.document.getElementById(wadahId) : wadahId;
-    if (!box) return;
+    var host = typeof wadah === 'string' ? global.document.getElementById(wadah) : wadah;
+    if (!host || host.getAttribute('data-murinda-uploader') === '1') return;
+    host.setAttribute('data-murinda-uploader', '1');
 
-    var input = box.querySelector('input[type="file"]');
-    var status = box.querySelector('[data-murinda-status]');
+    var wrap = global.document.createElement('div');
+    wrap.style.display = 'flex';
+    wrap.style.alignItems = 'center';
+    wrap.style.gap = '8px';
+    wrap.style.flexWrap = 'wrap';
+    wrap.style.marginTop = '8px';
 
-    if (!input) {
-      var row = global.document.createElement('div');
-      row.style.display = 'inline-flex';
-      row.style.alignItems = 'center';
-      row.style.gap = '8px';
-      row.style.flexWrap = 'wrap';
+    var label = global.document.createElement('label');
+    label.textContent = 'Logo Murinda:';
+    label.style.fontSize = '12px';
+    label.style.fontWeight = '600';
 
-      input = global.document.createElement('input');
-      input.type = 'file';
-      input.accept = '.png,.jpg,.jpeg,.webp,.gif,.svg,image/*';
+    var input = global.document.createElement('input');
+    input.type = 'file';
+    input.accept = '.png,.jpg,.jpeg,.webp,.gif,.svg,image/*';
+    input.style.fontSize = '12px';
 
-      status = global.document.createElement('span');
-      status.setAttribute('data-murinda-status', '1');
-      status.style.fontSize = '12px';
+    var status = global.document.createElement('span');
+    status.style.fontSize = '11px';
 
-      row.appendChild(input);
-      row.appendChild(status);
-      box.appendChild(row);
-    }
+    wrap.appendChild(label);
+    wrap.appendChild(input);
+    wrap.appendChild(status);
+    host.appendChild(wrap);
 
-    var saved = readStorage(CFG.LOGO_KEY);
+    input.addEventListener('change', function (e) {
+      var f = e.target && e.target.files ? e.target.files[0] : null;
+      if (!f) return;
+      status.textContent = 'Menyimpan logo...';
+      uploadLogoFile(
+        f,
+        function () { status.textContent = 'Logo tersimpan.'; },
+        function (errMsg) { status.textContent = errMsg; }
+      );
+    });
+
+    var saved = readLs(KEY_LOGO);
     if (saved) terapkanLogo(saved);
-
-    if (!input.__murindaBound) {
-      input.__murindaBound = true;
-      input.addEventListener('change', function (e) {
-        var f = e.target && e.target.files ? e.target.files[0] : null;
-        if (!f) return;
-        if (status) status.textContent = 'Menyimpan logo...';
-        uploadLogoFile(
-          f,
-          function () {
-            if (status) status.textContent = 'Logo tersimpan & tersinkron.';
-          },
-          function (msg) {
-            if (status) status.textContent = msg;
-          }
-        );
-      });
-    }
   }
 
-  /* ---------------- DATA KARYAWAN & QR DINAMIS ---------------- */
-
-  function rapikanData(raw, idx) {
+  /* ---- DATA KARYAWAN & QR DINAMIS ---- */
+  function rapikanKaryawan(raw, idx) {
     var r = raw || {};
-    var id = String(r.id || r.employee_id || r.nik || 'EMP-' + (idx + 1)).trim();
+    var id = String(r.id || r.employee_id || r.nik || 'K-' + (idx + 1)).trim();
     var nik = String(r.nik || r.employee_id || id).trim();
     var nama = String(r.name || r.nama || '').trim();
     var jabatan = String(r.role || r.jabatan || 'karyawan').trim();
     var shift = String(r.shift || '').trim();
     var aktif = r.active !== false && r.status !== 'nonaktif';
     var waktu = String(r.updatedAt || r.updated_at || new Date().toISOString());
-    var token = String(r.token || encodeB64(JSON.stringify({ id: id, nik: nik, t: waktu })));
+    var token = String(r.token || toB64(JSON.stringify({ id: id, nik: nik, t: waktu })));
     return {
       id: id,
       nik: nik,
@@ -317,83 +270,65 @@
   }
 
   function ambilSemuaKaryawan() {
-    var raw = readStorage(CFG.EMP_KEY);
+    var raw = readLs(KEY_EMP);
     if (!raw) return [];
     try {
-      var list = JSON.parse(raw);
-      return Array.isArray(list) ? list : [];
-    } catch (_) {
-      return [];
-    }
+      var arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) { return []; }
   }
 
   function simpanDaftarKaryawan(list) {
     if (!Array.isArray(list)) return [];
     var bersih = [];
-    for (var i = 0; i < list.length; i++) {
-      bersih.push(rapikanData(list[i], i));
-    }
-    writeStorage(CFG.EMP_KEY, JSON.stringify(bersih));
-    emitAll('EMP', bersih);
-    sendJson(CFG.API_EMP, { employees: bersih, synced_at: new Date().toISOString() });
+    for (var i = 0; i < list.length; i++) bersih.push(rapikanKaryawan(list[i], i));
+    writeLs(KEY_EMP, JSON.stringify(bersih));
+    broadcast('EMP', bersih);
+    postJson('/api/employees', { employees: bersih, synced_at: new Date().toISOString() });
     return bersih;
   }
 
   function simpanKaryawan(dataBaru) {
     var list = ambilSemuaKaryawan();
-    var item = rapikanData(dataBaru, list.length);
+    var item = rapikanKaryawan(dataBaru, list.length);
     item.updatedAt = new Date().toISOString();
-    item.token = encodeB64(JSON.stringify({ id: item.id, nik: item.nik, t: item.updatedAt }));
+    item.token = toB64(JSON.stringify({ id: item.id, nik: item.nik, t: item.updatedAt }));
     var ketemu = -1;
     for (var i = 0; i < list.length; i++) {
-      if (
-        String(list[i].id) === String(item.id) ||
-        (item.nik && String(list[i].nik) === String(item.nik))
-      ) {
+      if (String(list[i].id) === String(item.id) || (item.nik && String(list[i].nik) === String(item.nik))) {
         ketemu = i;
         break;
       }
     }
-    if (ketemu !== -1) {
-      list[ketemu] = item;
-    } else {
-      list.push(item);
-    }
+    if (ketemu !== -1) list[ketemu] = item;
+    else list.push(item);
     return simpanDaftarKaryawan(list);
   }
 
   function cariTerbaru(data) {
-    var norm = rapikanData(data, 0);
+    var norm = rapikanKaryawan(data, 0);
     var list = ambilSemuaKaryawan();
     for (var i = 0; i < list.length; i++) {
-      if (
-        String(list[i].id) === String(norm.id) ||
-        (norm.nik && String(list[i].nik) === String(norm.nik))
-      ) {
+      if (String(list[i].id) === String(norm.id) || (norm.nik && String(list[i].nik) === String(norm.nik))) {
         return list[i];
       }
     }
     return norm;
   }
 
-  function buatLinkQr(karyawan, targetUrl) {
+  function buatLinkQr(karyawan, halamanTujuan) {
     var emp = cariTerbaru(karyawan);
-    var base =
-      targetUrl ||
-      (global.location ? global.location.origin + '/index.html' : '');
+    var base = halamanTujuan || (global.location ? global.location.origin + '/karyawan' : '');
     var u = new URL(base);
-    u.searchParams.set('murinda_qr_login', encodeB64(JSON.stringify(emp)));
+    u.searchParams.set('murinda_qr_login', toB64(JSON.stringify(emp)));
     return u.toString();
   }
 
-  function tampilkanQr(wadah, karyawan, ukuran, targetUrl) {
-    var el =
-      typeof wadah === 'string' && global.document
-        ? global.document.getElementById(wadah)
-        : wadah;
+  function tampilkanQr(wadah, karyawan, ukuran, halamanTujuan) {
+    var el = typeof wadah === 'string' && global.document ? global.document.getElementById(wadah) : wadah;
     if (!el || !karyawan || !global.document) return;
     var px = Number(ukuran) || 150;
-    var link = buatLinkQr(karyawan, targetUrl);
+    var link = buatLinkQr(karyawan, halamanTujuan);
 
     el.innerHTML = '';
     var canvas = global.document.createElement('canvas');
@@ -401,53 +336,42 @@
     canvas.height = px;
     el.appendChild(canvas);
 
-    loadQrLib(function (siap) {
+    ensureQrLib(function (siap) {
       if (siap && global.QRCode && typeof global.QRCode.toCanvas === 'function') {
         global.QRCode.toCanvas(canvas, link, { width: px, margin: 1 }, function (err) {
-          if (err) gambarQrFallback(el, px, link);
+          if (err) gambarQrCadangan(el, px, link);
         });
       } else {
-        gambarQrFallback(el, px, link);
+        gambarQrCadangan(el, px, link);
       }
     });
   }
 
-  function gambarQrFallback(el, px, link) {
+  function gambarQrCadangan(el, px, link) {
     if (!el || !global.document) return;
     var img = global.document.createElement('img');
     img.width = px;
     img.height = px;
     img.alt = 'QR Karyawan';
-    img.src =
-      'https://api.qrserver.com/v1/create-qr-code/?size=' +
-      px +
-      'x' +
-      px +
-      '&data=' +
-      encodeURIComponent(link);
+    img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=' + px + 'x' + px + '&data=' + encodeURIComponent(link);
     el.innerHTML = '';
     el.appendChild(img);
   }
 
-  /* ---------------- LOGIN INSTAN QR (TANPA POP-UP & PIN CHROME) ---------------- */
-
+  /* ---- LOGIN LANGSUNG SAAT QR DI-SCAN (TANPA POP-UP & PIN CHROME) ---- */
   function prosesLoginQrOtomatis() {
     if (!global.location) return null;
-    var params = new URLSearchParams(global.location.search);
-    var kode = params.get('murinda_qr_login');
+    var q = new URLSearchParams(global.location.search);
+    var kode = q.get('murinda_qr_login');
     if (!kode) return null;
 
-    var jsonStr = decodeB64(kode);
+    var jsonStr = fromB64(kode);
     if (!jsonStr) return null;
 
     var parsed = null;
-    try {
-      parsed = JSON.parse(jsonStr);
-    } catch (_) {
-      return null;
-    }
-
+    try { parsed = JSON.parse(jsonStr); } catch (_) { return null; }
     if (!parsed || (!parsed.id && !parsed.nik)) return null;
+
     var user = cariTerbaru(parsed);
     if (user.active === false) return null;
 
@@ -458,69 +382,55 @@
       loginAt: new Date().toISOString()
     };
 
-    writeStorage(CFG.SES_KEY, JSON.stringify(sesi));
-    writeStorage('murinda_active_user', JSON.stringify(user));
-
+    writeLs(KEY_SES, JSON.stringify(sesi));
+    writeLs('murinda_active_user', JSON.stringify(user));
     try {
       if (global.sessionStorage) {
-        global.sessionStorage.setItem(CFG.SES_KEY, JSON.stringify(sesi));
+        global.sessionStorage.setItem(KEY_SES, JSON.stringify(sesi));
         global.sessionStorage.setItem('murinda_active_user', JSON.stringify(user));
       }
     } catch (_) {}
 
-    sendJson(CFG.API_LOGIN, { id: user.id, nik: user.nik, token: user.token });
+    postJson('/api/auth/qr-login', { id: user.id, nik: user.nik, token: user.token });
 
     try {
-      var clean = new URL(global.location.href);
-      clean.searchParams.delete('murinda_qr_login');
-      global.history.replaceState(
-        {},
-        global.document.title,
-        clean.pathname + clean.search + clean.hash
-      );
+      var bersih = new URL(global.location.href);
+      bersih.searchParams.delete('murinda_qr_login');
+      global.history.replaceState({}, global.document.title, bersih.pathname + bersih.search + bersih.hash);
     } catch (_) {}
 
-    emitLocal('LOGIN', user);
+    notify('LOGIN', user);
     return user;
   }
 
   if (global.addEventListener) {
     global.addEventListener('storage', function (e) {
       if (!e || !e.key) return;
-      if (e.key === CFG.LOGO_KEY && e.newValue) {
+      if (e.key === KEY_LOGO && e.newValue) {
         terapkanLogo(e.newValue);
-        emitLocal('LOGO', e.newValue);
-      } else if (e.key === CFG.EMP_KEY && e.newValue) {
-        try {
-          emitLocal('EMP', JSON.parse(e.newValue));
-        } catch (_) {}
+        notify('LOGO', e.newValue);
+      } else if (e.key === KEY_EMP && e.newValue) {
+        try { notify('EMP', JSON.parse(e.newValue)); } catch (_) {}
       }
     });
 
     global.addEventListener('DOMContentLoaded', function () {
-      var logo = readStorage(CFG.LOGO_KEY);
-      if (logo) {
-        terapkanLogo(logo);
-      } else {
-        fetchJson(CFG.API_LOGO, function (d) {
+      var logo = readLs(KEY_LOGO);
+      if (logo) terapkanLogo(logo);
+      else {
+        getJson('/api/settings/logo', function (d) {
           var u = d && (d.logo_url || d.logo);
-          if (u) {
-            writeStorage(CFG.LOGO_KEY, u);
-            terapkanLogo(u);
-            emitLocal('LOGO', u);
-          }
+          if (u) { writeLs(KEY_LOGO, u); terapkanLogo(u); notify('LOGO', u); }
         });
       }
 
-      fetchJson(CFG.API_EMP, function (d) {
-        var arr = Array.isArray(d) ? d : d && d.employees;
+      getJson('/api/employees', function (d) {
+        var arr = Array.isArray(d) ? d : (d && d.employees);
         if (Array.isArray(arr) && arr.length > 0) {
           var clean = [];
-          for (var i = 0; i < arr.length; i++) {
-            clean.push(rapikanData(arr[i], i));
-          }
-          writeStorage(CFG.EMP_KEY, JSON.stringify(clean));
-          emitLocal('EMP', clean);
+          for (var i = 0; i < arr.length; i++) clean.push(rapikanKaryawan(arr[i], i));
+          writeLs(KEY_EMP, JSON.stringify(clean));
+          notify('EMP', clean);
         }
       });
 
@@ -529,11 +439,11 @@
   }
 
   global.MurindaApp = {
-    __ready: true,
+    __v4: true,
     onUpdate: onUpdate,
     terapkanLogo: terapkanLogo,
     uploadLogoFile: uploadLogoFile,
-    pasangInputLogo: pasangInputLogo,
+    pasangKolomUploadLogo: pasangKolomUploadLogo,
     ambilSemuaKaryawan: ambilSemuaKaryawan,
     simpanDaftarKaryawan: simpanDaftarKaryawan,
     simpanKaryawan: simpanKaryawan,
