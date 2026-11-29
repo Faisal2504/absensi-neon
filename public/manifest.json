@@ -8,13 +8,13 @@
   "theme_color": "#ffffff",
   "icons": [
     {
-      "src": "/logo-mfr.png?v=2",
+      "src": "/logo-mfr.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/logo-mfr.png?v=2",
+      "src": "/logo-mfr.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
