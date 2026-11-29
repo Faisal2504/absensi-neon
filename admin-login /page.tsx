@@ -1,172 +1,73 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 
-type MurindaEmployee = {
-  id: string;
-  nik: string;
-  name: string;
-  role?: string;
-  shift?: string;
-  active?: boolean;
-  token?: string;
-  updatedAt?: string;
-};
-
-declare global {
-  interface Window {
-    MurindaApp?: {
-      onUpdate?: (fn: (ev: { type: string; payload: unknown }) => void) => void;
-      terapkanLogo?: (url: string) => void;
-      uploadLogoFile?: (
-        file: File,
-        onOk?: (url: string) => void,
-        onErr?: (msg: string) => void
-      ) => void;
-      simpanKaryawan?: (data: MurindaEmployee) => MurindaEmployee[];
-      tampilkanQr?: (
-        wadah: string | HTMLElement | null,
-        karyawan: MurindaEmployee,
-        ukuran?: number,
-        targetUrl?: string
-      ) => void;
-      prosesLoginQrOtomatis?: () => MurindaEmployee | null;
-    };
-    simpanDanUpdateQrKaryawan?: (
-      dataKaryawan: MurindaEmployee,
-      targetUrl?: string,
-      ukuran?: number
-    ) => MurindaEmployee;
-  }
-}
-
-export default function AdminLoginMurindaPage() {
-  const qrContainerRef = useRef<HTMLDivElement | null>(null);
-  const [logoStatus, setLogoStatus] = useState<string>('');
-  const [logoPreview, setLogoPreview] = useState<string>('');
+export default function AdminMurindaLogoQrBridge() {
+  const uploaderHostRef = useRef<HTMLDivElement | null>(null);
+  const qrHostRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    // Muat murinda-sync.js dari folder root secara aman bila belum dimuat
-    const existingScript = document.querySelector(
-      'script[data-murinda-sync-loader="1"]'
-    ) as HTMLScriptElement | null;
-
-    const bindEngine = () => {
-      const app = window.MurindaApp;
+    const jalankan = () => {
+      const app = (window as unknown as { MurindaApp?: Record<string, (...args: unknown[]) => unknown> }).MurindaApp;
       if (!app) return;
 
-      // Tandai elemen <img> logo yang sudah ada tanpa mengubah ukuran/CSS/desainnya
-      const imgs = document.querySelectorAll('img');
-      imgs.forEach((img) => {
-        const alt = (img.getAttribute('alt') || '').toLowerCase();
-        const src = (img.getAttribute('src') || '').toLowerCase();
-        if (alt.includes('murinda') || src.includes('murinda')) {
-          img.setAttribute('data-murinda-logo', 'true');
-        }
-      });
+      if (uploaderHostRef.current && typeof app.pasangKolomUploadLogo === 'function') {
+        app.pasangKolomUploadLogo(uploaderHostRef.current);
+      }
 
       try {
-        const savedLogo = localStorage.getItem('murinda_logo_v1') || '';
-        if (savedLogo) {
-          setLogoPreview(savedLogo);
-          app.terapkanLogo?.(savedLogo);
+        const saved = localStorage.getItem('murinda_logo_v4') || '';
+        if (saved && typeof app.terapkanLogo === 'function') {
+          app.terapkanLogo(saved);
         }
       } catch {
-        // Aman jika storage dibatasi
+        // Aman
       }
 
-      // Fungsi global untuk menyimpan/mengubah data karyawan & memperbarui QR dinamis
-      window.simpanDanUpdateQrKaryawan = (
-        dataKaryawan: MurindaEmployee,
-        targetUrl?: string,
+      (window as unknown as Record<string, unknown>).simpanDanUpdateQrKaryawan = (
+        dataKaryawan: Record<string, unknown>,
+        halamanTujuan?: string,
         ukuran = 150
       ) => {
-        const list = app.simpanKaryawan ? app.simpanKaryawan(dataKaryawan) : [];
-        const latest =
-          list.find(
-            (item) =>
-              String(item.id) === String(dataKaryawan.id) ||
-              (dataKaryawan.nik && String(item.nik) === String(dataKaryawan.nik))
-          ) || dataKaryawan;
-
-        const tujuan =
-          targetUrl || `${window.location.origin}/`;
-
-        app.tampilkanQr?.(qrContainerRef.current, latest, ukuran, tujuan);
-        return latest;
-      };
-
-      app.onUpdate?.((ev) => {
-        if (ev?.type === 'LOGO' && typeof ev.payload === 'string') {
-          setLogoPreview(ev.payload);
-          app.terapkanLogo?.(ev.payload);
+        if (typeof app.simpanKaryawan === 'function') {
+          app.simpanKaryawan(dataKaryawan);
         }
-      });
+        if (qrHostRef.current && typeof app.tampilkanQr === 'function') {
+          app.tampilkanQr(
+            qrHostRef.current,
+            dataKaryawan,
+            ukuran,
+            halamanTujuan || `${window.location.origin}/karyawan`
+          );
+        }
+      };
     };
 
-    if (window.MurindaApp) {
-      bindEngine();
+    const existing = document.querySelector('script[data-murinda-v4="1"]') as HTMLScriptElement | null;
+    if ((window as unknown as { MurindaApp?: { __v4?: boolean } }).MurindaApp?.__v4) {
+      jalankan();
       return;
     }
 
-    if (existingScript) {
-      existingScript.addEventListener('load', bindEngine);
-      return () => existingScript.removeEventListener('load', bindEngine);
+    if (existing) {
+      existing.addEventListener('load', jalankan);
+      return () => existing.removeEventListener('load', jalankan);
     }
 
-    const script = document.createElement('script');
-    script.src = '/murinda-sync.js';
-    script.async = true;
-    script.setAttribute('data-murinda-sync-loader', '1');
-    script.onload = bindEngine;
-    document.body.appendChild(script);
+    const s = document.createElement('script');
+    s.src = '/murinda-sync.js';
+    s.async = true;
+    s.setAttribute('data-murinda-v4', '1');
+    s.onload = jalankan;
+    document.body.appendChild(s);
   }, []);
 
-  const handleLogoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const app = window.MurindaApp;
-    if (!app?.uploadLogoFile) {
-      setLogoStatus('Menyiapkan sinkronisasi logo...');
-      return;
-    }
-
-    setLogoStatus('Menyimpan logo...');
-    app.uploadLogoFile(
-      file,
-      (url) => {
-        setLogoPreview(url);
-        setLogoStatus('Logo Murinda tersimpan & tersinkron.');
-      },
-      (msg) => {
-        setLogoStatus(msg || 'Gagal mengunggah logo.');
-      }
-    );
-  };
-
   return (
-    <section aria-label="Pengaturan Logo dan QR Dinamis Murinda">
-      <div>
-        {logoPreview ? (
-          <img
-            src={logoPreview}
-            alt="Logo Murinda"
-            data-murinda-logo="true"
-            style={{ objectFit: 'contain', maxWidth: '120px', maxHeight: '64px' }}
-          />
-        ) : null}
-        <input
-          type="file"
-          accept=".png,.jpg,.jpeg,.webp,.gif,.svg,image/*"
-          aria-label="Upload Logo Murinda"
-          onChange={handleLogoChange}
-        />
-        {logoStatus ? <span>{logoStatus}</span> : null}
-      </div>
-      <div ref={qrContainerRef} />
-    </section>
+    <div style={{ padding: '8px 12px' }}>
+      <div ref={uploaderHostRef} />
+      <div ref={qrHostRef} />
+    </div>
   );
 }
