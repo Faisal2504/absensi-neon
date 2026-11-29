@@ -69,6 +69,7 @@ interface SchedulePosterRecord {
 
 interface ServerStore {
   officeQr: string;
+  companyLogo: string | null;
   employees: EmployeeRecord[];
   locations: LocationRecord[];
   entries: PunchRecord[];
@@ -92,6 +93,7 @@ const DEFAULT_WEEKLY: WeeklyScheduleMap = {
 
 const DEFAULT_STORE: ServerStore = {
   officeQr: "ABSENSI-KANTOR-MPI-BTG",
+  companyLogo: null,
   employees: [
     {
       id: 1,
@@ -243,7 +245,7 @@ async function ensureTursoSchemaAndLoad(): Promise<{
       store: mem,
       dbConnected: false,
       dbError:
-        "TURSO_DATABASE_URL belum diatur di Vercel Environment Variables (pastikan integrasi Turso terhubung lalu Redeploy).",
+        "TURSO_DATABASE_URL belum diatur di Vercel Environment Variables.",
     };
   }
 
@@ -272,6 +274,8 @@ async function ensureTursoSchemaAndLoad(): Promise<{
       const merged: ServerStore = {
         ...mem,
         ...saved,
+        companyLogo:
+          saved.companyLogo !== undefined ? saved.companyLogo : mem.companyLogo,
         employees:
           Array.isArray(saved.employees) && saved.employees.length > 0
             ? saved.employees
@@ -368,6 +372,7 @@ function buildStateResponse(
     ok: true,
     dbConnected,
     officeQr: store.officeQr,
+    companyLogo: store.companyLogo,
     employees: store.employees,
     locations: store.locations,
     entries: store.entries,
@@ -550,6 +555,13 @@ export async function POST(req: NextRequest) {
         .trim()
         .toUpperCase();
       if (nextQr) store.officeQr = nextQr;
+    } else if (action === "SAVE_COMPANY_LOGO") {
+      const logoData = String(payload.logoDataUrl || "").trim();
+      if (logoData.startsWith("data:image/")) {
+        store.companyLogo = logoData;
+      }
+    } else if (action === "DELETE_COMPANY_LOGO") {
+      store.companyLogo = null;
     } else if (action === "SET_EMPLOYEE_QR_MODE") {
       const code = String(payload.emp_code || "")
         .trim()
