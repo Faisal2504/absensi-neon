@@ -125,7 +125,7 @@ const APP_LOGO_SRC = "/fast-absensi-pro-mfr.png";
 
 const DEFAULT_LAT = -6.9148609;
 const DEFAULT_LNG = 109.744683;
-const DEFAULT_RADIUS = 800;
+const DEFAULT_RADIUS = 2000;
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const LATE_GRACE_MINUTES = 5;
 
@@ -1633,6 +1633,10 @@ export default function AbsensiMultiServerPage() {
   }, []);
 
   const syncedIsoNow = useMemo(() => new Date(nowMs).toISOString(), [nowMs]);
+  const minuteBucketMs = useMemo(
+    () => Math.floor(nowMs / 60000) * 60000,
+    [nowMs]
+  );
 
   const indonesiaClockWIB = useMemo(
     () =>
@@ -1755,7 +1759,7 @@ export default function AbsensiMultiServerPage() {
       syncToBackend?: boolean;
     }) => {
       try {
-        setIsGeminiRunning(true);
+        if (!opts?.silent) setIsGeminiRunning(true);
         const checkedAtLabel = formatFullTimestampWIB(
           Date.now() + offsetRef.current
         );
@@ -1846,7 +1850,7 @@ export default function AbsensiMultiServerPage() {
       } catch {
         // Isolasi error AI agar tidak mengganggu server/APK absen
       } finally {
-        setIsGeminiRunning(false);
+        if (!opts?.silent) setIsGeminiRunning(false);
       }
     },
     [notify]
@@ -2182,7 +2186,7 @@ export default function AbsensiMultiServerPage() {
         return;
       }
       syncInFlightRef.current = true;
-      setIsSyncing(true);
+      if (!silent) setIsSyncing(true);
       try {
         const res = await fetch("/api/absen", {
           method: "POST",
@@ -2212,7 +2216,7 @@ export default function AbsensiMultiServerPage() {
         // Tetap di antrean lokal
       } finally {
         syncInFlightRef.current = false;
-        setIsSyncing(false);
+        if (!silent) setIsSyncing(false);
       }
     },
     [notify, applyServerState]
@@ -2225,7 +2229,7 @@ export default function AbsensiMultiServerPage() {
         if (!silent) notify("warn", "Offline: jam WIB tersinkronisasi lokal.");
         return;
       }
-      setIsSyncing(true);
+      if (!silent) setIsSyncing(true);
       try {
         const rawQ = localStorage.getItem(QUEUE_KEY);
         const pending: TimeEntry[] = rawQ ? JSON.parse(rawQ) : [];
@@ -2263,7 +2267,7 @@ export default function AbsensiMultiServerPage() {
           notify("warn", "Mode lokal/cache aktif; jam WIB tetap berjalan.");
         }
       } finally {
-        setIsSyncing(false);
+        if (!silent) setIsSyncing(false);
       }
     },
     [notify, syncOfflineQueue, applyServerState]
@@ -2273,7 +2277,7 @@ export default function AbsensiMultiServerPage() {
     if (!isOnline) return;
     const poller = window.setInterval(() => {
       void refreshServer(true);
-    }, 2500);
+    }, 3000);
     return () => clearInterval(poller);
   }, [isOnline, refreshServer]);
 
@@ -2281,7 +2285,7 @@ export default function AbsensiMultiServerPage() {
     if (!isOnline || offlineQueue.length === 0) return;
     const timer = window.setInterval(() => {
       void syncOfflineQueue(offlineQueue, true);
-    }, 1500);
+    }, 2000);
     return () => clearInterval(timer);
   }, [isOnline, offlineQueue, syncOfflineQueue]);
 
@@ -2645,10 +2649,13 @@ export default function AbsensiMultiServerPage() {
     );
   }, [serverEntries, offlineQueue]);
 
-  const todayStr = getJakartaDateStr(syncedIsoNow);
+  const todayStr = useMemo(
+    () => getJakartaDateStr(new Date(minuteBucketMs).toISOString()),
+    [minuteBucketMs]
+  );
 
   const monthlyScoresRanking = useMemo<EmployeeMonthlyMetric[]>(() => {
-    const thirtyDaysAgoMs = nowMs - 30 * 86400000;
+    const thirtyDaysAgoMs = minuteBucketMs - 30 * 86400000;
     const currentMonthPrefix = todayStr.slice(0, 7);
 
     return staffList
@@ -2710,7 +2717,7 @@ export default function AbsensiMultiServerPage() {
 
         const daysElapsed =
           earliestMs < Infinity
-            ? Math.max(1, Math.floor((nowMs - earliestMs) / 86400000) + 1)
+            ? Math.max(1, Math.floor((minuteBucketMs - earliestMs) / 86400000) + 1)
             : 0;
         const isOneMonthReady = daysElapsed >= 30 || clockInCount >= 20;
 
@@ -2733,7 +2740,7 @@ export default function AbsensiMultiServerPage() {
         }
         return a.emp.full_name.localeCompare(b.emp.full_name);
       });
-  }, [staffList, allEntries, nowMs, todayStr]);
+  }, [staffList, allEntries, minuteBucketMs, todayStr]);
 
   const mostDiligentEmployee = useMemo<EmployeeMonthlyMetric | null>(() => {
     if (monthlyScoresRanking.length === 0) return null;
@@ -2805,7 +2812,7 @@ export default function AbsensiMultiServerPage() {
       };
     }
 
-    const diff = nowMs - new Date(last.punched_at).getTime();
+    const diff = minuteBucketMs - new Date(last.punched_at).getTime();
     if (diff >= 0 && diff < SIX_HOURS_MS) {
       const remMins = Math.ceil((SIX_HOURS_MS - diff) / 60000);
       const h = Math.floor(remMins / 60);
@@ -2826,7 +2833,7 @@ export default function AbsensiMultiServerPage() {
       remainingText: "",
       lastEntry: last,
     };
-  }, [activeUser, allEntries, todayStr, nowMs]);
+  }, [activeUser, allEntries, todayStr, minuteBucketMs]);
 
   const isActionLocked = (actionType: "CLOCK_IN" | "CLOCK_OUT") => {
     if (actionType === "CLOCK_IN" && attendanceGuard.hasClockInToday) {
@@ -3481,7 +3488,7 @@ export default function AbsensiMultiServerPage() {
 
     const limitDays =
       reportFilter === "Harian" ? 1 : reportFilter === "Mingguan" ? 7 : 31;
-    const minMs = nowMs - limitDays * 86400000;
+    const minMs = minuteBucketMs - limitDays * 86400000;
 
     const entries = selectedEmp
       ? allEntries.filter((e) => {
@@ -3512,7 +3519,7 @@ export default function AbsensiMultiServerPage() {
       keluarCount,
       telatMenit,
     };
-  }, [staffList, reportEmpFilter, reportFilter, nowMs, allEntries, todayStr]);
+  }, [staffList, reportEmpFilter, reportFilter, minuteBucketMs, allEntries, todayStr]);
 
   const filteredEntries = separatedEmployeeReport.entries;
 
@@ -4779,7 +4786,7 @@ export default function AbsensiMultiServerPage() {
               </div>
             </div>
             <span
-              className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0 ${
+              className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0 whitespace-nowrap ${
                 isAdminServer
                   ? "bg-indigo-500 text-white"
                   : isManagerServer
@@ -4807,7 +4814,7 @@ export default function AbsensiMultiServerPage() {
 
           <div className="flex flex-wrap items-center gap-1.5">
             <span
-              className={`px-2.5 py-1 rounded-md text-white text-[10px] font-extrabold uppercase ${
+              className={`px-2.5 py-1 rounded-md text-white text-[10px] font-extrabold uppercase whitespace-nowrap ${
                 dbConnected ? "bg-emerald-600" : "bg-amber-600"
               }`}
             >
@@ -4829,16 +4836,16 @@ export default function AbsensiMultiServerPage() {
                 requestCurrentGps();
               }}
               disabled={isSyncing || isGeminiRunning}
-              className="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold"
+              className="w-28 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold text-center whitespace-nowrap shrink-0"
             >
-              {isSyncing ? "Sinkron..." : "Refresh Server"}
+              {isSyncing ? "Menyinkron..." : "Refresh Server"}
             </button>
 
             {isKaryawanMode && (
               <button
                 type="button"
                 onClick={handleStaffMemberLogout}
-                className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-[10px] font-bold"
+                className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-[10px] font-bold whitespace-nowrap shrink-0"
               >
                 Keluar Akun
               </button>
@@ -4857,14 +4864,14 @@ export default function AbsensiMultiServerPage() {
                     setPinEntry("");
                     setServerMode(nextMode);
                   }}
-                  className="px-2.5 py-1 rounded-md bg-amber-500 text-slate-950 text-[10px] font-extrabold"
+                  className="px-2.5 py-1 rounded-md bg-amber-500 text-slate-950 text-[10px] font-extrabold whitespace-nowrap shrink-0"
                 >
                   {isAdminServer ? "Server Manager" : "Server Admin"}
                 </button>
                 <button
                   type="button"
                   onClick={lockDeviceToKaryawan}
-                  className="px-2.5 py-1 rounded-md bg-sky-600 text-white text-[10px] font-bold"
+                  className="px-2.5 py-1 rounded-md bg-sky-600 text-white text-[10px] font-bold whitespace-nowrap shrink-0"
                 >
                   Mode HP Karyawan
                 </button>
@@ -4875,7 +4882,7 @@ export default function AbsensiMultiServerPage() {
                     setIsPrivilegedAuthed(false);
                     setPinEntry("");
                   }}
-                  className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-[10px] font-bold"
+                  className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-[10px] font-bold whitespace-nowrap shrink-0"
                 >
                   Keluar
                 </button>
@@ -5667,7 +5674,6 @@ export default function AbsensiMultiServerPage() {
             </button>
           </div>
 
-          {/* Blok QR Code ditempatkan di atas Absen Selfie */}
           <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-extrabold text-amber-950">
@@ -5751,7 +5757,6 @@ export default function AbsensiMultiServerPage() {
             }`}
           />
 
-          {/* Blok Kamera Selfie dengan tombol Ambil Foto Selfie & Tutup di bawah gambar */}
           <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold text-slate-700">
@@ -6478,24 +6483,31 @@ export default function AbsensiMultiServerPage() {
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap gap-1">
+                          <div className="grid grid-cols-7 gap-1 text-center">
                             {DAYS_OF_WEEK.map((d) => {
                               const c = wk[d] || "P";
-                              const p = SHIFT_PRESETS[c] || SHIFT_PRESETS.P;
+                              const p =
+                                SHIFT_PRESETS[c] || SHIFT_PRESETS.P;
                               return (
-                                <span
+                                <div
                                   key={d}
-                                  className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${p.badgeClass}`}
+                                  className="bg-white rounded border border-slate-200 py-0.5 px-0.5"
                                 >
-                                  {d.slice(0, 3)}:{c}
-                                </span>
+                                  <div className="text-[8px] text-slate-400">
+                                    {d.slice(0, 2)}
+                                  </div>
+                                  <div
+                                    className={`text-[9px] font-black rounded ${p.badgeClass}`}
+                                  >
+                                    {c}
+                                  </div>
+                                </div>
                               );
                             })}
                           </div>
-
-                          {emp.last_device?.summary && (
-                            <div className="text-[9.5px] text-slate-500 truncate">
-                              HP Terakhir: {emp.last_device.summary}
+                          {emp.last_device && (
+                            <div className="text-[9.5px] text-sky-800 bg-sky-50 border border-sky-200 rounded px-2 py-1 truncate">
+                              HP: {emp.last_device.summary}
                             </div>
                           )}
                         </div>
@@ -6504,105 +6516,112 @@ export default function AbsensiMultiServerPage() {
                   </div>
                 </section>
 
-                <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-rose-500 border border-slate-200/80 shadow-sm space-y-2.5">
+                <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-slate-700 border border-slate-200/80 shadow-sm space-y-2.5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-xs font-extrabold text-slate-800">
-                      5. Titik Koordinat Lokasi &amp; Radius Absen
+                      5. Pengaturan Titik Koordinat &amp; Radius Absen
                     </h2>
-                    <button
-                      type="button"
-                      onClick={fillFromCurrentGps}
-                      className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold"
-                    >
-                      Ambil GPS
-                    </button>
+                    <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 text-[9px] font-extrabold uppercase">
+                      KHUSUS ADMIN
+                    </span>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-3 gap-1.5">
                     <input
                       type="text"
+                      inputMode="decimal"
                       placeholder="Latitude"
                       value={latInput}
                       onChange={(e) => setLatInput(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
                     />
                     <input
                       type="text"
+                      inputMode="decimal"
                       placeholder="Longitude"
                       value={lngInput}
                       onChange={(e) => setLngInput(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
                     />
-                  </div>
-                  <div className="flex gap-1.5">
                     <input
                       type="number"
                       min={10}
-                      placeholder="Radius (meter)"
+                      placeholder="Radius (m)"
                       value={radiusInput}
                       onChange={(e) => setRadiusInput(e.target.value)}
-                      className="w-32 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
                     />
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={fillFromCurrentGps}
+                      className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold shrink-0"
+                    >
+                      Ambil GPS
+                    </button>
                     <button
                       type="button"
                       onClick={() => void saveCustomLocation()}
-                      className="flex-1 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                      className="flex-1 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
                     >
-                      Simpan Lokasi &amp; Radius
+                      Simpan Koordinat &amp; Radius
                     </button>
+                  </div>
+                </section>
+
+                <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-blue-600 border border-slate-200/80 shadow-sm space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-xs font-extrabold text-slate-800">
+                      6. QR Code Utama Kantor (Khusus Admin)
+                    </h2>
+                    <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[9px] font-extrabold uppercase">
+                      KHUSUS ADMIN
+                    </span>
+                  </div>
+                  <div className="flex flex-col items-center gap-2.5">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={qrUrl}
+                      alt="QR Code Kantor"
+                      className="w-36 h-36 rounded-xl border border-slate-200 p-1.5 bg-white"
+                    />
+                    <input
+                      type="text"
+                      value={officeQrCode}
+                      onChange={(e) =>
+                        setOfficeQrCode(e.target.value.toUpperCase())
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono text-center uppercase"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5 w-full">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void saveOfficeQrToServer(officeQrCode);
+                          notify("ok", `QR ${officeQrCode} disimpan.`);
+                        }}
+                        className="py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                      >
+                        Simpan QR
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = `ABSENSI-KANTOR-${Math.floor(
+                            1000 + Math.random() * 9000
+                          )}`;
+                          void saveOfficeQrToServer(next);
+                          notify("ok", `QR baru dibuat: ${next}`);
+                        }}
+                        className="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold"
+                      >
+                        QR Acak Baru
+                      </button>
+                    </div>
                   </div>
                 </section>
               </>
             )}
-
-            <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-slate-800 border border-slate-200/80 shadow-sm space-y-2.5">
-              <h2 className="text-xs font-extrabold text-slate-800">
-                6. QR Code Resmi Kantor (Cadangan Saat Error Selfie)
-              </h2>
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={officeQrCode}
-                  onChange={(e) => setOfficeQrCode(e.target.value.toUpperCase())}
-                  className="flex-1 min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs uppercase"
-                />
-                {isAdminServer && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void saveOfficeQrToServer(officeQrCode);
-                      notify("ok", "QR Code resmi tersimpan.");
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0"
-                  >
-                    Simpan
-                  </button>
-                )}
-              </div>
-              <div className="flex flex-col items-center gap-2 pt-1">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={qrUrl}
-                  alt="QR Code Kantor"
-                  className="w-40 h-40 rounded-xl border border-slate-200 p-1.5 bg-white"
-                />
-                <div className="flex gap-2">
-                  <a
-                    href={qrUrl}
-                    download={`QR-${officeQrCode}.png`}
-                    className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-bold"
-                  >
-                    Download QR
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold"
-                  >
-                    Print QR
-                  </button>
-                </div>
-              </div>
-            </section>
           </>
         )}
       </div>
