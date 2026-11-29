@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 
 type RoleType = "ADMIN" | "MANAGER" | "STAFF";
+type ServerMode = "ADMIN" | "MANAGER" | "KARYAWAN";
 
 interface Employee {
   id: number;
@@ -119,83 +120,43 @@ export default function Page() {
     loadPinMapSafe()
   );
 
-  // Sesi terpisah Admin & Karyawan
+  const [serverMode, setServerMode] = useState<ServerMode>("ADMIN");
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(false);
   const [activeAdminCode, setActiveAdminCode] = useState<string>("ADM-001");
 
   const [isStaffLoggedIn, setIsStaffLoggedIn] = useState<boolean>(false);
   const [activeStaffCode, setActiveStaffCode] = useState<string>("");
 
-  const [activeView, setActiveView] = useState<"ADMIN" | "KARYAWAN">("ADMIN");
-
-  // Pop-Up Login Admin terbuka default agar langsung bisa masuk ulang
+  // Pop-Up Login Admin terbuka saat belum login Admin & tidak sedang memilih Karyawan
   const [adminPopupOpen, setAdminPopupOpen] = useState<boolean>(true);
+  const [targetAdminRole, setTargetAdminRole] = useState<"ADMIN" | "MANAGER">(
+    "ADMIN"
+  );
   const [adminLoginId, setAdminLoginId] = useState<string>("ADM-001");
   const [adminLoginPin, setAdminLoginPin] = useState<string>("");
   const [adminLoginError, setAdminLoginError] = useState<string>("");
 
-  // Form Login Khusus Karyawan
+  // Form Login Khusus Karyawan (hanya muncul jika user menekan "Masuk ke Karyawan")
   const [staffLoginId, setStaffLoginId] = useState<string>("");
   const [staffLoginPin, setStaffLoginPin] = useState<string>("");
   const [staffLoginError, setStaffLoginError] = useState<string>("");
 
-  const [statusMsg, setStatusMsg] = useState<{
+  const [banner, setBanner] = useState<{
     type: "ok" | "err";
     text: string;
   } | null>(null);
 
-  const notify = useCallback((type: "ok" | "err", text: string) => {
-    setStatusMsg({ type, text });
-  }, []);
-
-  const clearAllSessionsAndOpenAdminPopup = useCallback(() => {
-    if (typeof window !== "undefined") {
-      [
-        ADMIN_AUTH_KEY,
-        STAFF_SESSION_KEY,
-        STAFF_EMP_KEY,
-        STAFF_EMP_CODE_KEY,
-        DEVICE_LOCK_KEY,
-      ].forEach((k) => {
-        try {
-          localStorage.removeItem(k);
-        } catch {
-          // Abaikan
-        }
-      });
-    }
-    setIsAdminLoggedIn(false);
-    setIsStaffLoggedIn(false);
-    setActiveStaffCode("");
-    setActiveView("ADMIN");
-    setAdminLoginId("ADM-001");
-    setAdminLoginPin("");
-    setAdminLoginError("");
-    setAdminPopupOpen(true);
-    notify(
-      "ok",
-      "Semua sesi lama direset. Silakan ketik PIN Admin (default: 0000) lalu klik Masuk Server Admin."
-    );
-  }, [notify]);
-
-  const hardRefreshApp = useCallback(async () => {
-    if (typeof window === "undefined") return;
-    try {
-      if ("serviceWorker" in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((r) => r.unregister()));
-      }
-      if ("caches" in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k)));
-      }
-    } catch {
-      // Abaikan
-    }
-    const url = new URL(window.location.href);
-    url.searchParams.set("_v", String(Date.now()));
-    window.location.replace(url.toString());
-  }, []);
+  const openAdminPopup = useCallback(
+    (roleType: "ADMIN" | "MANAGER" = "ADMIN") => {
+      setTargetAdminRole(roleType);
+      setServerMode(roleType);
+      setAdminLoginError("");
+      setAdminLoginPin("");
+      setAdminLoginId(roleType === "MANAGER" ? "MGR-001" : "ADM-001");
+      setAdminPopupOpen(true);
+    },
+    []
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -231,11 +192,12 @@ export default function Page() {
     setIsStaffLoggedIn(staffAuthed && Boolean(savedStaffCode));
     setActiveStaffCode(savedStaffCode);
 
+    // Jangan otomatis mengalihkan ke KARYAWAN saat membuka halaman login Admin
     if (adminAuthed) {
-      setActiveView("ADMIN");
+      setServerMode(savedAdminCode.startsWith("MGR") ? "MANAGER" : "ADMIN");
       setAdminPopupOpen(false);
     } else {
-      setActiveView("ADMIN");
+      setServerMode("ADMIN");
       setAdminPopupOpen(true);
     }
 
@@ -265,7 +227,7 @@ export default function Page() {
           }
         })
         .catch(() => {
-          // Abaikan jika endpoint belum tersedia
+          // Abaikan
         });
     }
   }, []);
@@ -281,7 +243,7 @@ export default function Page() {
     [pinMap]
   );
 
-  const handleAdminSubmit = async (e: React.FormEvent) => {
+  const handleAdminPopupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAdminLoginError("");
 
@@ -289,18 +251,21 @@ export default function Page() {
     const pinInput = adminLoginPin.trim();
 
     if (!codeInput || !pinInput) {
-      setAdminLoginError("ID Admin dan PIN Admin wajib diisi.");
+      setAdminLoginError("Masukkan ID dan PIN terlebih dahulu.");
       return;
     }
 
-    const adminList = employees.filter(
-      (u) => u.role === "ADMIN" || u.role === "MANAGER"
-    );
+    const allowedRoles: RoleType[] =
+      targetAdminRole === "MANAGER" ? ["MANAGER", "ADMIN"] : ["ADMIN", "MANAGER"];
+    const candidates = employees.filter((u) => allowedRoles.includes(u.role));
 
-    let matched = adminList.find((u) => {
+    let matched = candidates.find((u) => {
       const uCode = String(u.emp_code || "").trim().toUpperCase();
       const uName = String(u.full_name || "").trim().toUpperCase();
-      return (uCode === codeInput || uName === codeInput) && resolveEffectivePin(u) === pinInput;
+      return (
+        (uCode === codeInput || uName === codeInput) &&
+        resolveEffectivePin(u) === pinInput
+      );
     });
 
     if (!matched && navigator.onLine) {
@@ -328,7 +293,7 @@ export default function Page() {
 
     if (!matched) {
       setAdminLoginError(
-        "Login Admin gagal. Cek ID Admin (ADM-001) dan PIN Admin (default: 0000)."
+        "ID atau PIN salah. Default Admin: ADM-001 / 0000 • Manager: MGR-001 / 2026."
       );
       return;
     }
@@ -346,10 +311,13 @@ export default function Page() {
 
     setIsAdminLoggedIn(true);
     setActiveAdminCode(resolvedCode);
-    setActiveView("ADMIN");
+    setServerMode(matched.role === "MANAGER" ? "MANAGER" : "ADMIN");
     setAdminPopupOpen(false);
     setAdminLoginPin("");
-    notify("ok", `Berhasil masuk sebagai Admin: ${matched.full_name} (${resolvedCode})`);
+    setBanner({
+      type: "ok",
+      text: `Login berhasil: ${matched.full_name} (${resolvedCode})`,
+    });
   };
 
   const handleStaffSubmit = async (e: React.FormEvent) => {
@@ -360,7 +328,7 @@ export default function Page() {
     const pinInput = staffLoginPin.trim();
 
     if (!codeInput || !pinInput) {
-      setStaffLoginError("ID Karyawan dan PIN Karyawan wajib diisi.");
+      setStaffLoginError("Masukkan ID Karyawan dan PIN Karyawan.");
       return;
     }
 
@@ -368,7 +336,10 @@ export default function Page() {
     let matched = staffList.find((u) => {
       const uCode = String(u.emp_code || "").trim().toUpperCase();
       const uName = String(u.full_name || "").trim().toUpperCase();
-      return (uCode === codeInput || uName === codeInput) && resolveEffectivePin(u) === pinInput;
+      return (
+        (uCode === codeInput || uName === codeInput) &&
+        resolveEffectivePin(u) === pinInput
+      );
     });
 
     if (!matched && navigator.onLine) {
@@ -412,9 +383,13 @@ export default function Page() {
 
     setIsStaffLoggedIn(true);
     setActiveStaffCode(resolvedCode);
-    setActiveView("KARYAWAN");
+    setServerMode("KARYAWAN");
+    setAdminPopupOpen(false);
     setStaffLoginPin("");
-    notify("ok", `Berhasil masuk sebagai Karyawan: ${matched.full_name}`);
+    setBanner({
+      type: "ok",
+      text: `Login Karyawan berhasil: ${matched.full_name}`,
+    });
   };
 
   const activeAdminUser = useMemo(
@@ -440,183 +415,113 @@ export default function Page() {
   return (
     <div className="min-h-screen bg-[#ECEFF4] text-slate-900 p-3 sm:p-5">
       <div className="max-w-xl mx-auto space-y-4">
-        {statusMsg && (
+        {banner && (
           <div
             className={`px-4 py-2.5 rounded-xl text-xs font-extrabold text-white shadow ${
-              statusMsg.type === "ok" ? "bg-emerald-600" : "bg-rose-600"
+              banner.type === "ok" ? "bg-emerald-600" : "bg-rose-600"
             }`}
           >
-            {statusMsg.text}
+            {banner.text}
           </div>
         )}
 
-        <header className="bg-[#0B1220] text-white rounded-2xl p-4 shadow space-y-3">
+        <section className="bg-white rounded-2xl p-4 border-t-4 border-t-emerald-500 border border-slate-200 shadow-sm space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h1 className="text-sm font-extrabold uppercase tracking-wide">
-                Akses Khusus Admin &amp; Karyawan
+              <h1 className="text-xs font-extrabold uppercase text-slate-900">
+                Server Absensi Pro • Login Terpisah
               </h1>
-              <p className="text-[11px] text-slate-300">
-                Sesi terpisah agar login Admin &amp; Karyawan tidak saling bentrok
+              <p className="text-[11px] text-slate-500">
+                Mode saat ini: <b>{serverMode}</b>
               </p>
             </div>
             <button
               type="button"
-              onClick={() => {
-                setActiveView("ADMIN");
-                setAdminLoginError("");
-                setAdminLoginPin("");
-                setAdminPopupOpen(true);
-              }}
-              className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold shrink-0"
+              onClick={() => openAdminPopup("ADMIN")}
+              className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-extrabold"
             >
               Pop-Up Login Admin
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 gap-2">
             <button
               type="button"
-              onClick={() => {
-                setActiveView("ADMIN");
-                if (!isAdminLoggedIn) {
-                  setAdminLoginError("");
-                  setAdminLoginPin("");
-                  setAdminPopupOpen(true);
-                }
-              }}
-              className={`py-2 rounded-lg text-xs font-extrabold ${
-                activeView === "ADMIN"
-                  ? "bg-indigo-600 text-white"
-                  : "bg-white/10 text-slate-200"
-              }`}
+              onClick={() => openAdminPopup("ADMIN")}
+              className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold"
             >
-              Login / Panel Admin
+              Buka Server ADMIN (Pop-Up)
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveView("KARYAWAN")}
-              className={`py-2 rounded-lg text-xs font-extrabold ${
-                activeView === "KARYAWAN"
-                  ? "bg-sky-600 text-white"
-                  : "bg-white/10 text-slate-200"
-              }`}
-            >
-              Login Khusus Karyawan
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <button
-              type="button"
-              onClick={clearAllSessionsAndOpenAdminPopup}
-              className="py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-extrabold"
-            >
-              Reset Sesi &amp; Buka Admin
-            </button>
-            <button
-              type="button"
-              onClick={() => void hardRefreshApp()}
-              className="py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-extrabold"
-            >
-              Bersihkan Cache &amp; Reload
-            </button>
-          </div>
-        </header>
-
-        {activeView === "ADMIN" && (
-          <section className="bg-white rounded-2xl p-4 border-t-4 border-t-indigo-600 border border-slate-200 shadow-sm space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-extrabold uppercase text-slate-800">
-                Mode Administrator
-              </h2>
-              <span
-                className={`px-2 py-0.5 rounded text-[10px] font-extrabold ${
-                  isAdminLoggedIn
-                    ? "bg-emerald-100 text-emerald-800"
-                    : "bg-amber-100 text-amber-900"
-                }`}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => openAdminPopup("MANAGER")}
+                className="py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold border border-slate-200"
               >
-                {isAdminLoggedIn ? "ADMIN AKTIF" : "PERLU LOGIN ADMIN"}
-              </span>
+                Ke Server Manager
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminPopupOpen(false);
+                  setServerMode("KARYAWAN");
+                }}
+                className="py-2 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 text-xs font-bold border border-sky-200"
+              >
+                Masuk ke Karyawan
+              </button>
             </div>
+          </div>
 
-            {isAdminLoggedIn && activeAdminUser ? (
-              <div className="space-y-3">
-                <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs space-y-1">
-                  <div className="font-extrabold text-indigo-950">
-                    {activeAdminUser.full_name} ({activeAdminUser.emp_code})
-                  </div>
-                  <div className="text-[11px] text-slate-700">
-                    Role: <b>{activeAdminUser.role}</b> • {activeAdminUser.department}
-                  </div>
+          {isAdminLoggedIn && activeAdminUser && (
+            <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 flex items-center justify-between gap-2 text-xs">
+              <div>
+                <div className="font-extrabold text-blue-950">
+                  Admin Aktif: {activeAdminUser.full_name} (
+                  {activeAdminUser.emp_code})
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAdminLoginError("");
-                      setAdminLoginPin("");
-                      setAdminPopupOpen(true);
-                    }}
-                    className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold"
-                  >
-                    Buka Pop-Up Login Admin
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      localStorage.removeItem(ADMIN_AUTH_KEY);
-                      setIsAdminLoggedIn(false);
-                      setAdminLoginPin("");
-                      setAdminPopupOpen(true);
-                    }}
-                    className="px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
-                  >
-                    Keluar Admin
-                  </button>
+                <div className="text-[11px] text-blue-800">
+                  Role: {activeAdminUser.role}
                 </div>
               </div>
-            ) : (
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
-                <p className="text-xs text-amber-950">
-                  Klik tombol di bawah untuk membuka <b>Pop-Up Login Admin</b> dan masuk ulang.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAdminLoginError("");
-                    setAdminLoginPin("");
-                    setAdminPopupOpen(true);
-                  }}
-                  className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold"
-                >
-                  Buka Pop-Up Login Admin Sekarang
-                </button>
-              </div>
-            )}
-          </section>
-        )}
+              <button
+                type="button"
+                onClick={() => {
+                  localStorage.removeItem(ADMIN_AUTH_KEY);
+                  setIsAdminLoggedIn(false);
+                  openAdminPopup("ADMIN");
+                }}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold"
+              >
+                Keluar Admin
+              </button>
+            </div>
+          )}
+        </section>
 
-        {activeView === "KARYAWAN" && (
+        {serverMode === "KARYAWAN" && !adminPopupOpen && (
           <section className="bg-white rounded-2xl p-4 border-t-4 border-t-sky-600 border border-slate-200 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-xs font-extrabold uppercase text-slate-800">
-                Login Khusus Anggota Karyawan
+                Login Khusus Karyawan
               </h2>
-              <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-extrabold">
-                KARYAWAN
-              </span>
+              <button
+                type="button"
+                onClick={() => openAdminPopup("ADMIN")}
+                className="text-[11px] font-bold text-blue-600 hover:underline"
+              >
+                Kembali ke Login Admin
+              </button>
             </div>
 
             {isStaffLoggedIn && activeStaffUser ? (
-              <div className="space-y-3">
-                <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs space-y-1">
+              <div className="p-3 rounded-xl bg-sky-50 border border-sky-200 text-xs flex items-center justify-between gap-2">
+                <div>
                   <div className="font-extrabold text-sky-950">
                     {activeStaffUser.full_name} ({activeStaffUser.emp_code})
                   </div>
                   <div className="text-[11px] text-slate-700">
-                    {activeStaffUser.department} • Shift {activeStaffUser.shift_start_time || "07.00"}
+                    {activeStaffUser.department}
                   </div>
                 </div>
                 <button
@@ -628,32 +533,33 @@ export default function Page() {
                     setIsStaffLoggedIn(false);
                     setActiveStaffCode("");
                   }}
-                  className="px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
                 >
                   Keluar Karyawan
                 </button>
               </div>
             ) : (
-              <form onSubmit={(e) => void handleStaffSubmit(e)} className="space-y-2.5">
+              <form
+                onSubmit={(e) => void handleStaffSubmit(e)}
+                className="space-y-2.5"
+              >
                 {staffLoginError && (
                   <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
                     {staffLoginError}
                   </div>
                 )}
-
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
                     ID Karyawan
                   </label>
                   <input
                     type="text"
-                    placeholder="Contoh: LJ-SCRTY-MPI.22112026.0004"
                     value={staffLoginId}
                     onChange={(e) => setStaffLoginId(e.target.value)}
+                    placeholder="Contoh: LJ-SCRTY-MPI.22112026.0004"
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold uppercase"
                   />
                 </div>
-
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
                     PIN Karyawan
@@ -661,13 +567,12 @@ export default function Page() {
                   <input
                     type="password"
                     inputMode="numeric"
-                    placeholder="PIN Karyawan"
                     value={staffLoginPin}
                     onChange={(e) => setStaffLoginPin(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs tracking-widest"
+                    placeholder="PIN Karyawan"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-center tracking-widest"
                   />
                 </div>
-
                 <button
                   type="submit"
                   className="w-full py-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold"
@@ -682,16 +587,16 @@ export default function Page() {
         {adminPopupOpen && (
           <div className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4">
             <form
-              onSubmit={(e) => void handleAdminSubmit(e)}
+              onSubmit={(e) => void handleAdminPopupSubmit(e)}
               className="max-w-sm w-full bg-white rounded-2xl p-5 shadow-2xl border border-slate-200 space-y-3.5"
             >
               <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                 <div>
                   <h3 className="text-xs font-extrabold uppercase text-slate-900">
-                    Pop-Up Login Admin
+                    Pop-Up Login {targetAdminRole}
                   </h3>
                   <p className="text-[10px] text-slate-500">
-                    ID: ADM-001 • PIN default: 0000
+                    Tidak dialihkan ke Karyawan • PIN default Admin: 0000
                   </p>
                 </div>
                 <button
@@ -711,7 +616,7 @@ export default function Page() {
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  ID Admin
+                  ID {targetAdminRole}
                 </label>
                 <input
                   type="text"
@@ -723,7 +628,7 @@ export default function Page() {
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  PIN Admin
+                  PIN {targetAdminRole}
                 </label>
                 <input
                   type="password"
@@ -731,16 +636,16 @@ export default function Page() {
                   autoFocus
                   value={adminLoginPin}
                   onChange={(e) => setAdminLoginPin(e.target.value)}
-                  placeholder="Masukkan PIN Admin (0000)"
+                  placeholder="Masukkan PIN (0000)"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-center tracking-widest"
                 />
               </div>
 
               <button
                 type="submit"
-                className="w-full py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold"
+                className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold"
               >
-                Masuk Server Admin
+                Buka Server {targetAdminRole}
               </button>
             </form>
           </div>
