@@ -122,10 +122,12 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const APP_LOGO_SRC = "/fast-absensi-pro-mfr.png";
+const SERVER_GIF_SRC = "/murinda-banner.gif";
+const SERVER_GIF_FALLBACK_SRC = "1000435779.gif";
 
 const DEFAULT_LAT = -6.9148609;
 const DEFAULT_LNG = 109.744683;
-const DEFAULT_RADIUS = 500;
+const DEFAULT_RADIUS = 150;
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const LATE_GRACE_MINUTES = 5;
 
@@ -242,6 +244,7 @@ const QR_PER_EMP_KEY = "absensi_v12_qr_per_emp";
 const QR_NOTIF_KEY = "absensi_v12_qr_notif";
 const LOC_KEY = "absensi_v12_custom_loc";
 const WEEKLY_SCHED_KEY = "absensi_v12_weekly_sched";
+const PIN_MAP_KEY = "absensi_v12_pin_map";
 const SCHEDULE_POSTER_KEY = "absensi_v12_schedule_poster";
 const SCHEDULE_CLEARED_KEY = "absensi_v12_poster_cleared";
 const DEVICE_LOCK_KEY = "absensi_v12_device_locked_karyawan";
@@ -252,6 +255,35 @@ const DEVICE_REG_KEY = "absensi_v12_device_registry";
 const AUTH_SERVER_KEY = "absensi_v12_auth_server";
 const GEMINI_HEALTH_KEY = "absensi_v12_gemini_health";
 const LIVE_SYNC_EVENT = "absensi_v12_live_sync_event";
+const REALTIME_CHANNEL_NAME = "absensi_v12_realtime_channel";
+
+function loadPinMap(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(PIN_MAP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, string> = {};
+    Object.entries(parsed).forEach(([k, v]) => {
+      const code = String(k || "").trim().toUpperCase();
+      const pin = String(v ?? "").trim();
+      if (code && pin) out[code] = pin;
+    });
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function savePinMap(map: Record<string, string>) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(PIN_MAP_KEY, JSON.stringify(map));
+  } catch {
+    // Abaikan error storage
+  }
+}
 
 function normalizeShiftCodeToken(raw: unknown): ShiftCode | null {
   const s = String(raw || "")
@@ -476,10 +508,22 @@ function broadcastLiveSync(detail: {
   weeklySchedules?: Record<string, WeeklyScheduleMap>;
   qrPerEmp?: Record<string, boolean>;
   qrNotifByEmp?: Record<string, string>;
+  pinMap?: Record<string, string>;
+  employees?: Employee[];
+  triggerRefresh?: boolean;
 }) {
   if (typeof window === "undefined") return;
   try {
     window.dispatchEvent(new CustomEvent(LIVE_SYNC_EVENT, { detail }));
+  } catch {
+    // Abaikan
+  }
+  try {
+    if ("BroadcastChannel" in window) {
+      const bc = new BroadcastChannel(REALTIME_CHANNEL_NAME);
+      bc.postMessage(detail);
+      bc.close();
+    }
   } catch {
     // Abaikan
   }
@@ -507,7 +551,11 @@ function loadGeminiHealthReport(): GeminiServerHealthReport | null {
     const raw = localStorage.getItem(GEMINI_HEALTH_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && typeof parsed.healthScore === "number") {
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof parsed.healthScore === "number"
+    ) {
       return parsed as GeminiServerHealthReport;
     }
   } catch {
@@ -516,7 +564,9 @@ function loadGeminiHealthReport(): GeminiServerHealthReport | null {
   return null;
 }
 
-function buildDefaultWeeklySchedule(defaultCode: ShiftCode = "P"): WeeklyScheduleMap {
+function buildDefaultWeeklySchedule(
+  defaultCode: ShiftCode = "P"
+): WeeklyScheduleMap {
   return {
     Senin: defaultCode,
     Selasa: defaultCode,
@@ -588,10 +638,20 @@ function shiftTimeToCode(raw?: string | null): ShiftCode {
   ) {
     return "P/M";
   }
-  if (s === "S" || s.includes("15.00") || s.includes("15:00") || lower.includes("siang")) {
+  if (
+    s === "S" ||
+    s.includes("15.00") ||
+    s.includes("15:00") ||
+    lower.includes("siang")
+  ) {
     return "S";
   }
-  if (s === "M" || s.includes("23.00") || s.includes("23:00") || lower.includes("malam")) {
+  if (
+    s === "M" ||
+    s.includes("23.00") ||
+    s.includes("23:00") ||
+    lower.includes("malam")
+  ) {
     return "M";
   }
   return "P";
@@ -623,13 +683,28 @@ function normalizeShiftTime(raw?: string | null): string {
   ) {
     return "P/M";
   }
-  if (s.includes("15:00") || s.includes("15.00") || lower.includes("siang") || upper === "S") {
+  if (
+    s.includes("15:00") ||
+    s.includes("15.00") ||
+    lower.includes("siang") ||
+    upper === "S"
+  ) {
     return "15.00";
   }
-  if (s.includes("23:00") || s.includes("23.00") || lower.includes("malam") || upper === "M") {
+  if (
+    s.includes("23:00") ||
+    s.includes("23.00") ||
+    lower.includes("malam") ||
+    upper === "M"
+  ) {
     return "23.00";
   }
-  if (s.includes("07:00") || s.includes("07.00") || lower.includes("pagi") || upper === "P") {
+  if (
+    s.includes("07:00") ||
+    s.includes("07.00") ||
+    lower.includes("pagi") ||
+    upper === "P"
+  ) {
     return "07.00";
   }
   return s.replace(":", ".");
@@ -648,10 +723,13 @@ function normalizeEntryType(raw?: string | null): "CLOCK_IN" | "CLOCK_OUT" {
 }
 
 function getJakartaDayKey(iso?: string): DayKey {
-  const dayStr = new Date(iso || new Date().toISOString()).toLocaleDateString("id-ID", {
-    timeZone: "Asia/Jakarta",
-    weekday: "long",
-  });
+  const dayStr = new Date(iso || new Date().toISOString()).toLocaleDateString(
+    "id-ID",
+    {
+      timeZone: "Asia/Jakarta",
+      weekday: "long",
+    }
+  );
   const lower = dayStr.toLowerCase();
   if (lower.includes("senin")) return "Senin";
   if (lower.includes("selasa")) return "Selasa";
@@ -662,7 +740,10 @@ function getJakartaDayKey(iso?: string): DayKey {
   return "Minggu";
 }
 
-function getEmployeeShiftForIso(emp: Employee | undefined, iso: string): {
+function getEmployeeShiftForIso(
+  emp: Employee | undefined,
+  iso: string
+): {
   code: ShiftCode;
   startTime: string;
   rangeLabel: string;
@@ -751,9 +832,11 @@ function ensureLockedEmployees(
   list: Employee[],
   weeklyMap: Record<string, WeeklyScheduleMap>,
   devReg: Record<string, DeviceSystemInfo>,
-  qrMap?: Record<string, boolean>
+  qrMap?: Record<string, boolean>,
+  pinMapArg?: Record<string, string>
 ): Employee[] {
   const resolvedQrMap = qrMap ?? loadQrPerEmpMap();
+  const resolvedPinMap = pinMapArg ?? loadPinMap();
   const normalized: Employee[] = list.map((e) => {
     const empCodeClean = String(e.emp_code || "").trim().toUpperCase();
     const defCode = shiftTimeToCode(e.shift_start_time);
@@ -768,10 +851,15 @@ function ensureLockedEmployees(
         : e.qr_enabled !== undefined
         ? Boolean(e.qr_enabled)
         : false;
+    const resolvedPin =
+      resolvedPinMap[empCodeClean] !== undefined
+        ? String(resolvedPinMap[empCodeClean]).trim()
+        : String(e.pin_code ?? "").trim() || "1001";
+
     return {
       ...e,
       emp_code: empCodeClean,
-      pin_code: String(e.pin_code || "").trim() || "1001",
+      pin_code: resolvedPin,
       role: normalizeRole(e.role),
       shift_start_time: normalizeShiftTime(e.shift_start_time),
       weekly_schedule: resolvedSchedule,
@@ -787,10 +875,15 @@ function ensureLockedEmployees(
     if (!exists) {
       const seed = DEFAULT_EMPLOYEES[idx + 2];
       const defCode = shiftTimeToCode(seed?.shift_start_time);
+      const lockedPin =
+        resolvedPinMap[lockedCode] !== undefined
+          ? String(resolvedPinMap[lockedCode]).trim()
+          : String(seed?.pin_code || "1001").trim();
       normalized.push({
         ...seed,
         id: seed?.id || 100 + idx,
         emp_code: lockedCode,
+        pin_code: lockedPin,
         weekly_schedule: mergeWeeklyPreservingPM(
           seed?.weekly_schedule,
           weeklyMap[lockedCode],
@@ -808,20 +901,26 @@ function ensureLockedEmployees(
   return normalized;
 }
 
-function getAllKnownEmployeesForLogin(currentStateEmployees: Employee[]): Employee[] {
+function getAllKnownEmployeesForLogin(
+  currentStateEmployees: Employee[]
+): Employee[] {
   const merged = new Map<string, Employee>();
+  const pinMap = loadPinMap();
 
   const pushEmp = (raw: Employee) => {
     const code = String(raw.emp_code || "").trim().toUpperCase();
     const name = String(raw.full_name || "").trim().toUpperCase();
     const key = code || name || `ID-${raw.id}`;
     const existing = merged.get(key);
+    const resolvedPin =
+      (code && pinMap[code] !== undefined ? String(pinMap[code]).trim() : "") ||
+      String(raw.pin_code ?? existing?.pin_code ?? "").trim();
     merged.set(key, {
       ...(existing || {}),
       ...raw,
       emp_code: code || existing?.emp_code || "",
       full_name: String(raw.full_name || existing?.full_name || "").trim(),
-      pin_code: String(raw.pin_code ?? existing?.pin_code ?? "").trim(),
+      pin_code: resolvedPin,
       role: normalizeRole(raw.role || existing?.role),
     });
   };
@@ -1145,6 +1244,7 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
 
   const weeklyMap = loadWeeklySchedulesMap();
   const qrMap = loadQrPerEmpMap();
+  const pinMap = loadPinMap();
   const seenUuids = new Set<string>();
   const cleanEntries: TimeEntry[] = [];
 
@@ -1184,7 +1284,8 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
     params.employees,
     weeklyMap,
     loadDeviceRegistry(),
-    qrMap
+    qrMap,
+    pinMap
   ).map((emp) => {
     const codeUpper = emp.emp_code.toUpperCase();
     const defCode = shiftTimeToCode(emp.shift_start_time);
@@ -1204,11 +1305,15 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
     }
 
     weeklyMap[codeUpper] = wk;
+    const resolvedPin =
+      pinMap[codeUpper] !== undefined
+        ? String(pinMap[codeUpper]).trim()
+        : String(emp.pin_code || "1001").trim();
 
     return {
       ...emp,
       emp_code: codeUpper,
-      pin_code: String(emp.pin_code || "1001").trim(),
+      pin_code: resolvedPin,
       shift_start_time: normalizeShiftTime(emp.shift_start_time),
       weekly_schedule: wk,
       qr_enabled:
@@ -1260,6 +1365,7 @@ function getInitialBoot() {
       qrCode: "ABSENSI-KANTOR-MPI-BTG",
       qrPerEmp: {} as Record<string, boolean>,
       qrNotifByEmp: {} as Record<string, string>,
+      pinMap: {} as Record<string, string>,
       staffEmpId: 3,
       staffEmpCode: "AP-SCRTY-MPI.22112026.0001",
       queue: [] as TimeEntry[],
@@ -1281,11 +1387,13 @@ function getInitialBoot() {
   const devReg = loadDeviceRegistry();
   const qrPerEmp = loadQrPerEmpMap();
   const qrNotifByEmp = loadQrNotifMap();
+  const pinMap = loadPinMap();
   let employees = ensureLockedEmployees(
     DEFAULT_EMPLOYEES,
     weeklyMap,
     devReg,
-    qrPerEmp
+    qrPerEmp,
+    pinMap
   );
   let locations = DEFAULT_LOCATIONS;
   let entries: TimeEntry[] = [];
@@ -1349,7 +1457,8 @@ function getInitialBoot() {
           c.employees,
           weeklyMap,
           devReg,
-          qrPerEmp
+          qrPerEmp,
+          pinMap
         );
       }
       if (Array.isArray(c.locations) && c.locations.length > 0) {
@@ -1388,6 +1497,7 @@ function getInitialBoot() {
     qrCode,
     qrPerEmp,
     qrNotifByEmp,
+    pinMap,
     staffEmpId,
     staffEmpCode,
     queue,
@@ -1427,6 +1537,9 @@ export default function AbsensiMultiServerPage() {
   const [pinEntry, setPinEntry] = useState("");
 
   const [employees, setEmployees] = useState<Employee[]>(boot.employees);
+  const [pinRegistryMap, setPinRegistryMap] = useState<Record<string, string>>(
+    boot.pinMap
+  );
   const [qrPerEmpMap, setQrPerEmpMap] = useState<Record<string, boolean>>(
     boot.qrPerEmp
   );
@@ -1439,6 +1552,7 @@ export default function AbsensiMultiServerPage() {
   const [staffEmpId, setStaffEmpId] = useState<number>(boot.staffEmpId);
   const [staffEmpCode, setStaffEmpCode] = useState<string>(boot.staffEmpCode);
   const [dbConnected, setDbConnected] = useState<boolean>(true);
+  const [gifSrc, setGifSrc] = useState<string>(SERVER_GIF_SRC);
 
   const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -1534,7 +1648,7 @@ export default function AbsensiMultiServerPage() {
     full_name: "",
     role: "STAFF" as RoleType,
     department: "Security Dormitory Batang",
-    pin_code: "1001",
+    pin_code: "",
     shift_start_time: "07.00",
     weekly_schedule: buildDefaultWeeklySchedule("P"),
     qr_enabled: false,
@@ -1688,7 +1802,14 @@ export default function AbsensiMultiServerPage() {
       );
     }
     return employees.find((e) => e.role === "ADMIN") || DEFAULT_EMPLOYEES[0];
-  }, [isDeviceLockedKaryawan, serverMode, staffList, staffEmpCode, staffEmpId, employees]);
+  }, [
+    isDeviceLockedKaryawan,
+    serverMode,
+    staffList,
+    staffEmpCode,
+    staffEmpId,
+    employees,
+  ]);
 
   const isKaryawanMode = isDeviceLockedKaryawan || serverMode === "KARYAWAN";
   const isManagerServer = !isKaryawanMode && serverMode === "MANAGER";
@@ -1859,7 +1980,9 @@ export default function AbsensiMultiServerPage() {
   const applyServerState = useCallback(
     (data: Record<string, unknown>) => {
       if (!data?.ok) return;
-      setDbConnected(Boolean(data.dbConnected));
+      if (data.dbConnected !== undefined) {
+        setDbConnected(Boolean(data.dbConnected));
+      }
 
       if (data.officeQr) {
         setOfficeQrCode(String(data.officeQr));
@@ -1882,6 +2005,17 @@ export default function AbsensiMultiServerPage() {
             if (typeof v === "string") {
               nextNotifMap[String(k).trim().toUpperCase()] = v;
             }
+          }
+        );
+      }
+
+      const nextPinMap = loadPinMap();
+      if (data.pinMap && typeof data.pinMap === "object") {
+        Object.entries(data.pinMap as Record<string, unknown>).forEach(
+          ([k, v]) => {
+            const code = String(k || "").trim().toUpperCase();
+            const pin = String(v ?? "").trim();
+            if (code && pin) nextPinMap[code] = pin;
           }
         );
       }
@@ -1975,9 +2109,13 @@ export default function AbsensiMultiServerPage() {
                 nextQrMap[codeUpper] = resolvedQr;
 
                 const resolvedPin =
-                  String(e.pin_code || "").trim() ||
-                  String(prevMatch?.pin_code || "").trim() ||
+                  (nextPinMap[codeUpper] !== undefined
+                    ? String(nextPinMap[codeUpper]).trim()
+                    : "") ||
+                  String(e.pin_code ?? "").trim() ||
+                  String(prevMatch?.pin_code ?? "").trim() ||
                   "1001";
+                nextPinMap[codeUpper] = resolvedPin;
 
                 return {
                   ...e,
@@ -2011,13 +2149,21 @@ export default function AbsensiMultiServerPage() {
                     ? Boolean(nextQrMap[codeUpper])
                     : Boolean(pe.qr_enabled);
                 nextQrMap[codeUpper] = resolvedQr;
+                const resolvedPin =
+                  (nextPinMap[codeUpper] !== undefined
+                    ? String(nextPinMap[codeUpper]).trim()
+                    : "") || String(pe.pin_code ?? "").trim() || "1001";
+                nextPinMap[codeUpper] = resolvedPin;
                 return {
                   ...pe,
+                  pin_code: resolvedPin,
                   weekly_schedule: mergedWk,
                   qr_enabled: resolvedQr,
                 };
               });
 
+        setPinRegistryMap(nextPinMap);
+        savePinMap(nextPinMap);
         setQrPerEmpMap(nextQrMap);
         saveQrPerEmpMap(nextQrMap);
         setQrNotifByEmp(nextNotifMap);
@@ -2027,7 +2173,8 @@ export default function AbsensiMultiServerPage() {
           baseList,
           weeklyMap,
           devReg,
-          nextQrMap
+          nextQrMap,
+          nextPinMap
         );
 
         const nextLocs: LocationItem[] =
@@ -2084,7 +2231,7 @@ export default function AbsensiMultiServerPage() {
                     client_uuid: uuid,
                   };
                 })
-              : rawEntries;
+              : prevEntries;
 
           localStorage.setItem(
             CACHE_KEY,
@@ -2145,6 +2292,7 @@ export default function AbsensiMultiServerPage() {
     broadcastLiveSync({
       qrPerEmp: nextQrMap,
       qrNotifByEmp: nextNotifMap,
+      triggerRefresh: true,
     });
 
     if (navigator.onLine) {
@@ -2235,7 +2383,9 @@ export default function AbsensiMultiServerPage() {
         const pending: TimeEntry[] = rawQ ? JSON.parse(rawQ) : [];
         if (pending.length > 0) await syncOfflineQueue(pending, true);
 
-        const res = await fetch(`/api/absen?t=${Date.now()}`, { cache: "no-store" });
+        const res = await fetch(`/api/absen?t=${Date.now()}`, {
+          cache: "no-store",
+        });
         const headerDate = res.headers.get("date");
         let nextOffset = offsetRef.current;
         if (headerDate) {
@@ -2277,7 +2427,7 @@ export default function AbsensiMultiServerPage() {
     if (!isOnline) return;
     const poller = window.setInterval(() => {
       void refreshServer(true);
-    }, 3000);
+    }, 1500);
     return () => clearInterval(poller);
   }, [isOnline, refreshServer]);
 
@@ -2336,14 +2486,20 @@ export default function AbsensiMultiServerPage() {
         flushNow();
       }
     };
-    const onLiveSyncEvent = (ev: Event) => {
-      const custom = ev as CustomEvent<{
-        posterCleared?: boolean;
-        weeklySchedules?: Record<string, WeeklyScheduleMap>;
-        qrPerEmp?: Record<string, boolean>;
-        qrNotifByEmp?: Record<string, string>;
-      }>;
-      if (custom.detail?.posterCleared) {
+
+    type LiveSyncDetail = {
+      posterCleared?: boolean;
+      weeklySchedules?: Record<string, WeeklyScheduleMap>;
+      qrPerEmp?: Record<string, boolean>;
+      qrNotifByEmp?: Record<string, string>;
+      pinMap?: Record<string, string>;
+      employees?: Employee[];
+      triggerRefresh?: boolean;
+    };
+
+    const handleRealtimePayload = (detail?: LiveSyncDetail) => {
+      if (!detail) return;
+      if (detail.posterCleared) {
         setPosterCleared(true);
         posterClearedRef.current = true;
         setSchedulePoster(null);
@@ -2351,20 +2507,88 @@ export default function AbsensiMultiServerPage() {
         setScheduleFileName("Tidak ada file gambar yang dipilih");
         setScheduleImageZoomOpen(false);
       }
-      if (custom.detail?.weeklySchedules) {
-        const wm = custom.detail.weeklySchedules;
+      if (detail.pinMap) {
+        setPinRegistryMap(detail.pinMap);
+        savePinMap(detail.pinMap);
+      }
+      if (detail.weeklySchedules || detail.employees || detail.pinMap) {
+        const wm = detail.weeklySchedules || loadWeeklySchedulesMap();
+        const pm = detail.pinMap || loadPinMap();
+        const qm = detail.qrPerEmp || loadQrPerEmpMap();
         setEmployees((prev) =>
-          ensureLockedEmployees(prev, wm, loadDeviceRegistry())
+          ensureLockedEmployees(
+            detail.employees && detail.employees.length > 0
+              ? detail.employees
+              : prev,
+            wm,
+            loadDeviceRegistry(),
+            qm,
+            pm
+          )
         );
       }
-      if (custom.detail?.qrPerEmp) {
-        setQrPerEmpMap(custom.detail.qrPerEmp);
+      if (detail.qrPerEmp) {
+        setQrPerEmpMap(detail.qrPerEmp);
       }
-      if (custom.detail?.qrNotifByEmp) {
-        setQrNotifByEmp(custom.detail.qrNotifByEmp);
+      if (detail.qrNotifByEmp) {
+        setQrNotifByEmp(detail.qrNotifByEmp);
+      }
+      if (detail.triggerRefresh && navigator.onLine) {
+        void refreshServer(true);
       }
     };
+
+    const onLiveSyncEvent = (ev: Event) => {
+      handleRealtimePayload((ev as CustomEvent<LiveSyncDetail>).detail);
+    };
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if ("BroadcastChannel" in window) {
+        bc = new BroadcastChannel(REALTIME_CHANNEL_NAME);
+        bc.onmessage = (msgEv) => {
+          handleRealtimePayload(msgEv.data as LiveSyncDetail);
+        };
+      }
+    } catch {
+      // Abaikan
+    }
+
     const onStorageSync = (ev: StorageEvent) => {
+      if (ev.key === PIN_MAP_KEY) {
+        const nextPins = loadPinMap();
+        setPinRegistryMap(nextPins);
+        setEmployees((prev) =>
+          ensureLockedEmployees(
+            prev,
+            loadWeeklySchedulesMap(),
+            loadDeviceRegistry(),
+            loadQrPerEmpMap(),
+            nextPins
+          )
+        );
+      }
+      if (ev.key === CACHE_KEY && ev.newValue) {
+        try {
+          const c = JSON.parse(ev.newValue);
+          if (Array.isArray(c?.employees) && c.employees.length > 0) {
+            setEmployees(
+              ensureLockedEmployees(
+                c.employees,
+                loadWeeklySchedulesMap(),
+                loadDeviceRegistry(),
+                loadQrPerEmpMap(),
+                loadPinMap()
+              )
+            );
+          }
+          if (Array.isArray(c?.entries)) {
+            setServerEntries(c.entries);
+          }
+        } catch {
+          // Abaikan
+        }
+      }
       if (ev.key === QR_PER_EMP_KEY) {
         setQrPerEmpMap(loadQrPerEmpMap());
       }
@@ -2403,7 +2627,13 @@ export default function AbsensiMultiServerPage() {
       if (ev.key === WEEKLY_SCHED_KEY) {
         const wm = loadWeeklySchedulesMap();
         setEmployees((prev) =>
-          ensureLockedEmployees(prev, wm, loadDeviceRegistry())
+          ensureLockedEmployees(
+            prev,
+            wm,
+            loadDeviceRegistry(),
+            loadQrPerEmpMap(),
+            loadPinMap()
+          )
         );
       }
       if (ev.key === GEMINI_HEALTH_KEY && ev.newValue) {
@@ -2438,6 +2668,7 @@ export default function AbsensiMultiServerPage() {
       window.removeEventListener("storage", onStorageSync);
       window.removeEventListener(LIVE_SYNC_EVENT, onLiveSyncEvent);
       document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      if (bc) bc.close();
       stopQrCam();
       stopSelfieCam();
     };
@@ -2464,43 +2695,69 @@ export default function AbsensiMultiServerPage() {
     const devInfo = collectHpDeviceSystemInfo(new Date(nowMs).toISOString());
     setCurrentHpDevice(devInfo);
 
-    const candidatePool = getAllKnownEmployeesForLogin(employees);
-    const findLocalMatch = (list: Employee[]): Employee | undefined =>
-      list.find((emp) => {
+    const findLocalMatch = (list: Employee[]): Employee | undefined => {
+      const pins = loadPinMap();
+      return list.find((emp) => {
         const empCode = String(emp.emp_code || "").trim().toUpperCase();
         const empName = String(emp.full_name || "").trim().toUpperCase();
-        const empPin = String(emp.pin_code ?? "").trim();
+        const effectivePin =
+          (empCode && pins[empCode] !== undefined
+            ? String(pins[empCode]).trim()
+            : "") || String(emp.pin_code ?? "").trim();
         const idOrNameMatch = empCode === codeClean || empName === codeClean;
-        return idOrNameMatch && empPin === pinClean;
+        return idOrNameMatch && effectivePin === pinClean;
       });
+    };
 
-    let matched: Employee | undefined = findLocalMatch(candidatePool);
+    let matched: Employee | undefined = findLocalMatch(
+      getAllKnownEmployeesForLogin(employees)
+    );
 
     if (navigator.onLine) {
       try {
-        const res = await fetch("/api/absen", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "VERIFY_LOGIN",
-            payload: {
-              emp_code: codeClean,
-              pin_code: pinClean,
-              device_detail: devInfo,
-            },
-          }),
+        const res = await fetch(`/api/absen?t=${Date.now()}`, {
           cache: "no-store",
         });
-        const data = await res.json();
-        if (res.ok && data?.ok && data.matchedEmployee) {
-          applyServerState(data);
-          matched = data.matchedEmployee as Employee;
-        } else if (Array.isArray(data?.employees) && data.employees.length > 0) {
-          const fromSrv = findLocalMatch(data.employees as Employee[]);
-          if (fromSrv) matched = fromSrv;
+        if (res.ok) {
+          const latestSrv = await res.json();
+          if (latestSrv?.ok) {
+            applyServerState(latestSrv);
+            if (Array.isArray(latestSrv.employees)) {
+              matched =
+                findLocalMatch(latestSrv.employees as Employee[]) || matched;
+            }
+          }
         }
       } catch {
-        // Fallback ke data lokal/cache jika permintaan jaringan gagal
+        // Lanjut ke VERIFY_LOGIN
+      }
+
+      if (!matched) {
+        try {
+          const res = await fetch("/api/absen", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "VERIFY_LOGIN",
+              payload: {
+                emp_code: codeClean,
+                pin_code: pinClean,
+                device_detail: devInfo,
+              },
+            }),
+            cache: "no-store",
+          });
+          const data = await res.json();
+          if (res.ok && data?.ok && data.matchedEmployee) {
+            applyServerState(data);
+            matched = data.matchedEmployee as Employee;
+          } else if (Array.isArray(data?.employees) && data.employees.length > 0) {
+            const fromSrv = findLocalMatch(data.employees as Employee[]);
+            if (fromSrv) matched = fromSrv;
+          }
+        } catch {
+          // Fallback ke data lokal/cache jika permintaan jaringan gagal
+        }
       }
     }
 
@@ -2517,7 +2774,11 @@ export default function AbsensiMultiServerPage() {
     const resolvedCode = String(matched.emp_code || codeClean)
       .trim()
       .toUpperCase();
-    const resolvedPin = String(matched.pin_code || pinClean).trim();
+    const resolvedPin = String(pinClean).trim();
+
+    const nextPins = { ...loadPinMap(), [resolvedCode]: resolvedPin };
+    setPinRegistryMap(nextPins);
+    savePinMap(nextPins);
 
     const syncedEmp: Employee = {
       ...matched,
@@ -2717,7 +2978,10 @@ export default function AbsensiMultiServerPage() {
 
         const daysElapsed =
           earliestMs < Infinity
-            ? Math.max(1, Math.floor((minuteBucketMs - earliestMs) / 86400000) + 1)
+            ? Math.max(
+                1,
+                Math.floor((minuteBucketMs - earliestMs) / 86400000) + 1
+              )
             : 0;
         const isOneMonthReady = daysElapsed >= 30 || clockInCount >= 20;
 
@@ -2892,7 +3156,7 @@ export default function AbsensiMultiServerPage() {
       if (viaQrOnSelfieError && isKaryawanMode && !isQrModeActiveForActiveUser) {
         notify(
           "err",
-          "Mode QR Code untuk akun Anda sedang NONAKTIF. Silakan izin terlebih dahulu kepada Admin untuk mengaktifkan absen QR Code saat terjadi error selfie."
+          "Mode QR Code untuk akun Anda sedang NONAKTIF. Silakan izin terlebih dahulu kepada Admin untuk mengaktifkan absen QR Code saat terjadi error foto selfie."
         );
         return;
       }
@@ -3519,7 +3783,14 @@ export default function AbsensiMultiServerPage() {
       keluarCount,
       telatMenit,
     };
-  }, [staffList, reportEmpFilter, reportFilter, minuteBucketMs, allEntries, todayStr]);
+  }, [
+    staffList,
+    reportEmpFilter,
+    reportFilter,
+    minuteBucketMs,
+    allEntries,
+    todayStr,
+  ]);
 
   const filteredEntries = separatedEmployeeReport.entries;
 
@@ -3569,9 +3840,7 @@ export default function AbsensiMultiServerPage() {
         latestWithPhoto?.is_within_geofence !== undefined
           ? Boolean(latestWithPhoto.is_within_geofence)
           : true;
-      const hasPhoto = Boolean(
-        inEntry?.selfie_data || outEntry?.selfie_data
-      );
+      const hasPhoto = Boolean(inEntry?.selfie_data || outEntry?.selfie_data);
       const devSum =
         latestWithPhoto?.device_info ||
         emp.last_device?.summary ||
@@ -3611,7 +3880,14 @@ export default function AbsensiMultiServerPage() {
         deviceSummary: devSum,
       };
     });
-  }, [employees, allEntries, photoEmpFilter, photoDateFilter, todayStr, targetLocation]);
+  }, [
+    employees,
+    allEntries,
+    photoEmpFilter,
+    photoDateFilter,
+    todayStr,
+    targetLocation,
+  ]);
 
   const handleDownloadPhotoAsset = (params: {
     dataUrl: string;
@@ -3667,7 +3943,7 @@ export default function AbsensiMultiServerPage() {
     setScheduleFileName("Tidak ada file gambar yang dipilih");
     setScheduleImageZoomOpen(false);
     setSchedulePosterClearedFlag(true);
-    broadcastLiveSync({ posterCleared: true });
+    broadcastLiveSync({ posterCleared: true, triggerRefresh: true });
 
     if (scheduleInputRef.current) {
       scheduleInputRef.current.value = "";
@@ -3758,7 +4034,7 @@ export default function AbsensiMultiServerPage() {
       setSchedulePreview([]);
       setSchedulePoster(posterObj);
       localStorage.setItem(SCHEDULE_POSTER_KEY, JSON.stringify(posterObj));
-      broadcastLiveSync({ posterCleared: false });
+      broadcastLiveSync({ posterCleared: false, triggerRefresh: true });
 
       if (navigator.onLine) {
         try {
@@ -3911,7 +4187,8 @@ export default function AbsensiMultiServerPage() {
     const totalLateMins = grouped.reduce((acc, g) => {
       if (!g.inEntry) return acc;
       return (
-        acc + calcLateDetail(g.inEntry.punched_at, g.shiftInfo.startTime).lateMinutes
+        acc +
+        calcLateDetail(g.inEntry.punched_at, g.shiftInfo.startTime).lateMinutes
       );
     }, 0);
 
@@ -3991,7 +4268,10 @@ export default function AbsensiMultiServerPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Absensi_${periodTag}_${meta.memberName.replace(/\s+/g, "_")}_${todayStr}.csv`;
+      a.download = `Absensi_${periodTag}_${meta.memberName.replace(
+        /\s+/g,
+        "_"
+      )}_${todayStr}.csv`;
       a.click();
       URL.revokeObjectURL(url);
       return;
@@ -4055,7 +4335,10 @@ export default function AbsensiMultiServerPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `MURINDA_${periodTag}_${meta.memberName.replace(/\s+/g, "_")}_${todayStr}.xls`;
+    a.download = `MURINDA_${periodTag}_${meta.memberName.replace(
+      /\s+/g,
+      "_"
+    )}_${todayStr}.xls`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -4187,13 +4470,18 @@ export default function AbsensiMultiServerPage() {
       defCode
     );
     const todayCode = wk[getJakartaDayKey(syncedIsoNow)] || wk.Senin || defCode;
+    const currentPin =
+      (pinRegistryMap[emp.emp_code.toUpperCase()] !== undefined
+        ? String(pinRegistryMap[emp.emp_code.toUpperCase()]).trim()
+        : "") || String(emp.pin_code ?? "").trim();
+
     setEmpForm({
       id: emp.id,
       emp_code: emp.emp_code,
       full_name: emp.full_name,
       role: emp.role,
       department: emp.department,
-      pin_code: emp.pin_code,
+      pin_code: currentPin,
       shift_start_time:
         todayCode === "P/M" ? "P/M" : shiftCodeToStartTime(todayCode),
       weekly_schedule: wk,
@@ -4211,7 +4499,7 @@ export default function AbsensiMultiServerPage() {
     }
     notify(
       "ok",
-      `Mode edit aktif untuk ${emp.full_name} (PIN saat ini: ${emp.pin_code}). Pilih kode P, S, M, P/M, atau OFF lalu klik Simpan Edit Karyawan & Jadwal.`
+      `Mode edit aktif untuk ${emp.full_name} (PIN saat ini: ${currentPin}). Ubah PIN atau jadwal lalu klik Simpan Edit Karyawan & Jadwal.`
     );
   };
 
@@ -4221,9 +4509,19 @@ export default function AbsensiMultiServerPage() {
       !empForm.emp_code.trim() ||
       !empForm.full_name.trim()
     ) {
-      notify("err", "Isi ID dan Nama Lengkap karyawan.");
+      notify("err", "Isi ID Karyawan dan Nama Lengkap terlebih dahulu.");
       return;
     }
+
+    const cleanPin = String(empForm.pin_code ?? "").trim();
+    if (!cleanPin) {
+      notify(
+        "err",
+        "Wajib mengisi kode PIN login anggota agar anggota dapat login di server/APK karyawan."
+      );
+      return;
+    }
+
     const cleanCode = empForm.emp_code.trim().toUpperCase();
     const cleanedWeekly = sanitizeWeeklySchedule(
       empForm.weekly_schedule,
@@ -4246,6 +4544,10 @@ export default function AbsensiMultiServerPage() {
     weeklyMap[cleanCode] = { ...cleanedWeekly };
     localStorage.setItem(WEEKLY_SCHED_KEY, JSON.stringify(weeklyMap));
 
+    const nextPinMap = { ...loadPinMap(), [cleanCode]: cleanPin };
+    setPinRegistryMap(nextPinMap);
+    savePinMap(nextPinMap);
+
     const nextQrMap = {
       ...loadQrPerEmpMap(),
       [cleanCode]: Boolean(empForm.qr_enabled),
@@ -4253,33 +4555,35 @@ export default function AbsensiMultiServerPage() {
     setQrPerEmpMap(nextQrMap);
     saveQrPerEmpMap(nextQrMap);
 
+    const matchedExisting = employees.find(
+      (e) =>
+        (empForm.id && Number(e.id) === Number(empForm.id)) ||
+        e.emp_code.toUpperCase() === cleanCode
+    );
+    const resolvedId = matchedExisting?.id || empForm.id || Date.now();
+
     const payload = {
-      id: empForm.id || undefined,
+      id: resolvedId,
       emp_code: cleanCode,
       full_name: empForm.full_name.trim(),
       role: empForm.role,
       department: empForm.department.trim() || "Security Dormitory Batang",
-      pin_code: empForm.pin_code.trim() || "1234",
+      pin_code: cleanPin,
       shift_start_time: normalizeShiftTime(resolvedStartTime),
       weekly_schedule: { ...cleanedWeekly },
       qr_enabled: Boolean(empForm.qr_enabled),
     };
 
-    const matchedExisting = employees.some(
-      (e) =>
-        (empForm.id && Number(e.id) === Number(empForm.id)) ||
-        e.emp_code.toUpperCase() === cleanCode
-    );
-
     const nextEmployeesList = ensureLockedEmployees(
       matchedExisting
         ? employees.map((e) =>
-            (empForm.id && Number(e.id) === Number(empForm.id)) ||
+            Number(e.id) === Number(resolvedId) ||
             e.emp_code.toUpperCase() === cleanCode
               ? {
                   ...e,
                   ...payload,
                   id: e.id,
+                  pin_code: cleanPin,
                   weekly_schedule: { ...cleanedWeekly },
                 }
               : e
@@ -4288,18 +4592,19 @@ export default function AbsensiMultiServerPage() {
             ...employees,
             {
               ...payload,
-              id: Date.now(),
+              id: resolvedId,
+              pin_code: cleanPin,
               weekly_schedule: { ...cleanedWeekly },
             },
           ],
       weeklyMap,
       loadDeviceRegistry(),
-      nextQrMap
+      nextQrMap,
+      nextPinMap
     );
 
     setEmployees(nextEmployeesList);
     persistWeeklySchedulesFromEmployees(nextEmployeesList);
-    broadcastLiveSync({ weeklySchedules: weeklyMap, qrPerEmp: nextQrMap });
 
     try {
       const rawCache = localStorage.getItem(CACHE_KEY);
@@ -4315,6 +4620,26 @@ export default function AbsensiMultiServerPage() {
       // Abaikan
     }
 
+    broadcastLiveSync({
+      weeklySchedules: weeklyMap,
+      qrPerEmp: nextQrMap,
+      pinMap: nextPinMap,
+      employees: nextEmployeesList,
+      triggerRefresh: true,
+    });
+
+    setEmpForm({
+      id: 0,
+      emp_code: "",
+      full_name: "",
+      role: "STAFF",
+      department: "Security Dormitory Batang",
+      pin_code: "",
+      shift_start_time: "07.00",
+      weekly_schedule: buildDefaultWeeklySchedule("P"),
+      qr_enabled: false,
+    });
+
     if (navigator.onLine) {
       try {
         const res = await fetch("/api/absen", {
@@ -4323,6 +4648,7 @@ export default function AbsensiMultiServerPage() {
           body: JSON.stringify({
             action: "SAVE_EMPLOYEE",
             payload,
+            pinMap: nextPinMap,
             weeklySchedules: weeklyMap,
             employees: nextEmployeesList,
           }),
@@ -4332,48 +4658,21 @@ export default function AbsensiMultiServerPage() {
           const data = await res.json();
           if (data?.ok) {
             applyServerState(data);
-            setEmpForm({
-              id: 0,
-              emp_code: "",
-              full_name: "",
-              role: "STAFF",
-              department: "Security Dormitory Batang",
-              pin_code: "1001",
-              shift_start_time: "07.00",
-              weekly_schedule: buildDefaultWeeklySchedule("P"),
-              qr_enabled: false,
-            });
-            void runGeminiServerGuardAndSync({
-              silent: true,
-              targetEmployees: nextEmployeesList,
-              syncToBackend: true,
-            });
             notify(
               "ok",
-              `Tersimpan & sinkron realtime: jadwal manual ${payload.full_name} (termasuk kode P/M) langsung masuk ke dashboard jadwal & anggota!`
+              `Tersimpan & realtime ke database: ${payload.full_name} (${cleanCode}) • PIN: ${cleanPin} langsung aktif di server karyawan.`
             );
             return;
           }
         }
       } catch {
-        // Fallback lokal
+        // Fallback lokal + realtime lintas tab
       }
     }
 
-    setEmpForm({
-      id: 0,
-      emp_code: "",
-      full_name: "",
-      role: "STAFF",
-      department: "Security Dormitory Batang",
-      pin_code: "1001",
-      shift_start_time: "07.00",
-      weekly_schedule: buildDefaultWeeklySchedule("P"),
-      qr_enabled: false,
-    });
     notify(
       "ok",
-      `Jadwal manual ${payload.full_name} (termasuk kode P/M) diperbarui & sinkron realtime ke board Admin & Karyawan.`
+      `Data ${payload.full_name} (${cleanCode}) & PIN [${cleanPin}] disimpan & disinkronkan realtime ke dasbor karyawan.`
     );
   };
 
@@ -4390,6 +4689,38 @@ export default function AbsensiMultiServerPage() {
       );
       return;
     }
+
+    const codeUpper = emp.emp_code.toUpperCase();
+    const nextPins = { ...loadPinMap() };
+    delete nextPins[codeUpper];
+    setPinRegistryMap(nextPins);
+    savePinMap(nextPins);
+
+    const updatedEmps = employees.filter((e) => e.id !== emp.id);
+    setEmployees(updatedEmps);
+
+    try {
+      const rawCache = localStorage.getItem(CACHE_KEY);
+      if (rawCache) {
+        const parsedCache = JSON.parse(rawCache);
+        localStorage.setItem(
+          CACHE_KEY,
+          JSON.stringify({
+            ...parsedCache,
+            employees: updatedEmps,
+          })
+        );
+      }
+    } catch {
+      // Abaikan
+    }
+
+    broadcastLiveSync({
+      pinMap: nextPins,
+      employees: updatedEmps,
+      triggerRefresh: true,
+    });
+
     if (navigator.onLine) {
       try {
         const res = await fetch("/api/absen", {
@@ -4397,7 +4728,7 @@ export default function AbsensiMultiServerPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             action: "DELETE_EMPLOYEE",
-            payload: { id: emp.id },
+            payload: { id: emp.id, emp_code: codeUpper },
           }),
           cache: "no-store",
         });
@@ -4409,7 +4740,6 @@ export default function AbsensiMultiServerPage() {
         // Abaikan error
       }
     }
-    setEmployees((prev) => prev.filter((e) => e.id !== emp.id));
     notify("ok", "Anggota karyawan dihapus.");
   };
 
@@ -4468,6 +4798,7 @@ export default function AbsensiMultiServerPage() {
     setLngInput(String(parsedLng));
     setRadiusInput(String(parsedRadius));
     localStorage.setItem(LOC_KEY, JSON.stringify(locPayload));
+    broadcastLiveSync({ triggerRefresh: true });
 
     if (navigator.onLine) {
       try {
@@ -4498,6 +4829,7 @@ export default function AbsensiMultiServerPage() {
     const clean = nextQr.trim().toUpperCase();
     setOfficeQrCode(clean);
     localStorage.setItem(QR_CODE_KEY, clean);
+    broadcastLiveSync({ triggerRefresh: true });
     if (navigator.onLine && clean) {
       try {
         await fetch("/api/absen", {
@@ -4785,21 +5117,34 @@ export default function AbsensiMultiServerPage() {
                 </p>
               </div>
             </div>
-            <span
-              className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0 whitespace-nowrap ${
-                isAdminServer
-                  ? "bg-indigo-500 text-white"
+            <div className="flex flex-col items-end gap-1.5 shrink-0">
+              <span
+                className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0 whitespace-nowrap ${
+                  isAdminServer
+                    ? "bg-indigo-500 text-white"
+                    : isManagerServer
+                    ? "bg-amber-500 text-slate-950"
+                    : "bg-sky-600 text-white"
+                }`}
+              >
+                {isAdminServer
+                  ? "SERVER ADMIN • FULL"
                   : isManagerServer
-                  ? "bg-amber-500 text-slate-950"
-                  : "bg-sky-600 text-white"
-              }`}
-            >
-              {isAdminServer
-                ? "SERVER ADMIN • FULL"
-                : isManagerServer
-                ? "SERVER MANAGER • FULL"
-                : "SERVER KARYAWAN • TERBATAS"}
-            </span>
+                  ? "SERVER MANAGER • FULL"
+                  : "SERVER KARYAWAN • MODE TERBATAS"}
+              </span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={gifSrc}
+                alt="Banner GIF Murinda"
+                onError={() => {
+                  if (gifSrc !== SERVER_GIF_FALLBACK_SRC) {
+                    setGifSrc(SERVER_GIF_FALLBACK_SRC);
+                  }
+                }}
+                className="h-9 w-24 rounded-md object-cover border border-white/20 bg-white"
+              />
+            </div>
           </div>
 
           <div className="text-[11px] font-mono text-emerald-300 bg-white/5 px-2.5 py-1.5 rounded-lg">
@@ -6224,403 +6569,421 @@ export default function AbsensiMultiServerPage() {
             </section>
 
             {isAdminServer && (
-              <>
-                <section
-                  ref={empFormSectionRef}
-                  className="bg-white rounded-2xl p-3.5 border-t-4 border-t-teal-600 border border-slate-200/80 shadow-sm space-y-2.5"
-                >
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-extrabold text-slate-800">
-                      4. Kelola Akun, PIN, Mode QR &amp; Jadwal Karyawan
-                    </h2>
-                    <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 text-[9px] font-extrabold uppercase">
-                      KHUSUS ADMIN
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <input
-                      type="text"
-                      placeholder="ID Karyawan (cth: KRY-005)"
-                      value={empForm.emp_code}
-                      onChange={(e) =>
-                        setEmpForm({ ...empForm, emp_code: e.target.value })
-                      }
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Nama Lengkap"
-                      value={empForm.full_name}
-                      onChange={(e) =>
-                        setEmpForm({ ...empForm, full_name: e.target.value })
-                      }
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                    <input
-                      type="text"
-                      placeholder="PIN Login Anggota (cth: 1001)"
-                      value={empForm.pin_code}
-                      onChange={(e) =>
-                        setEmpForm({ ...empForm, pin_code: e.target.value })
-                      }
-                      className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                    <select
-                      value={empForm.shift_start_time}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        const code = shiftTimeToCode(val);
-                        const nextWk = { ...empForm.weekly_schedule };
-                        DAYS_OF_WEEK.forEach((d) => {
-                          if (d !== "Minggu") nextWk[d] = code;
-                        });
-                        setEmpForm({
-                          ...empForm,
-                          shift_start_time: val,
-                          weekly_schedule: nextWk,
-                        });
-                      }}
-                      className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs bg-white"
-                    >
-                      {SHIFT_OPTIONS.map((opt) => (
-                        <option key={opt.label} value={opt.time}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+              <section
+                ref={empFormSectionRef}
+                className="bg-white rounded-2xl p-3.5 border-t-4 border-t-slate-800 border border-slate-200/80 shadow-sm space-y-2.5"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-extrabold text-slate-800">
+                    4. Kelola Akun, PIN &amp; Jadwal Mingguan Karyawan
+                  </h2>
+                  <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold uppercase">
+                    KHUSUS ADMIN • REALTIME DB
+                  </span>
+                </div>
 
-                  <div className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-[10px]">
-                    <span className="font-bold text-slate-700">
-                      Mode Absen QR Saat Error Selfie:
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    placeholder="ID Karyawan (cth: EMP-005)"
+                    value={empForm.emp_code}
+                    onChange={(e) =>
+                      setEmpForm({ ...empForm, emp_code: e.target.value })
+                    }
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs uppercase"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Nama Lengkap"
+                    value={empForm.full_name}
+                    onChange={(e) =>
+                      setEmpForm({ ...empForm, full_name: e.target.value })
+                    }
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="PIN Login (cth: 1234)"
+                    value={empForm.pin_code}
+                    onChange={(e) =>
+                      setEmpForm({ ...empForm, pin_code: e.target.value })
+                    }
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono font-bold"
+                  />
+                  <select
+                    value={empForm.shift_start_time}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const nextCode = shiftTimeToCode(val);
+                      setEmpForm({
+                        ...empForm,
+                        shift_start_time: val,
+                        weekly_schedule: buildDefaultWeeklySchedule(nextCode),
+                      });
+                    }}
+                    className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs bg-white"
+                  >
+                    {SHIFT_OPTIONS.map((opt) => (
+                      <option key={opt.label} value={opt.time}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-extrabold text-slate-700">
+                      Atur Shift Manual Senin – Minggu (P / S / M / P/M / OFF):
                     </span>
                     <button
                       type="button"
                       onClick={() =>
                         setEmpForm({
                           ...empForm,
-                          qr_enabled: !empForm.qr_enabled,
+                          weekly_schedule: buildDefaultWeeklySchedule("OFF"),
                         })
                       }
-                      className={`px-2.5 py-1 rounded font-extrabold ${
-                        empForm.qr_enabled
-                          ? "bg-emerald-600 text-white"
-                          : "bg-slate-300 text-slate-800"
-                      }`}
+                      className="text-[9px] font-bold text-rose-700 underline"
                     >
-                      {empForm.qr_enabled ? "AKTIF" : "NONAKTIF"}
+                      Set Semua OFF
                     </button>
                   </div>
-
-                  <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                    <div className="text-[10px] font-extrabold text-slate-700">
-                      Jadwal Mingguan Manual per Hari (Senin – Minggu):
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {DAYS_OF_WEEK.map((day) => {
-                        const code = empForm.weekly_schedule[day] || "P";
-                        const preset =
-                          SHIFT_PRESETS[code] || SHIFT_PRESETS.P;
-                        return (
-                          <div
-                            key={day}
-                            className="flex items-center justify-between gap-1 bg-white p-1.5 rounded-lg border border-slate-200"
-                          >
-                            <span className="text-[10px] font-bold text-slate-700">
-                              {day}
-                            </span>
-                            <select
-                              value={code}
-                              onChange={(e) => {
-                                const nextCode =
-                                  normalizeShiftCodeToken(e.target.value) ||
-                                  "P";
-                                const nextWk = {
-                                  ...empForm.weekly_schedule,
-                                  [day]: nextCode,
-                                };
-                                setEmpForm({
-                                  ...empForm,
-                                  weekly_schedule: nextWk,
-                                  shift_start_time:
-                                    nextCode === "P/M"
-                                      ? "P/M"
-                                      : day === getJakartaDayKey(syncedIsoNow) ||
-                                        day === "Senin"
-                                      ? shiftCodeToStartTime(nextCode)
-                                      : empForm.shift_start_time,
-                                });
-                              }}
-                              className={`rounded border px-1.5 py-0.5 text-[10px] font-extrabold ${preset.selectClass}`}
-                            >
-                              <option value="P">P • 07.00-15.00</option>
-                              <option value="S">S • 15.00-23.00</option>
-                              <option value="M">M • 23.00-07.00</option>
-                              <option value="P/M">P/M • Pagi &amp; Malam</option>
-                              <option value="OFF">OFF • Libur</option>
-                            </select>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void saveEmployee()}
-                      className="flex-1 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold"
-                    >
-                      {empForm.id
-                        ? "Simpan Edit Karyawan & Jadwal"
-                        : "Tambah Karyawan & Jadwal"}
-                    </button>
-                    {empForm.id !== 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEmpForm({
-                            id: 0,
-                            emp_code: "",
-                            full_name: "",
-                            role: "STAFF",
-                            department: "Security Dormitory Batang",
-                            pin_code: "1001",
-                            shift_start_time: "07.00",
-                            weekly_schedule: buildDefaultWeeklySchedule("P"),
-                            qr_enabled: false,
-                          })
-                        }
-                        className="px-3 py-2 rounded-lg bg-slate-200 text-slate-700 text-xs font-bold"
-                      >
-                        Batal
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5 pt-1 max-h-72 overflow-y-auto">
-                    {staffList.map((emp) => {
-                      const codeUpper = emp.emp_code.toUpperCase();
-                      const wk = sanitizeWeeklySchedule(
-                        emp.weekly_schedule,
-                        shiftTimeToCode(emp.shift_start_time)
-                      );
-                      const qrActiveForRow =
-                        qrPerEmpMap[codeUpper] !== undefined
-                          ? Boolean(qrPerEmpMap[codeUpper])
-                          : Boolean(emp.qr_enabled);
-
+                  <div className="grid grid-cols-7 gap-1">
+                    {DAYS_OF_WEEK.map((day) => {
+                      const code = empForm.weekly_schedule?.[day] || "P";
+                      const preset = SHIFT_PRESETS[code] || SHIFT_PRESETS.P;
                       return (
                         <div
-                          key={emp.id}
-                          className="p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5"
+                          key={day}
+                          className="flex flex-col items-center gap-0.5"
                         >
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <div className="truncate">
-                              <span className="font-bold">{emp.full_name}</span>{" "}
-                              <span className="text-[10px] text-slate-500">
-                                ({emp.emp_code} • PIN: {emp.pin_code})
-                              </span>
-                            </div>
-                            <div className="flex gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => beginEditEmployeeCard(emp)}
-                                className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void deleteEmployee(emp)}
-                                className="px-2 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold"
-                              >
-                                Hapus
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 bg-white px-2 py-1 rounded border border-slate-200 text-[10px]">
-                            <span className="font-semibold text-slate-700">
-                              Mode QR Error Selfie:{" "}
-                              <strong
-                                className={
-                                  qrActiveForRow
-                                    ? "text-emerald-700"
-                                    : "text-rose-700"
-                                }
-                              >
-                                {qrActiveForRow ? "AKTIF" : "NONAKTIF"}
-                              </strong>
-                            </span>
-                            <div className="flex gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void setEmployeeQrModeByAdmin(emp, true)
-                                }
-                                className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
-                                  qrActiveForRow
-                                    ? "bg-emerald-600 text-white"
-                                    : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
-                                }`}
-                              >
-                                Aktif
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void setEmployeeQrModeByAdmin(emp, false)
-                                }
-                                className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
-                                  !qrActiveForRow
-                                    ? "bg-rose-600 text-white"
-                                    : "bg-rose-100 text-rose-800 hover:bg-rose-200"
-                                }`}
-                              >
-                                Nonaktif
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-7 gap-1 text-center">
-                            {DAYS_OF_WEEK.map((d) => {
-                              const c = wk[d] || "P";
-                              const p =
-                                SHIFT_PRESETS[c] || SHIFT_PRESETS.P;
-                              return (
-                                <div
-                                  key={d}
-                                  className="bg-white rounded border border-slate-200 py-0.5 px-0.5"
-                                >
-                                  <div className="text-[8px] text-slate-400">
-                                    {d.slice(0, 2)}
-                                  </div>
-                                  <div
-                                    className={`text-[9px] font-black rounded ${p.badgeClass}`}
-                                  >
-                                    {c}
-                                  </div>
-                                </div>
+                          <span className="text-[9px] font-bold text-slate-600">
+                            {day.slice(0, 3)}
+                          </span>
+                          <select
+                            value={code}
+                            onChange={(e) => {
+                              const picked = e.target.value as ShiftCode;
+                              const nextWeek = {
+                                ...empForm.weekly_schedule,
+                                [day]: picked,
+                              };
+                              const hasPM = DAYS_OF_WEEK.some(
+                                (d) => nextWeek[d] === "P/M"
                               );
-                            })}
-                          </div>
-                          {emp.last_device && (
-                            <div className="text-[9.5px] text-sky-800 bg-sky-50 border border-sky-200 rounded px-2 py-1 truncate">
-                              HP: {emp.last_device.summary}
-                            </div>
-                          )}
+                              setEmpForm({
+                                ...empForm,
+                                shift_start_time: hasPM
+                                  ? "P/M"
+                                  : picked === "P/M"
+                                  ? "P/M"
+                                  : shiftCodeToStartTime(picked),
+                                weekly_schedule: nextWeek,
+                              });
+                            }}
+                            className={`w-full rounded border px-1 py-1 text-[10px] font-extrabold text-center ${preset.selectClass}`}
+                          >
+                            <option value="P">P</option>
+                            <option value="S">S</option>
+                            <option value="M">M</option>
+                            <option value="P/M">P/M</option>
+                            <option value="OFF">OFF</option>
+                          </select>
                         </div>
                       );
                     })}
                   </div>
-                </section>
+                </div>
 
-                <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-slate-700 border border-slate-200/80 shadow-sm space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-extrabold text-slate-800">
-                      5. Pengaturan Titik Koordinat &amp; Radius Absen
-                    </h2>
-                    <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 text-[9px] font-extrabold uppercase">
-                      KHUSUS ADMIN
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="Latitude"
-                      value={latInput}
-                      onChange={(e) => setLatInput(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                    />
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="Longitude"
-                      value={lngInput}
-                      onChange={(e) => setLngInput(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                    />
-                    <input
-                      type="number"
-                      min={10}
-                      placeholder="Radius (m)"
-                      value={radiusInput}
-                      onChange={(e) => setRadiusInput(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div className="flex gap-1.5">
+                <label className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-700">
+                  <span>Aktifkan Mode QR Code untuk Anggota Ini</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(empForm.qr_enabled)}
+                    onChange={(e) =>
+                      setEmpForm({ ...empForm, qr_enabled: e.target.checked })
+                    }
+                    className="rounded border-slate-300"
+                  />
+                </label>
+
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void saveEmployee()}
+                    className="flex-1 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                  >
+                    {empForm.id
+                      ? "Simpan Edit Karyawan, PIN & Jadwal"
+                      : "Tambah Karyawan & PIN"}
+                  </button>
+                  {empForm.id > 0 && (
                     <button
                       type="button"
-                      onClick={fillFromCurrentGps}
-                      className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold shrink-0"
+                      onClick={() =>
+                        setEmpForm({
+                          id: 0,
+                          emp_code: "",
+                          full_name: "",
+                          role: "STAFF",
+                          department: "Security Dormitory Batang",
+                          pin_code: "",
+                          shift_start_time: "07.00",
+                          weekly_schedule: buildDefaultWeeklySchedule("P"),
+                          qr_enabled: false,
+                        })
+                      }
+                      className="px-3 py-2 rounded-lg bg-slate-200 text-slate-700 text-xs font-bold"
                     >
-                      Ambil GPS
+                      Batal
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void saveCustomLocation()}
-                      className="flex-1 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
-                    >
-                      Simpan Koordinat &amp; Radius
-                    </button>
-                  </div>
-                </section>
+                  )}
+                </div>
 
-                <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-blue-600 border border-slate-200/80 shadow-sm space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-extrabold text-slate-800">
-                      6. QR Code Utama Kantor (Khusus Admin)
-                    </h2>
-                    <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[9px] font-extrabold uppercase">
-                      KHUSUS ADMIN
-                    </span>
-                  </div>
-                  <div className="flex flex-col items-center gap-2.5">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={qrUrl}
-                      alt="QR Code Kantor"
-                      className="w-36 h-36 rounded-xl border border-slate-200 p-1.5 bg-white"
-                    />
+                <div className="space-y-1.5 pt-1">
+                  {employees.map((emp) => {
+                    const wk = sanitizeWeeklySchedule(
+                      emp.weekly_schedule,
+                      shiftTimeToCode(emp.shift_start_time)
+                    );
+                    const codeUpper = emp.emp_code.toUpperCase();
+                    const activePin =
+                      (pinRegistryMap[codeUpper] !== undefined
+                        ? String(pinRegistryMap[codeUpper]).trim()
+                        : "") || String(emp.pin_code ?? "").trim();
+                    const isQrOn =
+                      qrPerEmpMap[codeUpper] !== undefined
+                        ? Boolean(qrPerEmpMap[codeUpper])
+                        : Boolean(emp.qr_enabled);
+
+                    return (
+                      <div
+                        key={emp.id}
+                        className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5 text-[11px]"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-800">
+                              {emp.full_name}{" "}
+                              <span className="text-[10px] font-mono text-slate-500">
+                                ({emp.emp_code})
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-mono font-bold text-indigo-700">
+                              PIN Login: {activePin || "-"}
+                            </div>
+                            <div className="text-[10px] text-slate-500">
+                              Role: {emp.role} • QR:{" "}
+                              <b
+                                className={
+                                  isQrOn ? "text-emerald-700" : "text-rose-700"
+                                }
+                              >
+                                {isQrOn ? "AKTIF" : "NONAKTIF"}
+                              </b>
+                            </div>
+                            {emp.last_device?.summary && (
+                              <div className="text-[9.5px] text-slate-600 truncate">
+                                HP: {emp.last_device.summary}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap justify-end gap-1 shrink-0">
+                            {emp.role === "STAFF" && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void setEmployeeQrModeByAdmin(emp, !isQrOn)
+                                }
+                                className={`px-2 py-1 rounded text-[10px] font-bold ${
+                                  isQrOn
+                                    ? "bg-rose-100 text-rose-800 hover:bg-rose-200"
+                                    : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                                }`}
+                              >
+                                {isQrOn ? "Nonaktifkan QR" : "Aktifkan QR"}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => beginEditEmployeeCard(emp)}
+                              className="px-2 py-1 rounded bg-amber-100 text-amber-800 text-[10px] font-bold"
+                            >
+                              Edit
+                            </button>
+                            {emp.role !== "ADMIN" &&
+                              !LOCKED_STAFF_CODES.includes(
+                                codeUpper as (typeof LOCKED_STAFF_CODES)[number]
+                              ) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void deleteEmployee(emp)}
+                                  className="px-2 py-1 rounded bg-rose-100 text-rose-700 text-[10px] font-bold"
+                                >
+                                  Hapus
+                                </button>
+                              )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-7 gap-1 pt-0.5">
+                          {DAYS_OF_WEEK.map((d) => {
+                            const c = wk[d] || "P";
+                            const p = SHIFT_PRESETS[c] || SHIFT_PRESETS.P;
+                            return (
+                              <div
+                                key={d}
+                                className="rounded bg-white border border-slate-200 py-0.5 text-center"
+                              >
+                                <div className="text-[8px] text-slate-400">
+                                  {d.slice(0, 3)}
+                                </div>
+                                <div
+                                  className={`text-[9px] font-extrabold ${
+                                    c === "OFF"
+                                      ? "text-rose-600"
+                                      : c === "P/M"
+                                      ? "text-purple-700"
+                                      : "text-slate-800"
+                                  }`}
+                                >
+                                  {p.code}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {isAdminServer && (
+              <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-teal-600 border border-slate-200/80 shadow-sm space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-extrabold text-slate-800">
+                    5. Titik Koordinat &amp; Radius Kantor (Semua HP)
+                  </h2>
+                  <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 text-[9px] font-extrabold uppercase">
+                    KHUSUS ADMIN
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-500">
+                  Koordinat aktif: <b>{targetLocation.latitude}</b>,{" "}
+                  <b>{targetLocation.longitude}</b> • Radius{" "}
+                  <b>{targetLocation.radius_meters}m</b>.
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="Latitude (cth: -6.9148609)"
+                    value={latInput}
+                    onChange={(e) => setLatInput(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                  />
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="Longitude (cth: 109.744683)"
+                    value={lngInput}
+                    onChange={(e) => setLngInput(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                  />
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    min={10}
+                    placeholder="Radius meter (cth: 2000)"
+                    value={radiusInput}
+                    onChange={(e) => setRadiusInput(e.target.value)}
+                    className="w-32 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={fillFromCurrentGps}
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold shrink-0"
+                  >
+                    GPS Saya
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void saveCustomLocation()}
+                    className="flex-1 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold"
+                  >
+                    Simpan Titik
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {isAdminServer && (
+              <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-sky-600 border border-slate-200/80 shadow-sm space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-extrabold text-slate-800">
+                    6. QR Code Resmi Kantor
+                  </h2>
+                  <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-[9px] font-extrabold uppercase">
+                    KHUSUS ADMIN
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={qrUrl}
+                    alt="QR Code Kantor"
+                    className="w-24 h-24 rounded-lg border border-slate-200 p-1 bg-white shrink-0"
+                  />
+                  <div className="flex-1 space-y-1.5 min-w-0">
                     <input
                       type="text"
                       value={officeQrCode}
-                      onChange={(e) =>
-                        setOfficeQrCode(e.target.value.toUpperCase())
-                      }
-                      className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono text-center uppercase"
+                      onChange={(e) => {
+                        const val = e.target.value.toUpperCase();
+                        setOfficeQrCode(val);
+                        localStorage.setItem(QR_CODE_KEY, val);
+                      }}
+                      onBlur={(e) => void saveOfficeQrToServer(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono font-bold uppercase"
                     />
-                    <div className="grid grid-cols-2 gap-1.5 w-full">
+                    <div className="flex gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          void saveOfficeQrToServer(officeQrCode);
-                          notify("ok", `QR ${officeQrCode} disimpan.`);
-                        }}
-                        className="py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
+                        onClick={() => void saveOfficeQrToServer(officeQrCode)}
+                        className="px-2.5 py-1 rounded bg-blue-600 text-white text-[10px] font-bold"
                       >
                         Simpan QR
                       </button>
                       <button
                         type="button"
                         onClick={() => {
-                          const next = `ABSENSI-KANTOR-${Math.floor(
-                            1000 + Math.random() * 9000
-                          )}`;
-                          void saveOfficeQrToServer(next);
-                          notify("ok", `QR baru dibuat: ${next}`);
+                          const code = `KANTOR-${Math.random()
+                            .toString(36)
+                            .slice(2, 7)
+                            .toUpperCase()}`;
+                          void saveOfficeQrToServer(code);
+                          notify("ok", `QR baru dibuat: ${code}`);
                         }}
-                        className="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold"
+                        className="px-2.5 py-1 rounded bg-slate-800 text-white text-[10px] font-bold"
                       >
-                        QR Acak Baru
+                        Generate Baru
                       </button>
+                      <a
+                        href={qrUrl}
+                        download={`QR_${officeQrCode}.png`}
+                        className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[10px] font-bold"
+                      >
+                        Unduh
+                      </a>
                     </div>
                   </div>
-                </section>
-              </>
+                </div>
+              </section>
             )}
           </>
         )}
