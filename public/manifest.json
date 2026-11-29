@@ -1,24 +1,23 @@
 {
   "name": "Fast Absensi Pro MFR",
-  "short_name": "Fast Absensi Pro",
-  "description": "Aplikasi absensi online dan offline dengan QR Code, GPS & selfie",
+  "short_name": "Fast Absensi",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0B1220",
-  "theme_color": "#0B1220",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
   "icons": [
     {
-      "src": "/fast-absensi-pro-mfr.png?v=6",
+      "src": "/logo-mfr.png?v=2",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/fast-absensi-pro-mfr.png?v=6",
+      "src": "/logo-mfr.png?v=2",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "maskable"
+      "purpose": "any maskable"
     }
   ]
 }
