@@ -1,7 +1,9 @@
-import { neon } from '@neondatabase/serverless';
+import { neon } from "@neondatabase/serverless";
 
-if (!process.env.DATABASE_URL) {
-  throw new Error('DATABASE_URL belum diatur di Environment Variables');
-}
+const connectionString =
+  process.env.DATABASE_URL ||
+  process.env.POSTGRES_URL ||
+  process.env.NEON_DATABASE_URL ||
+  "";
 
-export const sql = neon(process.env.DATABASE_URL);
+export const sql = connectionString ? neon(connectionString) : null;
