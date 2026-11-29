@@ -1,25 +1,15 @@
-{
-  "name": "Fast Absensi Pro MFR",
-  "short_name": "Fast Absensi",
-  "description": "Aplikasi Absensi Karyawan Terintegrasi",
-  "start_url": "/",
-  "scope": "/",
-  "display": "standalone",
-  "orientation": "portrait",
-  "background_color": "#ffffff",
-  "theme_color": "#db0b7f",
-  "icons": [
-    {
-      "src": "/Logo%20Absensi%20Cepat%20Emas-Pink.png?v=8",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/Logo%20Absensi%20Cepat%20Emas-Pink.png?v=8",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any maskable"
-    }
-  ]
-}
+
+"icons": [
+  {
+    "src": "/logo-mfr-192.png?v=12",
+    "sizes": "192x192",
+    "type": "image/png",
+    "purpose": "any"
+  },
+  {
+    "src": "/logo-mfr-512.png?v=12",
+    "sizes": "512x512",
+    "type": "image/png",
+    "purpose": "any maskable"
+  }
+]
