@@ -215,6 +215,33 @@ function getMemoryStore(): ServerStore {
   return globalForAbsen.__absensiMemoryStore;
 }
 
+function sanitizePostgresUri(raw?: string): string {
+  if (!raw) return "";
+  let cleaned = String(raw).trim();
+  const match = cleaned.match(/postgres(?:ql)?:\/\/[^\s'"]+/i);
+  if (match) {
+    cleaned = match[0];
+  } else {
+    cleaned = cleaned.replace(/^psql\s+/i, "").replace(/^['"]|['"]$/g, "");
+  }
+  if (
+    !cleaned.startsWith("postgres://") &&
+    !cleaned.startsWith("postgresql://")
+  ) {
+    return "";
+  }
+  try {
+    const u = new URL(cleaned);
+    u.searchParams.delete("channel_binding");
+    if (!u.searchParams.has("sslmode")) {
+      u.searchParams.set("sslmode", "require");
+    }
+    return u.toString();
+  } catch {
+    return cleaned;
+  }
+}
+
 function resolveDatabaseUrl(): string {
   const candidates = [
     process.env.DATABASE_URL,
@@ -222,16 +249,16 @@ function resolveDatabaseUrl(): string {
     process.env.NEON_DATABASE_URL,
     process.env.POSTGRES_PRISMA_URL,
     process.env.DATABASE_URL_UNPOOLED,
+    process.env.POSTGRES_URL_NON_POOLING,
   ];
   for (const raw of candidates) {
-    const cleaned = String(raw || "")
-      .trim()
-      .replace(/^["']|["']$/g, "");
-    if (
-      cleaned.startsWith("postgres://") ||
-      cleaned.startsWith("postgresql://")
-    ) {
-      return cleaned;
+    const valid = sanitizePostgresUri(raw);
+    if (valid) return valid;
+  }
+  for (const [key, val] of Object.entries(process.env)) {
+    if (/postgres|neon|database_url/i.test(key)) {
+      const valid = sanitizePostgresUri(val);
+      if (valid) return valid;
     }
   }
   return "";
@@ -249,7 +276,7 @@ async function ensureNeonSchemaAndLoad(): Promise<{
       store: mem,
       dbConnected: false,
       dbError:
-        "DATABASE_URL belum terbaca di Vercel Environment Variables (tambahkan DATABASE_URL Neon lalu Redeploy).",
+        "DATABASE_URL belum diatur di Vercel Environment Variables (tambahkan DATABASE_URL Neon lalu Redeploy).",
     };
   }
 
