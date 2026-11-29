@@ -122,12 +122,13 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const APP_LOGO_SRC = "/fast-absensi-pro-mfr.png";
-const SERVER_GIF_SRC = "/murinda-banner.gif";
-const SERVER_GIF_FALLBACK_SRC = "1000435779.gif";
+const MURINDA_PNG_SRC = "/murinda-logo.png";
+const MURINDA_PNG_FALLBACK_SRC = "1000435793.jpg";
 
 const DEFAULT_LAT = -6.9148609;
 const DEFAULT_LNG = 109.744683;
-const DEFAULT_RADIUS = 150;
+const LOCKED_DEFAULT_RADIUS = 150;
+const DEFAULT_RADIUS = LOCKED_DEFAULT_RADIUS;
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 const LATE_GRACE_MINUTES = 5;
 
@@ -256,6 +257,12 @@ const AUTH_SERVER_KEY = "absensi_v12_auth_server";
 const GEMINI_HEALTH_KEY = "absensi_v12_gemini_health";
 const LIVE_SYNC_EVENT = "absensi_v12_live_sync_event";
 const REALTIME_CHANNEL_NAME = "absensi_v12_realtime_channel";
+
+function normalizeLockedRadius(raw: unknown): number {
+  const num = Number(raw);
+  if (isNaN(num) || num <= 0) return LOCKED_DEFAULT_RADIUS;
+  return Math.max(LOCKED_DEFAULT_RADIUS, Math.round(num));
+}
 
 function loadPinMap(): Record<string, string> {
   if (typeof window === "undefined") return {};
@@ -952,7 +959,7 @@ const DEFAULT_LOCATIONS: LocationItem[] = [
     name: "Kantor Utama",
     latitude: DEFAULT_LAT,
     longitude: DEFAULT_LNG,
-    radius_meters: DEFAULT_RADIUS,
+    radius_meters: LOCKED_DEFAULT_RADIUS,
   },
 ];
 
@@ -1171,7 +1178,7 @@ function parseSavedLocation(raw: string | null): LocationItem | null {
     const p = JSON.parse(raw);
     const lat = Number(p.latitude);
     const lng = Number(p.longitude);
-    const rad = Math.max(10, Number(p.radius_meters) || DEFAULT_RADIUS);
+    const rad = normalizeLockedRadius(p.radius_meters);
     if (
       !isNaN(lat) &&
       !isNaN(lng) &&
@@ -1326,7 +1333,7 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
   const staffOnly = normalizedEmployees.filter((e) => e.role === "STAFF");
   if (findings.length === 0) {
     findings.push(
-      "Seluruh data absensi, PIN anggota, kontrol QR per karyawan, dan jadwal manual mingguan sinkron tanpa error."
+      `Seluruh data absensi, PIN anggota, default radius lock ${LOCKED_DEFAULT_RADIUS}m, kontrol QR & jadwal mingguan sinkron tanpa error.`
     );
   }
   findings.push(
@@ -1467,7 +1474,7 @@ function getInitialBoot() {
           name: String(l.name || "Kantor Utama"),
           latitude: Number(l.latitude) || DEFAULT_LAT,
           longitude: Number(l.longitude) || DEFAULT_LNG,
-          radius_meters: Math.max(10, Number(l.radius_meters) || DEFAULT_RADIUS),
+          radius_meters: normalizeLockedRadius(l.radius_meters),
         }));
       }
       if (Array.isArray(c.entries)) {
@@ -1552,7 +1559,8 @@ export default function AbsensiMultiServerPage() {
   const [staffEmpId, setStaffEmpId] = useState<number>(boot.staffEmpId);
   const [staffEmpCode, setStaffEmpCode] = useState<string>(boot.staffEmpCode);
   const [dbConnected, setDbConnected] = useState<boolean>(true);
-  const [gifSrc, setGifSrc] = useState<string>(SERVER_GIF_SRC);
+  const [murindaLogoSrc, setMurindaLogoSrc] =
+    useState<string>(MURINDA_PNG_SRC);
 
   const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -1660,7 +1668,9 @@ export default function AbsensiMultiServerPage() {
     String(boot.locations[0]?.longitude ?? DEFAULT_LNG)
   );
   const [radiusInput, setRadiusInput] = useState<string>(
-    String(boot.locations[0]?.radius_meters ?? DEFAULT_RADIUS)
+    String(
+      normalizeLockedRadius(boot.locations[0]?.radius_meters ?? LOCKED_DEFAULT_RADIUS)
+    )
   );
 
   const [toast, setToast] = useState<{
@@ -2184,10 +2194,7 @@ export default function AbsensiMultiServerPage() {
                 name: String(l.name || "Kantor Utama"),
                 latitude: Number(l.latitude) || DEFAULT_LAT,
                 longitude: Number(l.longitude) || DEFAULT_LNG,
-                radius_meters: Math.max(
-                  10,
-                  Number(l.radius_meters) || DEFAULT_RADIUS
-                ),
+                radius_meters: normalizeLockedRadius(l.radius_meters),
               }))
             : DEFAULT_LOCATIONS;
 
@@ -2197,7 +2204,11 @@ export default function AbsensiMultiServerPage() {
         }
         setLatInput(String(nextLocs[0]?.latitude ?? DEFAULT_LAT));
         setLngInput(String(nextLocs[0]?.longitude ?? DEFAULT_LNG));
-        setRadiusInput(String(nextLocs[0]?.radius_meters ?? DEFAULT_RADIUS));
+        setRadiusInput(
+          String(
+            normalizeLockedRadius(nextLocs[0]?.radius_meters ?? LOCKED_DEFAULT_RADIUS)
+          )
+        );
 
         setServerEntries((prevEntries) => {
           const nextEntries: TimeEntry[] =
@@ -2874,7 +2885,7 @@ export default function AbsensiMultiServerPage() {
     return {
       latitude: Number(loc.latitude),
       longitude: Number(loc.longitude),
-      radius_meters: Math.max(10, Number(loc.radius_meters) || DEFAULT_RADIUS),
+      radius_meters: normalizeLockedRadius(loc.radius_meters),
     };
   }, [locations]);
 
@@ -2894,7 +2905,7 @@ export default function AbsensiMultiServerPage() {
 
   const geofenceLabel = useMemo(() => {
     if (!geofence) {
-      return `${gpsStatusText} • Target (${targetLocation.latitude}, ${targetLocation.longitude}) • Radius ${targetLocation.radius_meters}m`;
+      return `${gpsStatusText} • Target (${targetLocation.latitude}, ${targetLocation.longitude}) • Radius Lock ${targetLocation.radius_meters}m`;
     }
     return `GPS: Jarak ${geofence.distance}m / ${targetLocation.radius_meters}m (${
       geofence.inside ? "Aman • Di Dalam Radius" : "Di Luar Radius Kantor"
@@ -4768,7 +4779,7 @@ export default function AbsensiMultiServerPage() {
     if (isKaryawanMode) return;
     const parsedLat = Number(String(latInput).replace(",", "."));
     const parsedLng = Number(String(lngInput).replace(",", "."));
-    const parsedRadius = Math.max(10, Number(radiusInput) || DEFAULT_RADIUS);
+    const parsedRadius = normalizeLockedRadius(radiusInput);
 
     if (
       isNaN(parsedLat) ||
@@ -4821,7 +4832,7 @@ export default function AbsensiMultiServerPage() {
     }
     notify(
       "ok",
-      `Titik koordinat diperbarui & sinkron ke semua HP: ${parsedLat}, ${parsedLng} (Radius ${parsedRadius}m)`
+      `Titik koordinat diperbarui & sinkron ke semua HP: ${parsedLat}, ${parsedLng} (Radius Lock ${parsedRadius}m)`
     );
   };
 
@@ -5135,14 +5146,14 @@ export default function AbsensiMultiServerPage() {
               </span>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={gifSrc}
-                alt="Banner GIF Murinda"
+                src={murindaLogoSrc}
+                alt="Logo Murinda PNG"
                 onError={() => {
-                  if (gifSrc !== SERVER_GIF_FALLBACK_SRC) {
-                    setGifSrc(SERVER_GIF_FALLBACK_SRC);
+                  if (murindaLogoSrc !== MURINDA_PNG_FALLBACK_SRC) {
+                    setMurindaLogoSrc(MURINDA_PNG_FALLBACK_SRC);
                   }
                 }}
-                className="h-9 w-24 rounded-md object-cover border border-white/20 bg-white"
+                className="h-9 w-24 rounded-md object-contain border border-white/20 bg-[#05183A] px-1"
               />
             </div>
           </div>
@@ -6641,48 +6652,45 @@ export default function AbsensiMultiServerPage() {
                       onClick={() =>
                         setEmpForm({
                           ...empForm,
-                          weekly_schedule: buildDefaultWeeklySchedule("OFF"),
+                          weekly_schedule: buildDefaultWeeklySchedule("P"),
+                          shift_start_time: "07.00",
                         })
                       }
-                      className="text-[9px] font-bold text-rose-700 underline"
+                      className="text-[9px] font-bold text-blue-700 underline"
                     >
-                      Set Semua OFF
+                      Set Semua Pagi (P)
                     </button>
                   </div>
                   <div className="grid grid-cols-7 gap-1">
                     {DAYS_OF_WEEK.map((day) => {
-                      const code = empForm.weekly_schedule?.[day] || "P";
+                      const code = empForm.weekly_schedule[day] || "P";
                       const preset = SHIFT_PRESETS[code] || SHIFT_PRESETS.P;
                       return (
-                        <div
-                          key={day}
-                          className="flex flex-col items-center gap-0.5"
-                        >
-                          <span className="text-[9px] font-bold text-slate-600">
+                        <div key={day} className="text-center">
+                          <div className="text-[9px] font-bold text-slate-600 mb-0.5">
                             {day.slice(0, 3)}
-                          </span>
+                          </div>
                           <select
                             value={code}
                             onChange={(e) => {
-                              const picked = e.target.value as ShiftCode;
-                              const nextWeek = {
+                              const pickedCode =
+                                normalizeShiftCodeToken(e.target.value) || "P";
+                              const nextWk: WeeklyScheduleMap = {
                                 ...empForm.weekly_schedule,
-                                [day]: picked,
+                                [day]: pickedCode,
                               };
-                              const hasPM = DAYS_OF_WEEK.some(
-                                (d) => nextWeek[d] === "P/M"
+                              const hasAnyPM = DAYS_OF_WEEK.some(
+                                (d) => nextWk[d] === "P/M"
                               );
                               setEmpForm({
                                 ...empForm,
-                                shift_start_time: hasPM
+                                shift_start_time: hasAnyPM
                                   ? "P/M"
-                                  : picked === "P/M"
-                                  ? "P/M"
-                                  : shiftCodeToStartTime(picked),
-                                weekly_schedule: nextWeek,
+                                  : shiftCodeToStartTime(pickedCode),
+                                weekly_schedule: nextWk,
                               });
                             }}
-                            className={`w-full rounded border px-1 py-1 text-[10px] font-extrabold text-center ${preset.selectClass}`}
+                            className={`w-full rounded border px-1 py-1 text-[10px] font-extrabold ${preset.selectClass}`}
                           >
                             <option value="P">P</option>
                             <option value="S">S</option>
@@ -6696,8 +6704,11 @@ export default function AbsensiMultiServerPage() {
                   </div>
                 </div>
 
-                <label className="flex items-center justify-between px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-bold text-slate-700">
-                  <span>Aktifkan Mode QR Code untuk Anggota Ini</span>
+                <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-amber-50 border border-amber-200 text-[10px] cursor-pointer">
+                  <span className="font-bold text-amber-950">
+                    Izinkan Mode QR Code saat terjadi error foto selfie untuk
+                    anggota ini
+                  </span>
                   <input
                     type="checkbox"
                     checked={Boolean(empForm.qr_enabled)}
@@ -6715,8 +6726,8 @@ export default function AbsensiMultiServerPage() {
                     className="flex-1 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold"
                   >
                     {empForm.id
-                      ? "Simpan Edit Karyawan, PIN & Jadwal"
-                      : "Tambah Karyawan & PIN"}
+                      ? "Simpan Edit Karyawan & Jadwal"
+                      : "Tambah Karyawan & Jadwal"}
                   </button>
                   {empForm.id > 0 && (
                     <button
@@ -6741,71 +6752,70 @@ export default function AbsensiMultiServerPage() {
                   )}
                 </div>
 
-                <div className="space-y-1.5 pt-1">
-                  {employees.map((emp) => {
+                <div className="space-y-1.5 pt-1 max-h-96 overflow-y-auto">
+                  {staffList.map((emp) => {
                     const wk = sanitizeWeeklySchedule(
                       emp.weekly_schedule,
                       shiftTimeToCode(emp.shift_start_time)
                     );
-                    const codeUpper = emp.emp_code.toUpperCase();
-                    const activePin =
-                      (pinRegistryMap[codeUpper] !== undefined
-                        ? String(pinRegistryMap[codeUpper]).trim()
-                        : "") || String(emp.pin_code ?? "").trim();
-                    const isQrOn =
-                      qrPerEmpMap[codeUpper] !== undefined
-                        ? Boolean(qrPerEmpMap[codeUpper])
+                    const qrActive =
+                      qrPerEmpMap[emp.emp_code.toUpperCase()] !== undefined
+                        ? Boolean(qrPerEmpMap[emp.emp_code.toUpperCase()])
                         : Boolean(emp.qr_enabled);
+                    const activePin =
+                      (pinRegistryMap[emp.emp_code.toUpperCase()] !== undefined
+                        ? String(
+                            pinRegistryMap[emp.emp_code.toUpperCase()]
+                          ).trim()
+                        : "") || String(emp.pin_code ?? "").trim();
 
                     return (
                       <div
                         key={emp.id}
-                        className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5 text-[11px]"
+                        className="p-2 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5"
                       >
-                        <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2 text-xs">
                           <div className="min-w-0">
-                            <div className="font-bold text-slate-800">
+                            <div className="font-bold text-slate-800 truncate">
                               {emp.full_name}{" "}
                               <span className="text-[10px] font-mono text-slate-500">
                                 ({emp.emp_code})
                               </span>
                             </div>
-                            <div className="text-[10px] font-mono font-bold text-indigo-700">
-                              PIN Login: {activePin || "-"}
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              Role: {emp.role} • QR:{" "}
-                              <b
-                                className={
-                                  isQrOn ? "text-emerald-700" : "text-rose-700"
-                                }
-                              >
-                                {isQrOn ? "AKTIF" : "NONAKTIF"}
-                              </b>
-                            </div>
-                            {emp.last_device?.summary && (
-                              <div className="text-[9.5px] text-slate-600 truncate">
-                                HP: {emp.last_device.summary}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap justify-end gap-1 shrink-0">
-                            {emp.role === "STAFF" && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void setEmployeeQrModeByAdmin(emp, !isQrOn)
-                                }
-                                className={`px-2 py-1 rounded text-[10px] font-bold ${
-                                  isQrOn
-                                    ? "bg-rose-100 text-rose-800 hover:bg-rose-200"
-                                    : "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                            <div className="text-[10px] text-slate-600 font-semibold">
+                              PIN Login:{" "}
+                              <span className="font-mono px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 font-extrabold">
+                                {activePin || "-"}
+                              </span>{" "}
+                              • Mode QR:{" "}
+                              <span
+                                className={`font-extrabold ${
+                                  qrActive ? "text-emerald-700" : "text-rose-700"
                                 }`}
                               >
-                                {isQrOn ? "Nonaktifkan QR" : "Aktifkan QR"}
-                              </button>
-                            )}
+                                {qrActive ? "AKTIF" : "NONAKTIF"}
+                              </span>
+                            </div>
+                            <div className="text-[9.5px] text-slate-500 truncate">
+                              HP Login:{" "}
+                              {emp.last_device?.summary ||
+                                "Belum login di server karyawan"}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void setEmployeeQrModeByAdmin(emp, !qrActive)
+                              }
+                              className={`px-2 py-1 rounded text-[10px] font-extrabold ${
+                                qrActive
+                                  ? "bg-rose-100 text-rose-800"
+                                  : "bg-emerald-100 text-emerald-800"
+                              }`}
+                            >
+                              {qrActive ? "Nonaktif QR" : "Aktifkan QR"}
+                            </button>
                             <button
                               type="button"
                               onClick={() => beginEditEmployeeCard(emp)}
@@ -6813,43 +6823,36 @@ export default function AbsensiMultiServerPage() {
                             >
                               Edit
                             </button>
-                            {emp.role !== "ADMIN" &&
-                              !LOCKED_STAFF_CODES.includes(
-                                codeUpper as (typeof LOCKED_STAFF_CODES)[number]
-                              ) && (
-                                <button
-                                  type="button"
-                                  onClick={() => void deleteEmployee(emp)}
-                                  className="px-2 py-1 rounded bg-rose-100 text-rose-700 text-[10px] font-bold"
-                                >
-                                  Hapus
-                                </button>
-                              )}
+                            {!LOCKED_STAFF_CODES.includes(
+                              emp.emp_code.toUpperCase() as (typeof LOCKED_STAFF_CODES)[number]
+                            ) && (
+                              <button
+                                type="button"
+                                onClick={() => void deleteEmployee(emp)}
+                                className="px-2 py-1 rounded bg-rose-100 text-rose-700 text-[10px] font-bold"
+                              >
+                                Hapus
+                              </button>
+                            )}
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-7 gap-1 pt-0.5">
+                        <div className="grid grid-cols-7 gap-1 text-center pt-0.5">
                           {DAYS_OF_WEEK.map((d) => {
                             const c = wk[d] || "P";
                             const p = SHIFT_PRESETS[c] || SHIFT_PRESETS.P;
                             return (
                               <div
                                 key={d}
-                                className="rounded bg-white border border-slate-200 py-0.5 text-center"
+                                className="rounded bg-white border border-slate-200 px-1 py-0.5"
                               >
-                                <div className="text-[8px] text-slate-400">
+                                <div className="text-[8px] font-bold text-slate-400">
                                   {d.slice(0, 3)}
                                 </div>
                                 <div
-                                  className={`text-[9px] font-extrabold ${
-                                    c === "OFF"
-                                      ? "text-rose-600"
-                                      : c === "P/M"
-                                      ? "text-purple-700"
-                                      : "text-slate-800"
-                                  }`}
+                                  className={`text-[9px] font-extrabold rounded ${p.badgeClass}`}
                                 >
-                                  {p.code}
+                                  {c}
                                 </div>
                               </div>
                             );
@@ -6862,129 +6865,112 @@ export default function AbsensiMultiServerPage() {
               </section>
             )}
 
-            {isAdminServer && (
-              <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-teal-600 border border-slate-200/80 shadow-sm space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-extrabold text-slate-800">
-                    5. Titik Koordinat &amp; Radius Kantor (Semua HP)
-                  </h2>
-                  <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 text-[9px] font-extrabold uppercase">
-                    KHUSUS ADMIN
-                  </span>
-                </div>
-                <p className="text-[10px] text-slate-500">
-                  Koordinat aktif: <b>{targetLocation.latitude}</b>,{" "}
-                  <b>{targetLocation.longitude}</b> • Radius{" "}
-                  <b>{targetLocation.radius_meters}m</b>.
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="Latitude (cth: -6.9148609)"
-                    value={latInput}
-                    onChange={(e) => setLatInput(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
-                  />
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="Longitude (cth: 109.744683)"
-                    value={lngInput}
-                    onChange={(e) => setLngInput(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
-                  />
-                </div>
-                <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    min={10}
-                    placeholder="Radius meter (cth: 2000)"
-                    value={radiusInput}
-                    onChange={(e) => setRadiusInput(e.target.value)}
-                    className="w-32 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={fillFromCurrentGps}
-                    className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold shrink-0"
-                  >
-                    GPS Saya
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void saveCustomLocation()}
-                    className="flex-1 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold"
-                  >
-                    Simpan Titik
-                  </button>
-                </div>
-              </section>
-            )}
-
-            {isAdminServer && (
-              <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-sky-600 border border-slate-200/80 shadow-sm space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-extrabold text-slate-800">
-                    6. QR Code Resmi Kantor
-                  </h2>
-                  <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-[9px] font-extrabold uppercase">
-                    KHUSUS ADMIN
-                  </span>
-                </div>
-                <div className="flex items-center gap-3">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={qrUrl}
-                    alt="QR Code Kantor"
-                    className="w-24 h-24 rounded-lg border border-slate-200 p-1 bg-white shrink-0"
-                  />
-                  <div className="flex-1 space-y-1.5 min-w-0">
+            <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-sky-600 border border-slate-200/80 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-extrabold text-slate-800">
+                  5. Titik Koordinat &amp; Radius Kantor (Lock Default 150m)
+                </h2>
+                <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-[9px] font-extrabold uppercase">
+                  {isAdminServer ? "KHUSUS ADMIN" : "VIEW"}
+                </span>
+              </div>
+              <div className="text-[11px] font-mono text-slate-700 bg-slate-50 px-2.5 py-2 rounded-lg border border-slate-200">
+                Lat: {targetLocation.latitude} • Lng: {targetLocation.longitude}{" "}
+                • Radius Lock Default: {targetLocation.radius_meters}m
+              </div>
+              {isAdminServer && (
+                <>
+                  <div className="grid grid-cols-3 gap-1.5">
                     <input
                       type="text"
-                      value={officeQrCode}
-                      onChange={(e) => {
-                        const val = e.target.value.toUpperCase();
-                        setOfficeQrCode(val);
-                        localStorage.setItem(QR_CODE_KEY, val);
-                      }}
-                      onBlur={(e) => void saveOfficeQrToServer(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono font-bold uppercase"
+                      inputMode="decimal"
+                      placeholder="Latitude"
+                      value={latInput}
+                      onChange={(e) => setLatInput(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
                     />
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void saveOfficeQrToServer(officeQrCode)}
-                        className="px-2.5 py-1 rounded bg-blue-600 text-white text-[10px] font-bold"
-                      >
-                        Simpan QR
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const code = `KANTOR-${Math.random()
-                            .toString(36)
-                            .slice(2, 7)
-                            .toUpperCase()}`;
-                          void saveOfficeQrToServer(code);
-                          notify("ok", `QR baru dibuat: ${code}`);
-                        }}
-                        className="px-2.5 py-1 rounded bg-slate-800 text-white text-[10px] font-bold"
-                      >
-                        Generate Baru
-                      </button>
-                      <a
-                        href={qrUrl}
-                        download={`QR_${officeQrCode}.png`}
-                        className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[10px] font-bold"
-                      >
-                        Unduh
-                      </a>
-                    </div>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="Longitude"
+                      value={lngInput}
+                      onChange={(e) => setLngInput(e.target.value)}
+                      className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min={LOCKED_DEFAULT_RADIUS}
+                      placeholder="Radius Lock (150m)"
+                      value={radiusInput}
+                      onChange={(e) =>
+                        setRadiusInput(
+                          String(normalizeLockedRadius(e.target.value))
+                        )
+                      }
+                      className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-bold"
+                    />
                   </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={fillFromCurrentGps}
+                      className="py-2 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold"
+                    >
+                      Ambil Koordinat GPS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void saveCustomLocation()}
+                      className="py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                    >
+                      Simpan Koordinat
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+
+            <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-teal-600 border border-slate-200/80 shadow-sm space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-extrabold text-slate-800">
+                  6. QR Code Resmi Kantor (Cadangan Error Selfie)
+                </h2>
+                <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-800 text-[9px] font-extrabold uppercase">
+                  {isAdminServer ? "KHUSUS ADMIN" : "VIEW"}
+                </span>
+              </div>
+              {isAdminServer && (
+                <input
+                  type="text"
+                  value={officeQrCode}
+                  onChange={(e) => {
+                    const val = e.target.value.toUpperCase();
+                    setOfficeQrCode(val);
+                    localStorage.setItem(QR_CODE_KEY, val);
+                  }}
+                  onBlur={(e) => void saveOfficeQrToServer(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono uppercase"
+                />
+              )}
+              <div className="flex flex-col items-center gap-2 pt-1">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={qrUrl}
+                  alt="QR Code Kantor"
+                  className="w-36 h-36 rounded-xl border border-slate-200 p-1.5 bg-white"
+                />
+                <div className="text-[11px] font-mono font-bold text-slate-700">
+                  {officeQrCode}
                 </div>
-              </section>
-            )}
+                <a
+                  href={qrUrl}
+                  download={`QR_${officeQrCode}.png`}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold"
+                >
+                  Unduh QR Code
+                </a>
+              </div>
+            </section>
           </>
         )}
       </div>
