@@ -368,22 +368,29 @@ function buildStateResponse(
   dbConnected: boolean,
   extra: Record<string, unknown> = {}
 ) {
-  return NextResponse.json({
-    ok: true,
-    dbConnected,
-    officeQr: store.officeQr,
-    companyLogo: store.companyLogo,
-    employees: store.employees,
-    locations: store.locations,
-    entries: store.entries,
-    weeklySchedules: store.weeklySchedules,
-    qrPerEmployee: store.qrPerEmployee,
-    qrNotifications: store.qrNotifications,
-    pinMap: store.pinMap,
-    schedulePoster: store.posterCleared ? null : store.schedulePoster,
-    posterCleared: store.posterCleared,
-    ...extra,
-  });
+  return NextResponse.json(
+    {
+      ok: true,
+      dbConnected,
+      officeQr: store.officeQr,
+      companyLogo: store.companyLogo,
+      employees: store.employees,
+      locations: store.locations,
+      entries: store.entries,
+      weeklySchedules: store.weeklySchedules,
+      qrPerEmployee: store.qrPerEmployee,
+      qrNotifications: store.qrNotifications,
+      pinMap: store.pinMap,
+      schedulePoster: store.posterCleared ? null : store.schedulePoster,
+      posterCleared: store.posterCleared,
+      ...extra,
+    },
+    {
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+      },
+    }
+  );
 }
 
 export async function GET() {
@@ -557,6 +564,7 @@ export async function POST(req: NextRequest) {
       if (nextQr) store.officeQr = nextQr;
     } else if (action === "SAVE_COMPANY_LOGO") {
       const logoData = String(payload.logoDataUrl || "").trim();
+      // Mendukung semua format gambar (GIF animasi, PNG, JPG, WebP, SVG, AVIF, BMP, ICO)
       if (logoData.startsWith("data:image/")) {
         store.companyLogo = logoData;
       }
