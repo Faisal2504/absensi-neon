@@ -1,8 +1,10 @@
 {
   "name": "FAST ABSENSI PRO",
   "short_name": "Fast Absensi",
+  "version": "1.0.0.25.04.97",
+  "version_name": "V.1.0.0.25.04.97",
   "description": "Aplikasi Absensi QR & GPS",
-  "start_url": "/",
+  "start_url": "/?server=karyawan",
   "display": "standalone",
   "background_color": "#0f172a",
   "theme_color": "#0f172a",
