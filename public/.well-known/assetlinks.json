@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.vercel.absensi_neon_sage.twa",
+      "sha256_cert_fingerprints": [
+        "65:16:8D:35:9F:3A:EF:8F:BC:85:F7:29:7F:78:E7:83:3D:46:07:1B:A7:7A:E1:39:4E:B7:08:2C:54:39:A4:39"
+      ]
+    }
+  }
+]
