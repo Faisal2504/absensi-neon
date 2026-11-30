@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@libsql/client": "^0.14.0",
-    "@neondatabase/serverless": "^0.10.4",
     "clsx": "^2.0.0",
     "html5-qrcode": "^2.3.8",
     "lucide-react": "^0.454.0",
