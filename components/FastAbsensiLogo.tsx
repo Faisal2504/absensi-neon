@@ -35,3 +35,5 @@ export function FastAbsensiLogo({ className = "w-10 h-10" }: { className?: strin
     </div>
   );
 }
+
+export default FastAbsensiLogo;
