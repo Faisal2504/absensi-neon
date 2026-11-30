@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { FastAbsensiLogo } from "@/components/FastAbsensiLogo";
 import type { AppState, AttendanceRecord, EmployeeItem } from "@/app/api/absen/route";
 
+const LOCAL_CACHE_KEY = "fast_absensi_pro_mfr_state_v1";
+
 function calculateDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371e3;
   const phi1 = (lat1 * Math.PI) / 180;
@@ -20,11 +22,11 @@ function calculateDistanceMeters(lat1: number, lon1: number, lat2: number, lon2:
 const SHIFT_OPTIONS = ["P", "S", "M", "P/M", "OFF"] as const;
 
 export default function FastAbsensiProPage() {
-  // Routing server (?server=admin atau ?server=karyawan)
   const [serverMode, setServerMode] = useState<"portal" | "karyawan" | "admin">("portal");
   const [appState, setAppState] = useState<AppState | null>(null);
+  const [bootError, setBootError] = useState<string>("");
   const versionRef = useRef<number>(0);
-  const [syncStatus, setSyncStatus] = useState<"TERHUBUNG" | "MENYINKRONKAN">("TERHUBUNG");
+  const [syncStatus, setSyncStatus] = useState<"TERHUBUNG" | "MENYINKRONKAN" | "OFFLINE">("TERHUBUNG");
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   // Auth states
@@ -62,7 +64,6 @@ export default function FastAbsensiProPage() {
   const [summaryFilter, setSummaryFilter] = useState<"ALL" | "HADIR" | "TERLAMBAT" | null>(null);
   const [editingRecord, setEditingRecord] = useState<AttendanceRecord | null>(null);
 
-  // BroadcastChannel untuk sinkronisasi instan antar tab (< 10ms)
   const channelRef = useRef<BroadcastChannel | null>(null);
 
   const showToast = useCallback((type: "ok" | "err" | "warn", text: string) => {
@@ -75,16 +76,27 @@ export default function FastAbsensiProPage() {
     return () => clearTimeout(t);
   }, [bannerMsg]);
 
-  // Baca query parameter ?server=karyawan atau ?server=admin
+  // Baca query parameter & muat cache instan jika ada
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const srv = params.get("server");
     if (srv === "karyawan") setServerMode("karyawan");
     else if (srv === "admin") setServerMode("admin");
+
+    try {
+      const cached = localStorage.getItem(LOCAL_CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached) as AppState;
+        if (parsed && Array.isArray(parsed.employees)) {
+          setAppState(parsed);
+        }
+      }
+    } catch {
+      // Abaikan jika localStorage kosong/rusak
+    }
   }, []);
 
-  // Sinkronkan input form admin saat state pertama kali dimuat
   const hasHydratedForms = useRef(false);
   useEffect(() => {
     if (!appState || hasHydratedForms.current) return;
@@ -99,29 +111,50 @@ export default function FastAbsensiProPage() {
     }
   }, [appState, selectedEmpId]);
 
-  // Fetch Realtime Super Cepat (< 0.5 detik) dari Turso
   const fetchLatestState = useCallback(async (forceFull = false) => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
     try {
       const v = forceFull ? 0 : versionRef.current;
       const res = await fetch(`/api/absen?v=${v}&t=${Date.now()}`, {
         cache: "no-store",
         headers: { "Cache-Control": "no-cache" },
+        signal: controller.signal,
       });
-      if (!res.ok) return;
+      clearTimeout(timeoutId);
+
       const json = await res.json();
+      if (!res.ok) {
+        setSyncStatus("OFFLINE");
+        setBootError(json?.error || `Server merespons status ${res.status}`);
+        return;
+      }
+
+      setBootError("");
       setSyncStatus("TERHUBUNG");
 
       if (!json.unchanged && json.state) {
         versionRef.current = json.version;
         setAppState(json.state);
-        // Perbarui input radius & jeda di admin jika sedang tidak diketik
+        try {
+          localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(json.state));
+        } catch {
+          // Abaikan quota storage
+        }
         setCooldownInput(String(json.state.cooldownSeconds));
         setRadiusInput(String(json.state.gpsRadiusMeters));
         setLatInput(String(json.state.officeLat));
         setLngInput(String(json.state.officeLng));
       }
-    } catch {
-      // Abaikan gangguan jaringan sesaat, coba lagi di siklus berikutnya
+    } catch (err: unknown) {
+      clearTimeout(timeoutId);
+      setSyncStatus("OFFLINE");
+      const msg =
+        err instanceof Error && err.name === "AbortError"
+          ? "Koneksi ke server Turso timeout (>8 detik). Periksa jaringan atau URL Turso."
+          : "Gagal menjangkau API /api/absen. Pastikan server & variabel Turso aktif.";
+      setBootError(msg);
     }
   }, []);
 
@@ -136,7 +169,6 @@ export default function FastAbsensiProPage() {
       channelRef.current = bc;
     }
 
-    // Polling setiap 450ms (di bawah 1 detik, sangat ringan karena cek versi angka saja)
     const interval = setInterval(() => {
       fetchLatestState(false);
     }, 450);
@@ -155,13 +187,11 @@ export default function FastAbsensiProPage() {
     };
   }, [fetchLatestState]);
 
-  // Jam berjalan & hitung mundur cooldown tiap 500ms
   useEffect(() => {
     const timer = setInterval(() => setNowTick(Date.now()), 500);
     return () => clearInterval(timer);
   }, []);
 
-  // Pelacakan GPS Realtime dengan High Accuracy
   useEffect(() => {
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
       setGpsError("Perangkat/Browser tidak mendukung GPS.");
@@ -190,7 +220,6 @@ export default function FastAbsensiProPage() {
     return () => navigator.geolocation.clearWatch(watchId);
   }, []);
 
-  // Helper kirim aksi ke Turso + langsung broadcast ke semua layar
   const dispatchAction = async (action: string, payload?: Record<string, unknown>) => {
     setSyncStatus("MENYINKRONKAN");
     try {
@@ -210,17 +239,21 @@ export default function FastAbsensiProPage() {
       if (json.state) {
         versionRef.current = json.version;
         setAppState(json.state);
+        try {
+          localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(json.state));
+        } catch {
+          // Abaikan
+        }
       }
       channelRef.current?.postMessage({ updatedAt: Date.now() });
       return true;
     } catch {
-      setSyncStatus("TERHUBUNG");
+      setSyncStatus("OFFLINE");
       showToast("err", "Koneksi ke server terganggu. Coba lagi.");
       return false;
     }
   };
 
-  // Toggle Full Screen Monitor untuk Windows / PC
   const toggleFullScreen = async () => {
     if (typeof document === "undefined") return;
     try {
@@ -232,7 +265,7 @@ export default function FastAbsensiProPage() {
         setIsFullscreen(false);
       }
     } catch {
-      // Fallback jika diblokir browser
+      // Abaikan
     }
   };
 
@@ -242,13 +275,11 @@ export default function FastAbsensiProPage() {
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
 
-  // Data karyawan yang sedang login
   const activeEmployee: EmployeeItem | null = useMemo(() => {
     if (!appState || !loggedInEmpId) return null;
     return appState.employees.find((e) => e.id === loggedInEmpId) || null;
   }, [appState, loggedInEmpId]);
 
-  // Hitung jarak karyawan ke titik koordinat kantor & status radius
   const gpsStatus = useMemo(() => {
     if (!appState || !userCoords) {
       return {
@@ -271,7 +302,6 @@ export default function FastAbsensiProPage() {
     };
   }, [appState, userCoords]);
 
-  // Hitung sisa waktu jeda absen karyawan (langsung 0 detik jika Admin klik Reset Waktu)
   const remainingCooldownSec = useMemo(() => {
     if (!appState || !activeEmployee) return 0;
     const effectiveLast =
@@ -283,7 +313,6 @@ export default function FastAbsensiProPage() {
     return Math.max(0, appState.cooldownSeconds - elapsed);
   }, [appState, activeEmployee, nowTick]);
 
-  // Handler Absen Masuk & Absen Keluar Karyawan
   const handleEmployeeAttendance = async (type: "CLOCK_IN" | "CLOCK_OUT") => {
     if (!activeEmployee || !appState) return;
     if (!userCoords) {
@@ -307,7 +336,6 @@ export default function FastAbsensiProPage() {
     const dateStr = now.toISOString().slice(0, 10);
     const timeStr = now.toTimeString().slice(0, 8);
 
-    // Deteksi keterlambatan sederhana berdasarkan shift
     const hour = now.getHours();
     const minute = now.getMinutes();
     let isLate = false;
@@ -352,7 +380,6 @@ export default function FastAbsensiProPage() {
     }
   };
 
-  // Upload / Ganti / Hapus Logo Utama Murinda (di bawah judul Absensi)
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -365,7 +392,6 @@ export default function FastAbsensiProPage() {
     reader.readAsDataURL(file);
   };
 
-  // Export CSV Permanen dari Data Terkini
   const handleExportCsv = () => {
     if (!appState) return;
     const headers = [
@@ -406,7 +432,6 @@ export default function FastAbsensiProPage() {
     document.body.removeChild(link);
   };
 
-  // Warna Background Berbeda & Dinamis untuk Setiap Dasbor
   const dashboardBgClass =
     serverMode === "admin"
       ? "bg-gradient-to-br from-slate-950 via-indigo-950 to-purple-950 text-white"
@@ -414,13 +439,30 @@ export default function FastAbsensiProPage() {
       ? "bg-gradient-to-br from-emerald-950 via-teal-900 to-cyan-950 text-white"
       : "bg-gradient-to-br from-slate-900 via-blue-950 to-slate-950 text-white";
 
+  // Jika belum ada cache dan server pertama kali belum merespons
   if (!appState) {
     return (
-      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-slate-950 text-white gap-4">
+      <div className="min-h-screen w-full flex flex-col items-center justify-center bg-slate-950 text-white gap-4 px-6 text-center">
         <FastAbsensiLogo className="w-12 h-12" />
-        <p className="text-sm text-slate-300 animate-pulse">
-          Menghubungkan ke Server Database Turso Realtime...
-        </p>
+        {!bootError ? (
+          <p className="text-sm text-slate-300 animate-pulse">
+            Menghubungkan ke Server Database Turso Realtime...
+          </p>
+        ) : (
+          <div className="max-w-md rounded-2xl bg-rose-500/15 border border-rose-400/40 p-5 space-y-3">
+            <p className="text-sm font-extrabold text-rose-300">Koneksi Database Turso Gagal</p>
+            <p className="text-xs text-white/85 break-words">{bootError}</p>
+            <button
+              onClick={() => {
+                setBootError("");
+                fetchLatestState(true);
+              }}
+              className="px-4 py-2 rounded-xl text-xs font-extrabold bg-amber-400 text-slate-950 hover:bg-amber-300 transition"
+            >
+              Coba Hubungkan Ulang
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -431,11 +473,10 @@ export default function FastAbsensiProPage() {
 
   return (
     <div className={`min-h-screen w-full max-w-none overflow-x-hidden transition-colors duration-500 ${dashboardBgClass}`}>
-      {/* TOP BAR FULL-WIDTH (PC/WINDOWS FRIENDLY, TANPA GAMBAR UNDUH APP HP) */}
+      {/* TOP BAR FULL-WIDTH */}
       <header className="w-full border-b border-white/15 bg-black/30 backdrop-blur-md px-4 md:px-8 py-3.5 sticky top-0 z-40">
         <div className="w-full flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            {/* Logo APK FAST ABSENSI PRO MFR di samping teks Absensi */}
             <FastAbsensiLogo className="w-10 h-10" />
             <div className="h-8 w-px bg-white/20 hidden sm:block" />
             <div>
@@ -447,13 +488,25 @@ export default function FastAbsensiProPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* Indikator Sync Kilat */}
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-              {syncStatus === "TERHUBUNG" ? "LIVE TURSO <0.5s" : "SYNC..."}
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${
+                syncStatus === "OFFLINE"
+                  ? "bg-rose-500/20 text-rose-300 border-rose-400/30"
+                  : "bg-emerald-500/20 text-emerald-300 border-emerald-400/30"
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  syncStatus === "OFFLINE" ? "bg-rose-400" : "bg-emerald-400 animate-ping"
+                }`}
+              />
+              {syncStatus === "OFFLINE"
+                ? "CEK TURSO ENV"
+                : syncStatus === "TERHUBUNG"
+                ? "LIVE TURSO <0.5s"
+                : "SYNC..."}
             </span>
 
-            {/* Tombol Mode Server */}
             <div className="flex rounded-xl bg-white/10 p-1 border border-white/15">
               <button
                 onClick={() => setServerMode("karyawan")}
@@ -477,7 +530,6 @@ export default function FastAbsensiProPage() {
               </button>
             </div>
 
-            {/* Tombol Full Screen Monitor Windows / PC */}
             <button
               onClick={toggleFullScreen}
               title="Tampilan Layar Penuh (Monitor PC/Windows)"
@@ -488,6 +540,13 @@ export default function FastAbsensiProPage() {
           </div>
         </div>
       </header>
+
+      {/* PERINGATAN JIKA KONEKSI TURSO BERMASALAH SAAT BERJALAN */}
+      {bootError && (
+        <div className="w-full bg-rose-600/90 text-white text-xs font-semibold px-4 py-2 text-center">
+          Peringatan Server Turso: {bootError}
+        </div>
+      )}
 
       {/* NOTIFIKASI OTOMATIS (AUTO-DISMISS) */}
       {bannerMsg && (
@@ -506,7 +565,7 @@ export default function FastAbsensiProPage() {
         </div>
       )}
 
-      {/* LOGO UTAMA MURINDA DI BAWAH JUDUL ABSENSI (TETAP DIPERTAHANKAN & DINAMIS) */}
+      {/* LOGO UTAMA MURINDA DI BAWAH JUDUL ABSENSI */}
       <div className="w-full px-4 md:px-8 pt-6 pb-2 flex flex-col items-center justify-center text-center">
         {appState.companyLogo ? (
           <div className="p-2.5 rounded-2xl bg-white/10 border border-white/20 backdrop-blur-sm shadow-lg">
@@ -526,7 +585,6 @@ export default function FastAbsensiProPage() {
 
       {/* KONTEN UTAMA FULL-WIDTH MONITOR */}
       <main className="w-full px-4 md:px-8 py-6">
-        {/* ==================== PORTAL PILIH SERVER ==================== */}
         {serverMode === "portal" && (
           <div className="w-full max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
             <div
@@ -618,7 +676,6 @@ export default function FastAbsensiProPage() {
               </div>
             ) : (
               <div className="w-full space-y-6">
-                {/* Header Profil Karyawan */}
                 <div className="w-full rounded-2xl bg-white/10 border border-white/15 p-5 flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <div className="flex items-center gap-2.5">
@@ -640,7 +697,6 @@ export default function FastAbsensiProPage() {
                   </button>
                 </div>
 
-                {/* Status Radar GPS & Kunci Radius */}
                 <div
                   className={`w-full rounded-2xl p-5 border transition ${
                     gpsStatus.isInsideRadius
@@ -681,7 +737,6 @@ export default function FastAbsensiProPage() {
                   </div>
                 </div>
 
-                {/* TOMBOL ABSEN MASUK & KELUAR DI ATAS SKOR BULANAN */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <button
                     disabled={
@@ -718,7 +773,6 @@ export default function FastAbsensiProPage() {
                   </button>
                 </div>
 
-                {/* SKOR BULANAN & KETERLAMBATAN (DI BAWAH TOMBOL ABSEN) */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="rounded-2xl bg-white/10 border border-white/15 p-5">
                     <p className="text-xs text-teal-200 uppercase font-bold">Skor Performa Bulanan</p>
@@ -741,7 +795,6 @@ export default function FastAbsensiProPage() {
                   </div>
                 </div>
 
-                {/* RIWAYAT ABSENSI KARYAWAN */}
                 <div className="rounded-2xl bg-white/10 border border-white/15 p-5 overflow-x-auto">
                   <h3 className="text-base font-extrabold mb-3">Riwayat Absensi Anda</h3>
                   <table className="w-full text-left text-xs md:text-sm">
@@ -822,7 +875,6 @@ export default function FastAbsensiProPage() {
               </div>
             ) : (
               <div className="w-full space-y-6">
-                {/* RINGKASAN HARI INI (DAPAT DIKLIK) */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div
                     onClick={() => setSummaryFilter("ALL")}
@@ -859,7 +911,6 @@ export default function FastAbsensiProPage() {
                   </div>
                 </div>
 
-                {/* MODAL RINGKASAN HARI INI SAAT DIKLIK */}
                 {summaryFilter && (
                   <div className="rounded-2xl bg-slate-900/95 border border-indigo-400/40 p-5 shadow-2xl">
                     <div className="flex items-center justify-between mb-3">
@@ -903,9 +954,7 @@ export default function FastAbsensiProPage() {
                   </div>
                 )}
 
-                {/* PANEL KONTROL REALTIME: WAKTU JEDA + RESET WAKTU & RADIUS GPS MANUAL */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* 1. Pengaturan Waktu Jeda & Reset Waktu */}
                   <div className="rounded-2xl bg-white/10 border border-white/15 p-6 space-y-4">
                     <div className="flex items-center justify-between">
                       <h3 className="text-base font-extrabold text-amber-300">
@@ -964,7 +1013,6 @@ export default function FastAbsensiProPage() {
                     </div>
                   </div>
 
-                  {/* 2. Pengaturan Titik Koordinat & Radius GPS Manual */}
                   <div className="rounded-2xl bg-white/10 border border-white/15 p-6 space-y-4">
                     <div className="flex items-center justify-between">
                       <h3 className="text-base font-extrabold text-cyan-300">
@@ -1046,9 +1094,7 @@ export default function FastAbsensiProPage() {
                   </div>
                 </div>
 
-                {/* PENGATURAN LOGO UTAMA MURINDA & PIN ADMIN */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* Logo Utama Murinda (di bawah judul Absensi) */}
                   <div className="rounded-2xl bg-white/10 border border-white/15 p-6 space-y-3">
                     <h3 className="text-base font-extrabold">
                       Logo Utama Perusahaan (Di Bawah Judul Absensi)
@@ -1100,7 +1146,6 @@ export default function FastAbsensiProPage() {
                     </div>
                   </div>
 
-                  {/* Ubah PIN Admin */}
                   <div className="rounded-2xl bg-white/10 border border-white/15 p-6 space-y-3">
                     <h3 className="text-base font-extrabold">Keamanan & PIN Admin</h3>
                     <p className="text-xs text-indigo-200">
@@ -1138,7 +1183,6 @@ export default function FastAbsensiProPage() {
                   </div>
                 </div>
 
-                {/* MANAJEMEN SHIFT & DATA KARYAWAN (P/M TERKUNCI) */}
                 <div className="rounded-2xl bg-white/10 border border-white/15 p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <h3 className="text-base font-extrabold">
@@ -1155,7 +1199,6 @@ export default function FastAbsensiProPage() {
                     </button>
                   </div>
 
-                  {/* Form Tambah Karyawan */}
                   <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5 bg-black/20 p-3.5 rounded-xl">
                     <input
                       type="text"
@@ -1212,7 +1255,6 @@ export default function FastAbsensiProPage() {
                     </button>
                   </div>
 
-                  {/* Tabel Karyawan */}
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs md:text-sm">
                       <thead>
@@ -1284,7 +1326,6 @@ export default function FastAbsensiProPage() {
                   </div>
                 </div>
 
-                {/* REKAP DATA ABSENSI & CSV DENGAN EDIT DAN HAPUS PERMANEN */}
                 <div className="rounded-2xl bg-white/10 border border-white/15 p-6 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -1317,7 +1358,6 @@ export default function FastAbsensiProPage() {
                     </div>
                   </div>
 
-                  {/* Form Modal Edit Baris CSV Permanen */}
                   {editingRecord && (
                     <div className="rounded-xl bg-slate-900 border border-amber-400/50 p-4 space-y-3">
                       <p className="text-xs font-extrabold uppercase text-amber-300">
@@ -1412,7 +1452,6 @@ export default function FastAbsensiProPage() {
                     </div>
                   )}
 
-                  {/* Tabel Data CSV */}
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs md:text-sm">
                       <thead>
