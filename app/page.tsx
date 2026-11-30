@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { FastAbsensiLogo } from "@/components/FastAbsensiLogo";
 import type { AppState, AttendanceRecord, EmployeeItem } from "@/app/api/absen/route";
 
-const LOCAL_CACHE_KEY = "fast_absensi_pro_mfr_state_v1";
+const LOCAL_CACHE_KEY = "fast_absensi_pro_mfr_state_v2";
 
 function calculateDistanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371e3;
@@ -20,6 +20,32 @@ function calculateDistanceMeters(lat1: number, lon1: number, lat2: number, lon2:
 }
 
 const SHIFT_OPTIONS = ["P", "S", "M", "P/M", "OFF"] as const;
+
+const FALLBACK_INITIAL_STATE: AppState = {
+  companyName: "PT. MURINDA PROPERTI INVESTAMA",
+  companyLogo: "",
+  adminPin: "123456",
+  cooldownSeconds: 60,
+  cooldownResetAt: 0,
+  officeLat: -6.9125,
+  officeLng: 109.7305,
+  gpsRadiusMeters: 100,
+  employees: [
+    {
+      id: "EMP-001",
+      name: "Karyawan 01",
+      role: "Staff Operasional",
+      pin: "1111",
+      shift: "P",
+      score: 100,
+      monthlyLateCount: 0,
+      monthlyLateMinutes: 0,
+      lastActionTimestamp: 0,
+    },
+  ],
+  records: [],
+  lastMonthReset: new Date().toISOString().slice(0, 7),
+};
 
 export default function FastAbsensiProPage() {
   const [serverMode, setServerMode] = useState<"portal" | "karyawan" | "admin">("portal");
@@ -124,10 +150,21 @@ export default function FastAbsensiProPage() {
       });
       clearTimeout(timeoutId);
 
-      const json = await res.json();
+      const rawText = await res.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        setSyncStatus("OFFLINE");
+        setBootError(`Server HTTP ${res.status}: Respons bukan JSON (${rawText.slice(0, 120)})`);
+        setAppState((prev) => prev ?? FALLBACK_INITIAL_STATE);
+        return;
+      }
+
       if (!res.ok) {
         setSyncStatus("OFFLINE");
-        setBootError(json?.error || `Server merespons status ${res.status}`);
+        setBootError(String(json?.error || `Server error HTTP ${res.status}`));
+        setAppState((prev) => prev ?? FALLBACK_INITIAL_STATE);
         return;
       }
 
@@ -135,26 +172,28 @@ export default function FastAbsensiProPage() {
       setSyncStatus("TERHUBUNG");
 
       if (!json.unchanged && json.state) {
-        versionRef.current = json.version;
-        setAppState(json.state);
+        versionRef.current = Number(json.version || 1);
+        const nextState = json.state as AppState;
+        setAppState(nextState);
         try {
-          localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(json.state));
+          localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(nextState));
         } catch {
           // Abaikan quota storage
         }
-        setCooldownInput(String(json.state.cooldownSeconds));
-        setRadiusInput(String(json.state.gpsRadiusMeters));
-        setLatInput(String(json.state.officeLat));
-        setLngInput(String(json.state.officeLng));
+        setCooldownInput(String(nextState.cooldownSeconds));
+        setRadiusInput(String(nextState.gpsRadiusMeters));
+        setLatInput(String(nextState.officeLat));
+        setLngInput(String(nextState.officeLng));
       }
     } catch (err: unknown) {
       clearTimeout(timeoutId);
       setSyncStatus("OFFLINE");
       const msg =
-        err instanceof Error && err.name === "AbortError"
-          ? "Koneksi ke server Turso timeout (>8 detik). Periksa jaringan atau URL Turso."
-          : "Gagal menjangkau API /api/absen. Pastikan server & variabel Turso aktif.";
+        err instanceof Error
+          ? `${err.name}: ${err.message}`
+          : "Koneksi ke /api/absen terputus.";
       setBootError(msg);
+      setAppState((prev) => prev ?? FALLBACK_INITIAL_STATE);
     }
   }, []);
 
@@ -439,30 +478,13 @@ export default function FastAbsensiProPage() {
       ? "bg-gradient-to-br from-emerald-950 via-teal-900 to-cyan-950 text-white"
       : "bg-gradient-to-br from-slate-900 via-blue-950 to-slate-950 text-white";
 
-  // Jika belum ada cache dan server pertama kali belum merespons
   if (!appState) {
     return (
       <div className="min-h-screen w-full flex flex-col items-center justify-center bg-slate-950 text-white gap-4 px-6 text-center">
         <FastAbsensiLogo className="w-12 h-12" />
-        {!bootError ? (
-          <p className="text-sm text-slate-300 animate-pulse">
-            Menghubungkan ke Server Database Turso Realtime...
-          </p>
-        ) : (
-          <div className="max-w-md rounded-2xl bg-rose-500/15 border border-rose-400/40 p-5 space-y-3">
-            <p className="text-sm font-extrabold text-rose-300">Koneksi Database Turso Gagal</p>
-            <p className="text-xs text-white/85 break-words">{bootError}</p>
-            <button
-              onClick={() => {
-                setBootError("");
-                fetchLatestState(true);
-              }}
-              className="px-4 py-2 rounded-xl text-xs font-extrabold bg-amber-400 text-slate-950 hover:bg-amber-300 transition"
-            >
-              Coba Hubungkan Ulang
-            </button>
-          </div>
-        )}
+        <p className="text-sm text-slate-300 animate-pulse">
+          Menghubungkan ke Server Database Turso Realtime...
+        </p>
       </div>
     );
   }
@@ -541,10 +563,16 @@ export default function FastAbsensiProPage() {
         </div>
       </header>
 
-      {/* PERINGATAN JIKA KONEKSI TURSO BERMASALAH SAAT BERJALAN */}
+      {/* PERINGATAN JIKA KONEKSI TURSO BERMASALAH */}
       {bootError && (
-        <div className="w-full bg-rose-600/90 text-white text-xs font-semibold px-4 py-2 text-center">
-          Peringatan Server Turso: {bootError}
+        <div className="w-full bg-rose-600/90 text-white text-xs font-semibold px-4 py-2 text-center flex items-center justify-center gap-3">
+          <span>Peringatan Server Turso: {bootError}</span>
+          <button
+            onClick={() => fetchLatestState(true)}
+            className="px-2.5 py-0.5 rounded bg-white text-rose-900 font-bold text-[11px]"
+          >
+            Refresh
+          </button>
         </div>
       )}
 
