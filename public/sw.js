@@ -1,7 +1,9 @@
-const CACHE_VERSION = "fast-absensi-mfr-v8";
+const CACHE_VERSION = "fast-absensi-pro-v1-0-0-25-04-97";
 const STATIC_ASSETS = [
-  "/manifest.json?v=8",
-  "/Logo%20Absensi%20Cepat%20Emas-Pink.png?v=8"
+  "/manifest.json?v=1.0.0.25.04.97",
+  "/fast-absensi-pro-mfr-192.png?v=1.0.0.25.04.97",
+  "/fast-absensi-pro-mfr-512.png?v=1.0.0.25.04.97",
+  "/Logo%20Absensi%20Cepat%20Emas-Pink.png?v=1.0.0.25.04.97"
 ];
 
 self.addEventListener("install", (event) => {
@@ -32,7 +34,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
 
   // Jangan pernah meng-cache request lintas origin atau endpoint API/data
-  if (url.origin !== self.location.origin || url.pathname.startsWith("/api")) {
+  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) {
     return;
   }
 
