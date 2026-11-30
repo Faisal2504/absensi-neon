@@ -1,4 +1,4 @@
-import { createClient, type Client } from "@libsql/client";
+import { createClient, type Client } from "@libsql/client/web";
 
 let clientInstance: Client | null = null;
 let initialized = false;
@@ -11,7 +11,7 @@ export function getDb(): Client {
 
   if (!rawUrl) {
     throw new Error(
-      "TURSO_DATABASE_URL belum diatur di Environment Variables Vercel!"
+      "TURSO_DATABASE_URL kosong. Pastikan variabel Turso dicentang untuk Production & Preview di Vercel lalu Redeploy."
     );
   }
 
@@ -45,7 +45,6 @@ export async function ensureDbInitialized(): Promise<void> {
     )
   `);
 
-  // Cek kolom yang ada pada tabel lama agar tidak muncul error "no such column"
   const tableInfo = await client.execute("PRAGMA table_info(absensi_app_state)");
   const existingCols = new Set(
     tableInfo.rows.map((r) => String(r.name || "").toLowerCase())
@@ -55,8 +54,6 @@ export async function ensureDbInitialized(): Promise<void> {
     await client.execute(
       "ALTER TABLE absensi_app_state ADD COLUMN data TEXT NOT NULL DEFAULT '{}'"
     );
-
-    // Salin otomatis jika tabel lama memakai nama kolom JSON lain
     const legacyCols = ["state", "state_json", "payload", "value", "content", "json"];
     for (const col of legacyCols) {
       if (existingCols.has(col)) {
