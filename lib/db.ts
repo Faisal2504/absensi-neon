@@ -9,11 +9,14 @@ export function getDb(): Client {
   const rawUrl = (process.env.TURSO_DATABASE_URL || "").trim();
   const authToken = (process.env.TURSO_AUTH_TOKEN || "").trim();
 
-  // Fallback aman agar tahap 'next build' di Vercel tidak crash jika env belum dimuat saat static check
-  const safeUrl = rawUrl.length > 0 ? rawUrl : "file:./local-build.db";
+  if (!rawUrl) {
+    throw new Error(
+      "TURSO_DATABASE_URL belum diatur di Environment Variables Vercel!"
+    );
+  }
 
   clientInstance = createClient({
-    url: safeUrl,
+    url: rawUrl,
     ...(authToken ? { authToken } : {}),
     intMode: "number",
   });
@@ -21,7 +24,6 @@ export function getDb(): Client {
   return clientInstance;
 }
 
-// Lazy proxy agar tetap kompatibel dengan pemanggilan `db.execute(...)` tanpa inisialisasi prematur
 export const db: Client = new Proxy({} as Client, {
   get(_target, prop) {
     const client = getDb();
