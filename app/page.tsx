@@ -171,7 +171,7 @@ const DEFAULT_LAT = -6.9148609;
 const DEFAULT_LNG = 109.744683;
 const LOCKED_DEFAULT_RADIUS = 150;
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
-const LATE_GRACE_MINUTES = 5;
+const LATE_GRACE_MINUTES = 1;
 const LATE_BANNER_DURATION_MS = 5000;
 const SCHEDULE_LOCK_GRACE_MS = 20000;
 
@@ -1277,7 +1277,7 @@ function calcLateDetail(
       rawDiffMinutes: diff,
       lateMinutes: 0,
       isLate: false,
-      statusNote: `Tepat waktu (selisih ${diff} menit, masih dalam toleransi 5 menit)`,
+      statusNote: `Tepat waktu (selisih ${diff} menit, masih dalam toleransi 1 menit)`,
     };
   }
   return {
@@ -4268,7 +4268,7 @@ export default function AbsensiMultiServerPage() {
         if (entryType === "CLOCK_IN") {
           if (isAdminServer) {
             speakIndonesian(
-              `Terimakasih ${targetEmp.full_name} Sudah Hadir, Selamat Bertempur`
+              `Terimakasih ${targetEmp.full_name} Sudah Hadir, Selamat Menjalankan Tugas`
             );
           } else if (lateInfo.isLate) {
             speakIndonesian(
@@ -4280,7 +4280,7 @@ export default function AbsensiMultiServerPage() {
             );
           }
         } else {
-          speakIndonesian("Terimakasih, semoga selamat sampai rumah");
+          speakIndonesian("Terimakasih, Silahkan Pulang, Sampai Rumah Jangan Lupa Bikin Kopi");
         }
 
         notify(
