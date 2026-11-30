@@ -170,8 +170,8 @@ const MURINDA_PNG_FALLBACK_SRC = "1000435793.jpg";
 const DEFAULT_LAT = -6.9148609;
 const DEFAULT_LNG = 109.744683;
 const LOCKED_DEFAULT_RADIUS = 150;
-const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
-const LATE_GRACE_MINUTES = 1;
+const DEFAULT_COOLDOWN_HOURS = 6;
+const DEFAULT_LATE_TOLERANCE_MINUTES = 5;
 const LATE_BANNER_DURATION_MS = 5000;
 const SCHEDULE_LOCK_GRACE_MS = 20000;
 
@@ -284,6 +284,11 @@ const SHIFT_OPTIONS = [
 ];
 
 const CACHE_KEY = "absensi_v12_cache";
+const PERMANENT_ENTRIES_KEY = "absensi_v12_permanent_entries";
+const PERMANENT_CSV_ARCHIVE_KEY = "absensi_v12_permanent_csv_archive";
+const DELETED_ENTRIES_KEY = "absensi_v12_deleted_entries";
+const COOLDOWN_HOURS_KEY = "absensi_v12_cooldown_hours";
+const LATE_TOLERANCE_KEY = "absensi_v12_late_tolerance_minutes";
 const QUEUE_KEY = "absensi_v12_queue";
 const QR_CODE_KEY = "absensi_v12_qr";
 const QR_PER_EMP_KEY = "absensi_v12_qr_per_emp";
@@ -305,6 +310,144 @@ const AUTH_SERVER_KEY = "absensi_v12_auth_server";
 const GEMINI_HEALTH_KEY = "absensi_v12_gemini_health";
 const LIVE_SYNC_EVENT = "absensi_v12_live_sync_event";
 const REALTIME_CHANNEL_NAME = "absensi_v12_realtime_channel";
+
+function loadCooldownHours(): number {
+  if (typeof window === "undefined") return DEFAULT_COOLDOWN_HOURS;
+  try {
+    const raw = localStorage.getItem(COOLDOWN_HOURS_KEY);
+    if (raw === null || raw === "") return DEFAULT_COOLDOWN_HOURS;
+    const num = Number(raw);
+    if (!isNaN(num) && num >= 0 && num <= 72) return num;
+  } catch {
+    // Abaikan error storage
+  }
+  return DEFAULT_COOLDOWN_HOURS;
+}
+
+function saveCooldownHours(hours: number) {
+  if (typeof window === "undefined") return;
+  try {
+    const safe = Math.max(0, Math.min(72, Number(hours) || 0));
+    localStorage.setItem(COOLDOWN_HOURS_KEY, String(safe));
+  } catch {
+    // Abaikan error storage
+  }
+}
+
+function loadLateToleranceMinutes(): number {
+  if (typeof window === "undefined") return DEFAULT_LATE_TOLERANCE_MINUTES;
+  try {
+    const raw = localStorage.getItem(LATE_TOLERANCE_KEY);
+    if (raw === null || raw === "") return DEFAULT_LATE_TOLERANCE_MINUTES;
+    const num = Number(raw);
+    if (!isNaN(num) && num >= 0 && num <= 240) return Math.round(num);
+  } catch {
+    // Abaikan error storage
+  }
+  return DEFAULT_LATE_TOLERANCE_MINUTES;
+}
+
+function saveLateToleranceMinutes(mins: number) {
+  if (typeof window === "undefined") return;
+  try {
+    const safe = Math.max(0, Math.min(240, Math.round(Number(mins) || 0)));
+    localStorage.setItem(LATE_TOLERANCE_KEY, String(safe));
+  } catch {
+    // Abaikan error storage
+  }
+}
+
+function loadDeletedEntryUuids(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(DELETED_ENTRIES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDeletedEntryUuids(uuids: string[]) {
+  if (typeof window === "undefined") return;
+  try {
+    const unique = Array.from(new Set(uuids.filter(Boolean))).slice(-500);
+    localStorage.setItem(DELETED_ENTRIES_KEY, JSON.stringify(unique));
+  } catch {
+    // Abaikan error storage
+  }
+}
+
+function loadPermanentEntries(): TimeEntry[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(PERMANENT_ENTRIES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as TimeEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistPermanentEntriesAndCsv(
+  entries: TimeEntry[],
+  deletedUuids: string[]
+) {
+  if (typeof window === "undefined") return;
+  try {
+    const delSet = new Set(deletedUuids);
+    const clean = deduplicateAttendanceEntries(
+      entries.filter((e) => !delSet.has(e.client_uuid))
+    );
+    localStorage.setItem(PERMANENT_ENTRIES_KEY, JSON.stringify(clean));
+
+    const headers = [
+      "CLIENT_UUID",
+      "TANGGAL_WIB",
+      "JAM_WIB",
+      "ID_KARYAWAN",
+      "NAMA_KARYAWAN",
+      "TIPE_ABSEN",
+      "MODE",
+      "KOORDINAT_GPS",
+      "JARAK_METER",
+      "KETERANGAN",
+      "PERANGKAT_HP",
+    ];
+    const rows = clean.map((item) => {
+      const dateWib = new Date(item.punched_at).toLocaleDateString("en-CA", {
+        timeZone: "Asia/Jakarta",
+      });
+      const timeWib = new Date(item.punched_at).toLocaleTimeString("id-ID", {
+        timeZone: "Asia/Jakarta",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+      return [
+        item.client_uuid,
+        dateWib,
+        timeWib,
+        item.emp_code || String(item.employee_id),
+        item.full_name || "Karyawan",
+        item.entry_type === "CLOCK_OUT" ? "KELUAR" : "MASUK",
+        item.mode || "SELFIE 1-KLIK + GPS",
+        `${item.latitude ?? ""},${item.longitude ?? ""}`,
+        String(item.distance_meters ?? 0),
+        item.notes || "-",
+        item.device_info || "-",
+      ];
+    });
+    const csvString = [headers, ...rows]
+      .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
+      .join("\n");
+    localStorage.setItem(PERMANENT_CSV_ARCHIVE_KEY, csvString);
+  } catch {
+    // Abaikan error storage
+  }
+}
 
 function loadCustomCompanyLogo(): string | null {
   if (typeof window === "undefined") return null;
@@ -671,7 +814,7 @@ function saveLateRecordsStore(
   }
 }
 
-function broadcastLiveSync(detail: {
+interface LiveSyncPayload {
   posterCleared?: boolean;
   companyLogo?: string | null;
   weeklySchedules?: Record<string, WeeklyScheduleMap>;
@@ -680,13 +823,19 @@ function broadcastLiveSync(detail: {
   qrNotifByEmp?: Record<string, string>;
   pinMap?: Record<string, string>;
   employees?: Employee[];
+  entries?: TimeEntry[];
+  deletedEntryUuids?: string[];
+  cooldownHours?: number;
+  lateToleranceMinutes?: number;
   lateLogState?: {
     month_key: string;
     records: LateRecordItem[];
     deletedUuids: string[];
   };
   triggerRefresh?: boolean;
-}) {
+}
+
+function broadcastLiveSync(detail: LiveSyncPayload) {
   if (typeof window === "undefined") return;
   try {
     window.dispatchEvent(new CustomEvent(LIVE_SYNC_EVENT, { detail }));
@@ -1240,13 +1389,15 @@ function getEffectiveShiftStartMinutes(
 
 function calcLateDetail(
   punchedIso: string,
-  shiftStart = "07.00"
+  shiftStart = "07.00",
+  toleranceMinutes = DEFAULT_LATE_TOLERANCE_MINUTES
 ): {
   rawDiffMinutes: number;
   lateMinutes: number;
   isLate: boolean;
   statusNote: string;
 } {
+  const safeTolerance = Math.max(0, Math.round(Number(toleranceMinutes) || 0));
   const shiftMin = getEffectiveShiftStartMinutes(punchedIso, shiftStart);
   if (shiftMin === null) {
     return {
@@ -1258,7 +1409,7 @@ function calcLateDetail(
   }
   const actualMin = getWibMinutesOfDay(punchedIso);
   const diff = Math.max(0, actualMin - shiftMin);
-  if (diff > LATE_GRACE_MINUTES) {
+  if (diff > safeTolerance) {
     return {
       rawDiffMinutes: diff,
       lateMinutes: diff,
@@ -1269,7 +1420,7 @@ function calcLateDetail(
             ? "23.00 (P/M Malam)"
             : "07.00 (P/M Pagi)"
           : shiftStart
-      } (batas toleransi 5 menit terlewati)`,
+      } (batas toleransi ${safeTolerance} menit terlewati)`,
     };
   }
   if (diff > 0) {
@@ -1277,7 +1428,7 @@ function calcLateDetail(
       rawDiffMinutes: diff,
       lateMinutes: 0,
       isLate: false,
-      statusNote: `Tepat waktu (selisih ${diff} menit, masih dalam toleransi 1 menit)`,
+      statusNote: `Tepat waktu (selisih ${diff} menit, masih dalam toleransi ${safeTolerance} menit)`,
     };
   }
   return {
@@ -1480,6 +1631,7 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
   posterCleared: boolean;
   checkedAtLabel: string;
   manualLocks?: Record<string, WeeklyScheduleMap>;
+  deletedUuids?: string[];
 }): {
   employees: Employee[];
   entries: TimeEntry[];
@@ -1489,24 +1641,27 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
   const findings: string[] = [];
   let matchedCount = 0;
 
+  const delSet = new Set(params.deletedUuids || loadDeletedEntryUuids());
   const weeklyMap = loadWeeklySchedulesMap();
   const qrMap = loadQrPerEmpMap();
   const pinMap = loadPinMap();
-  const normalizedRawEntries: TimeEntry[] = params.entries.map((rawItem) => {
-    const uuid =
-      String(rawItem.client_uuid || "").trim() ||
-      `guard-${rawItem.id || Math.random().toString(36).slice(2, 9)}`;
-    const parsedMs = new Date(rawItem.punched_at).getTime();
-    const validIso = isNaN(parsedMs)
-      ? new Date().toISOString()
-      : new Date(parsedMs).toISOString();
-    return {
-      ...rawItem,
-      client_uuid: uuid,
-      punched_at: validIso,
-      entry_type: normalizeEntryType(rawItem.entry_type),
-    };
-  });
+  const normalizedRawEntries: TimeEntry[] = params.entries
+    .filter((rawItem) => !delSet.has(String(rawItem.client_uuid || "").trim()))
+    .map((rawItem) => {
+      const uuid =
+        String(rawItem.client_uuid || "").trim() ||
+        `guard-${rawItem.id || Math.random().toString(36).slice(2, 9)}`;
+      const parsedMs = new Date(rawItem.punched_at).getTime();
+      const validIso = isNaN(parsedMs)
+        ? new Date().toISOString()
+        : new Date(parsedMs).toISOString();
+      return {
+        ...rawItem,
+        client_uuid: uuid,
+        punched_at: validIso,
+        entry_type: normalizeEntryType(rawItem.entry_type),
+      };
+    });
 
   const cleanEntries = deduplicateAttendanceEntries(normalizedRawEntries);
   const cleanedAnomalies = Math.max(
@@ -1569,7 +1724,7 @@ function reconcileScheduleAndAttendanceWithGeminiGuard(params: {
   const staffOnly = normalizedEmployees.filter((e) => e.role === "STAFF");
   if (findings.length === 0) {
     findings.push(
-      `Seluruh data absensi, kunci kode P/M anti-ganda, catatan keterlambatan bulanan, default radius lock ${LOCKED_DEFAULT_RADIUS}m & jadwal mingguan sinkron realtime tanpa lag.`
+      `Seluruh data absensi permanen, arsip CSV, kunci kode P/M anti-ganda, catatan keterlambatan bulanan, default radius lock ${LOCKED_DEFAULT_RADIUS}m & jadwal mingguan sinkron realtime.`
     );
   }
   findings.push(
@@ -1612,6 +1767,9 @@ function getInitialBoot() {
       pinMap: {} as Record<string, string>,
       lateRecords: [] as LateRecordItem[],
       deletedLateUuids: [] as string[],
+      deletedEntryUuids: [] as string[],
+      cooldownHours: DEFAULT_COOLDOWN_HOURS,
+      lateToleranceMinutes: DEFAULT_LATE_TOLERANCE_MINUTES,
       staffEmpId: 3,
       staffEmpCode: "AP-SCRTY-MPI.22112026.0001",
       queue: [] as TimeEntry[],
@@ -1636,6 +1794,10 @@ function getInitialBoot() {
   const qrNotifByEmp = loadQrNotifMap();
   const pinMap = loadPinMap();
   const lateStore = loadLateRecordsStore(initMonthKey);
+  const deletedEntryUuids = loadDeletedEntryUuids();
+  const deletedSet = new Set(deletedEntryUuids);
+  const cooldownHours = loadCooldownHours();
+  const lateToleranceMinutes = loadLateToleranceMinutes();
   let employees = ensureLockedEmployees(
     DEFAULT_EMPLOYEES,
     weeklyMap,
@@ -1644,7 +1806,9 @@ function getInitialBoot() {
     pinMap
   );
   let locations = DEFAULT_LOCATIONS;
-  let entries: TimeEntry[] = [];
+  let entries: TimeEntry[] = loadPermanentEntries().filter(
+    (e) => !deletedSet.has(e.client_uuid)
+  );
   let isDeviceLockedKaryawan = false;
   let serverMode: ServerMode = "ADMIN";
   let isAuthenticatedPrivileged = false;
@@ -1695,7 +1859,11 @@ function getInitialBoot() {
     const rawQ = localStorage.getItem(QUEUE_KEY);
     if (rawQ) {
       const parsedQ = JSON.parse(rawQ);
-      if (Array.isArray(parsedQ)) queue = parsedQ;
+      if (Array.isArray(parsedQ)) {
+        queue = parsedQ.filter(
+          (q: TimeEntry) => !deletedSet.has(q.client_uuid)
+        );
+      }
     }
 
     const rawC = localStorage.getItem(CACHE_KEY);
@@ -1720,15 +1888,16 @@ function getInitialBoot() {
         }));
       }
       if (Array.isArray(c.entries)) {
-        entries = deduplicateAttendanceEntries(
-          c.entries.map((item: TimeEntry) => ({
+        const cachedClean = c.entries
+          .filter((item: TimeEntry) => !deletedSet.has(item.client_uuid))
+          .map((item: TimeEntry) => ({
             ...item,
             entry_type: normalizeEntryType(item.entry_type),
             client_uuid:
               item.client_uuid ||
               `srv-${item.id || Math.random().toString(36).slice(2)}`,
-          }))
-        );
+          }));
+        entries = deduplicateAttendanceEntries([...cachedClean, ...entries]);
       }
     }
 
@@ -1751,6 +1920,9 @@ function getInitialBoot() {
     pinMap,
     lateRecords: lateStore.records,
     deletedLateUuids: lateStore.deletedUuids,
+    deletedEntryUuids,
+    cooldownHours,
+    lateToleranceMinutes,
     staffEmpId,
     staffEmpCode,
     queue,
@@ -1803,6 +1975,22 @@ export default function AbsensiMultiServerPage() {
   const [locations, setLocations] = useState<LocationItem[]>(boot.locations);
   const [serverEntries, setServerEntries] = useState<TimeEntry[]>(boot.entries);
   const [offlineQueue, setOfflineQueue] = useState<TimeEntry[]>(boot.queue);
+  const [deletedEntryUuids, setDeletedEntryUuids] = useState<string[]>(
+    boot.deletedEntryUuids
+  );
+  const [cooldownHours, setCooldownHours] = useState<number>(
+    boot.cooldownHours
+  );
+  const [cooldownHoursInput, setCooldownHoursInput] = useState<string>(
+    String(boot.cooldownHours)
+  );
+  const [lateToleranceMinutes, setLateToleranceMinutes] = useState<number>(
+    boot.lateToleranceMinutes
+  );
+  const [lateToleranceInput, setLateToleranceInput] = useState<string>(
+    String(boot.lateToleranceMinutes)
+  );
+
   const [staffEmpId, setStaffEmpId] = useState<number>(boot.staffEmpId);
   const [staffEmpCode, setStaffEmpCode] = useState<string>(boot.staffEmpCode);
   const [dbConnected, setDbConnected] = useState<boolean>(true);
@@ -1970,6 +2158,7 @@ export default function AbsensiMultiServerPage() {
   const employeesRef = useRef<Employee[]>(boot.employees);
   const entriesRef = useRef<TimeEntry[]>(boot.entries);
   const queueRef = useRef<TimeEntry[]>(boot.queue);
+  const deletedUuidsRef = useRef<string[]>(boot.deletedEntryUuids);
   const posterRef = useRef<UploadedSchedulePoster | null>(boot.schedulePoster);
   const manualWeeklyLockRef = useRef<Record<string, WeeklyScheduleMap>>({});
   const activeActionRef = useRef<"CLOCK_IN" | "CLOCK_OUT">("CLOCK_IN");
@@ -1993,6 +2182,10 @@ export default function AbsensiMultiServerPage() {
   useEffect(() => {
     queueRef.current = offlineQueue;
   }, [offlineQueue]);
+
+  useEffect(() => {
+    deletedUuidsRef.current = deletedEntryUuids;
+  }, [deletedEntryUuids]);
 
   useEffect(() => {
     posterRef.current = schedulePoster;
@@ -2238,6 +2431,7 @@ export default function AbsensiMultiServerPage() {
           posterCleared: isCleared,
           checkedAtLabel,
           manualLocks: manualWeeklyLockRef.current,
+          deletedUuids: deletedUuidsRef.current,
         });
 
         let finalReport = guarded.report;
@@ -2282,6 +2476,10 @@ export default function AbsensiMultiServerPage() {
           JSON.stringify(guarded.weeklyMap)
         );
         localStorage.setItem(GEMINI_HEALTH_KEY, JSON.stringify(finalReport));
+        persistPermanentEntriesAndCsv(
+          guarded.entries,
+          deletedUuidsRef.current
+        );
 
         try {
           const rawCache = localStorage.getItem(CACHE_KEY);
@@ -2301,7 +2499,7 @@ export default function AbsensiMultiServerPage() {
         if (!opts?.silent) {
           notify(
             "ok",
-            `AI Gemini Kontrol (${finalReport.healthScore}/100 • ${finalReport.statusLabel}): data absen, P/M & jadwal sinkron otomatis.`
+            `AI Gemini Kontrol (${finalReport.healthScore}/100 • ${finalReport.statusLabel}): data absen permanen, CSV, P/M & jadwal sinkron otomatis.`
           );
         }
       } catch {
@@ -2323,6 +2521,26 @@ export default function AbsensiMultiServerPage() {
       if (data.officeQr) {
         setOfficeQrCode(String(data.officeQr));
         localStorage.setItem(QR_CODE_KEY, String(data.officeQr));
+      }
+
+      if (
+        data.cooldownHours !== undefined &&
+        !isNaN(Number(data.cooldownHours))
+      ) {
+        const nextCooldown = Math.max(0, Number(data.cooldownHours));
+        setCooldownHours(nextCooldown);
+        setCooldownHoursInput(String(nextCooldown));
+        saveCooldownHours(nextCooldown);
+      }
+
+      if (
+        data.lateToleranceMinutes !== undefined &&
+        !isNaN(Number(data.lateToleranceMinutes))
+      ) {
+        const nextTol = Math.max(0, Math.round(Number(data.lateToleranceMinutes)));
+        setLateToleranceMinutes(nextTol);
+        setLateToleranceInput(String(nextTol));
+        saveLateToleranceMinutes(nextTol);
       }
 
       if (data.companyLogo !== undefined) {
@@ -2368,6 +2586,21 @@ export default function AbsensiMultiServerPage() {
           }
         );
       }
+
+      const mergedDeletedUuids = Array.from(
+        new Set([
+          ...deletedUuidsRef.current,
+          ...loadDeletedEntryUuids(),
+          ...(Array.isArray(data.deletedEntryUuids)
+            ? data.deletedEntryUuids.map(String)
+            : []),
+        ])
+      );
+      if (mergedDeletedUuids.length !== deletedUuidsRef.current.length) {
+        setDeletedEntryUuids(mergedDeletedUuids);
+        saveDeletedEntryUuids(mergedDeletedUuids);
+      }
+      const deletedSet = new Set(mergedDeletedUuids);
 
       const clearedFlag =
         Boolean(data.clearSchedulePoster) ||
@@ -2574,41 +2807,51 @@ export default function AbsensiMultiServerPage() {
         );
 
         setServerEntries((prevEntries) => {
-          const nextEntries: TimeEntry[] =
-            rawEntries.length > 0
-              ? deduplicateAttendanceEntries(
-                  rawEntries.map((item) => {
-                    const prevE = prevEntries.find(
-                      (pe) => pe.client_uuid === item.client_uuid
-                    );
-                    const entryType = normalizeEntryType(item.entry_type);
-                    const uuid =
-                      item.client_uuid ||
-                      `srv-${item.id || Math.random().toString(36).slice(2)}`;
-                    const devInfo = item.device_info || prevE?.device_info || "";
-                    return {
-                      ...item,
-                      entry_type: entryType,
-                      selfie_data: item.selfie_data || prevE?.selfie_data || null,
-                      device_info: devInfo,
-                      auth_seal:
-                        item.auth_seal ||
-                        prevE?.auth_seal ||
-                        buildPhotoAuthSeal({
-                          uuid,
-                          empCode: item.emp_code || prevE?.emp_code || "EMP",
-                          entryType,
-                          punchedAt: item.punched_at,
-                          lat: item.latitude ?? prevE?.latitude,
-                          lng: item.longitude ?? prevE?.longitude,
-                          deviceSummary: devInfo,
-                        }),
-                      client_uuid: uuid,
-                    };
-                  })
-                )
-              : deduplicateAttendanceEntries(prevEntries);
+          const permanentSaved = loadPermanentEntries().filter(
+            (pe) => !deletedSet.has(pe.client_uuid)
+          );
+          const preservedLocal = [...prevEntries, ...permanentSaved].filter(
+            (pe) => !deletedSet.has(pe.client_uuid)
+          );
 
+          const mappedServerEntries: TimeEntry[] = rawEntries
+            .filter((item) => !deletedSet.has(String(item.client_uuid || "").trim()))
+            .map((item) => {
+              const prevE = preservedLocal.find(
+                (pe) => pe.client_uuid === item.client_uuid
+              );
+              const entryType = normalizeEntryType(item.entry_type);
+              const uuid =
+                item.client_uuid ||
+                `srv-${item.id || Math.random().toString(36).slice(2)}`;
+              const devInfo = item.device_info || prevE?.device_info || "";
+              return {
+                ...item,
+                entry_type: entryType,
+                selfie_data: item.selfie_data || prevE?.selfie_data || null,
+                device_info: devInfo,
+                auth_seal:
+                  item.auth_seal ||
+                  prevE?.auth_seal ||
+                  buildPhotoAuthSeal({
+                    uuid,
+                    empCode: item.emp_code || prevE?.emp_code || "EMP",
+                    entryType,
+                    punchedAt: item.punched_at,
+                    lat: item.latitude ?? prevE?.latitude,
+                    lng: item.longitude ?? prevE?.longitude,
+                    deviceSummary: devInfo,
+                  }),
+                client_uuid: uuid,
+              };
+            });
+
+          const nextEntries = deduplicateAttendanceEntries([
+            ...mappedServerEntries,
+            ...preservedLocal,
+          ]);
+
+          persistPermanentEntriesAndCsv(nextEntries, mergedDeletedUuids);
           localStorage.setItem(
             CACHE_KEY,
             JSON.stringify({
@@ -2773,6 +3016,83 @@ export default function AbsensiMultiServerPage() {
     } finally {
       setIsUploadingLogo(false);
     }
+  };
+
+  const saveAdminAttendanceRules = async () => {
+    if (!isAdminServer) {
+      notify(
+        "err",
+        "Akses ditolak: hanya Admin yang dapat mengatur waktu jeda & toleransi keterlambatan."
+      );
+      return;
+    }
+
+    const parsedCooldown = Number(String(cooldownHoursInput).replace(",", "."));
+    const parsedTolerance = Number(String(lateToleranceInput).replace(",", "."));
+
+    if (isNaN(parsedCooldown) || parsedCooldown < 0 || parsedCooldown > 72) {
+      notify("err", "Masukkan waktu jeda yang valid (0 s/d 72 jam).");
+      return;
+    }
+
+    if (
+      isNaN(parsedTolerance) ||
+      parsedTolerance < 0 ||
+      parsedTolerance > 240
+    ) {
+      notify(
+        "err",
+        "Masukkan waktu toleransi keterlambatan yang valid (0 s/d 240 menit)."
+      );
+      return;
+    }
+
+    const cleanCooldown = Math.round(parsedCooldown * 100) / 100;
+    const cleanTolerance = Math.round(parsedTolerance);
+
+    setCooldownHours(cleanCooldown);
+    setCooldownHoursInput(String(cleanCooldown));
+    saveCooldownHours(cleanCooldown);
+
+    setLateToleranceMinutes(cleanTolerance);
+    setLateToleranceInput(String(cleanTolerance));
+    saveLateToleranceMinutes(cleanTolerance);
+
+    broadcastLiveSync({
+      cooldownHours: cleanCooldown,
+      lateToleranceMinutes: cleanTolerance,
+      triggerRefresh: true,
+    });
+
+    if (navigator.onLine) {
+      try {
+        const res = await fetch("/api/absen", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "SAVE_SYSTEM_RULES",
+            payload: {
+              cooldownHours: cleanCooldown,
+              lateToleranceMinutes: cleanTolerance,
+            },
+          }),
+          cache: "no-store",
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.ok) {
+            applyServerState(data);
+          }
+        }
+      } catch {
+        // Tetap tersimpan permanen secara lokal & realtime lintas tab
+      }
+    }
+
+    notify(
+      "ok",
+      `Pengaturan Admin disimpan realtime: Waktu Jeda ${cleanCooldown} jam • Toleransi Keterlambatan ${cleanTolerance} menit.`
+    );
   };
 
   const setEmployeeQrModeByAdmin = async (
@@ -3068,25 +3388,49 @@ export default function AbsensiMultiServerPage() {
       }
     };
 
-    type LiveSyncDetail = {
-      posterCleared?: boolean;
-      companyLogo?: string | null;
-      weeklySchedules?: Record<string, WeeklyScheduleMap>;
-      scheduleUpdatedAt?: Record<string, number>;
-      qrPerEmp?: Record<string, boolean>;
-      qrNotifByEmp?: Record<string, string>;
-      pinMap?: Record<string, string>;
-      employees?: Employee[];
-      lateLogState?: {
-        month_key: string;
-        records: LateRecordItem[];
-        deletedUuids: string[];
-      };
-      triggerRefresh?: boolean;
-    };
-
-    const handleRealtimePayload = (detail?: LiveSyncDetail) => {
+    const handleRealtimePayload = (detail?: LiveSyncPayload) => {
       if (!detail) return;
+      if (detail.cooldownHours !== undefined) {
+        const nextCd = Math.max(0, Number(detail.cooldownHours));
+        setCooldownHours(nextCd);
+        setCooldownHoursInput(String(nextCd));
+        saveCooldownHours(nextCd);
+      }
+      if (detail.lateToleranceMinutes !== undefined) {
+        const nextTol = Math.max(0, Math.round(Number(detail.lateToleranceMinutes)));
+        setLateToleranceMinutes(nextTol);
+        setLateToleranceInput(String(nextTol));
+        saveLateToleranceMinutes(nextTol);
+      }
+      if (Array.isArray(detail.deletedEntryUuids) && detail.deletedEntryUuids.length > 0) {
+        const mergedDel = Array.from(
+          new Set([...deletedUuidsRef.current, ...detail.deletedEntryUuids])
+        );
+        const delSet = new Set(mergedDel);
+        setDeletedEntryUuids(mergedDel);
+        saveDeletedEntryUuids(mergedDel);
+        setServerEntries((prev) => {
+          const filtered = prev.filter((x) => !delSet.has(x.client_uuid));
+          persistPermanentEntriesAndCsv(filtered, mergedDel);
+          return filtered;
+        });
+        setOfflineQueue((prev) => {
+          const filtered = prev.filter((x) => !delSet.has(x.client_uuid));
+          localStorage.setItem(QUEUE_KEY, JSON.stringify(filtered));
+          return filtered;
+        });
+      }
+      if (Array.isArray(detail.entries) && detail.entries.length > 0) {
+        const delSet = new Set(deletedUuidsRef.current);
+        setServerEntries((prev) => {
+          const merged = deduplicateAttendanceEntries([
+            ...detail.entries!.filter((x) => !delSet.has(x.client_uuid)),
+            ...prev.filter((x) => !delSet.has(x.client_uuid)),
+          ]);
+          persistPermanentEntriesAndCsv(merged, deletedUuidsRef.current);
+          return merged;
+        });
+      }
       if (detail.companyLogo !== undefined) {
         setCustomCompanyLogo(detail.companyLogo);
         if (detail.companyLogo) {
@@ -3159,7 +3503,7 @@ export default function AbsensiMultiServerPage() {
     };
 
     const onLiveSyncEvent = (ev: Event) => {
-      handleRealtimePayload((ev as CustomEvent<LiveSyncDetail>).detail);
+      handleRealtimePayload((ev as CustomEvent<LiveSyncPayload>).detail);
     };
 
     let bc: BroadcastChannel | null = null;
@@ -3167,7 +3511,7 @@ export default function AbsensiMultiServerPage() {
       if ("BroadcastChannel" in window) {
         bc = new BroadcastChannel(REALTIME_CHANNEL_NAME);
         bc.onmessage = (msgEv) => {
-          handleRealtimePayload(msgEv.data as LiveSyncDetail);
+          handleRealtimePayload(msgEv.data as LiveSyncPayload);
         };
       }
     } catch {
@@ -3175,6 +3519,39 @@ export default function AbsensiMultiServerPage() {
     }
 
     const onStorageSync = (ev: StorageEvent) => {
+      if (ev.key === COOLDOWN_HOURS_KEY) {
+        const nextCd = loadCooldownHours();
+        setCooldownHours(nextCd);
+        setCooldownHoursInput(String(nextCd));
+      }
+      if (ev.key === LATE_TOLERANCE_KEY) {
+        const nextTol = loadLateToleranceMinutes();
+        setLateToleranceMinutes(nextTol);
+        setLateToleranceInput(String(nextTol));
+      }
+      if (ev.key === DELETED_ENTRIES_KEY) {
+        const nextDel = loadDeletedEntryUuids();
+        const delSet = new Set(nextDel);
+        setDeletedEntryUuids(nextDel);
+        setServerEntries((prev) =>
+          prev.filter((x) => !delSet.has(x.client_uuid))
+        );
+        setOfflineQueue((prev) =>
+          prev.filter((x) => !delSet.has(x.client_uuid))
+        );
+      }
+      if (ev.key === PERMANENT_ENTRIES_KEY) {
+        const delSet = new Set(loadDeletedEntryUuids());
+        const perm = loadPermanentEntries().filter(
+          (x) => !delSet.has(x.client_uuid)
+        );
+        setServerEntries((prev) =>
+          deduplicateAttendanceEntries([
+            ...perm,
+            ...prev.filter((x) => !delSet.has(x.client_uuid)),
+          ])
+        );
+      }
       if (ev.key === COMPANY_LOGO_KEY) {
         setCustomCompanyLogo(loadCustomCompanyLogo());
       }
@@ -3216,7 +3593,14 @@ export default function AbsensiMultiServerPage() {
             );
           }
           if (Array.isArray(c?.entries)) {
-            setServerEntries(deduplicateAttendanceEntries(c.entries));
+            const delSet = new Set(loadDeletedEntryUuids());
+            setServerEntries(
+              deduplicateAttendanceEntries(
+                c.entries.filter(
+                  (x: TimeEntry) => !delSet.has(x.client_uuid)
+                )
+              )
+            );
           }
         } catch {
           // Abaikan
@@ -3225,7 +3609,12 @@ export default function AbsensiMultiServerPage() {
       if (ev.key === QUEUE_KEY && ev.newValue) {
         try {
           const q = JSON.parse(ev.newValue);
-          if (Array.isArray(q)) setOfflineQueue(q);
+          const delSet = new Set(loadDeletedEntryUuids());
+          if (Array.isArray(q)) {
+            setOfflineQueue(
+              q.filter((x: TimeEntry) => !delSet.has(x.client_uuid))
+            );
+          }
         } catch {
           // Abaikan
         }
@@ -3561,10 +3950,16 @@ export default function AbsensiMultiServerPage() {
   }, [geofence, gpsStatusText, targetLocation]);
 
   const allEntries = useMemo(() => {
-    const seen = new Set(serverEntries.map((e) => e.client_uuid));
-    const pending = offlineQueue.filter((q) => !seen.has(q.client_uuid));
-    return deduplicateAttendanceEntries([...pending, ...serverEntries]);
-  }, [serverEntries, offlineQueue]);
+    const delSet = new Set(deletedEntryUuids);
+    const validServer = serverEntries.filter(
+      (e) => !delSet.has(e.client_uuid)
+    );
+    const seen = new Set(validServer.map((e) => e.client_uuid));
+    const pending = offlineQueue.filter(
+      (q) => !delSet.has(q.client_uuid) && !seen.has(q.client_uuid)
+    );
+    return deduplicateAttendanceEntries([...pending, ...validServer]);
+  }, [serverEntries, offlineQueue, deletedEntryUuids]);
 
   useEffect(() => {
     const deletedSet = new Set(deletedLateUuids);
@@ -3583,7 +3978,11 @@ export default function AbsensiMultiServerPage() {
             e.emp_code.toUpperCase() === item.emp_code.toUpperCase())
       );
       const shift = getEmployeeShiftForIso(emp, item.punched_at);
-      const detail = calcLateDetail(item.punched_at, shift.startTime);
+      const detail = calcLateDetail(
+        item.punched_at,
+        shift.startTime,
+        lateToleranceMinutes
+      );
       if (!detail.isLate) continue;
 
       derivedFromEntries.push({
@@ -3641,7 +4040,13 @@ export default function AbsensiMultiServerPage() {
       saveLateRecordsStore(currentMonthKey, nextList, deletedLateUuids);
       return nextList;
     });
-  }, [allEntries, employees, currentMonthKey, deletedLateUuids]);
+  }, [
+    allEntries,
+    employees,
+    currentMonthKey,
+    deletedLateUuids,
+    lateToleranceMinutes,
+  ]);
 
   useEffect(() => {
     const todayIns = allEntries
@@ -3668,7 +4073,11 @@ export default function AbsensiMultiServerPage() {
             e.emp_code.toUpperCase() === item.emp_code.toUpperCase())
       );
       const shift = getEmployeeShiftForIso(emp, item.punched_at);
-      const detail = calcLateDetail(item.punched_at, shift.startTime);
+      const detail = calcLateDetail(
+        item.punched_at,
+        shift.startTime,
+        lateToleranceMinutes
+      );
       if (detail.isLate) {
         setShownLateUuids((prev) => [...prev, item.client_uuid]);
         setActiveLateBanner({
@@ -3685,7 +4094,7 @@ export default function AbsensiMultiServerPage() {
         break;
       }
     }
-  }, [allEntries, todayStr, employees, shownLateUuids]);
+  }, [allEntries, todayStr, employees, shownLateUuids, lateToleranceMinutes]);
 
   const startEditLateRecord = (item: LateRecordItem) => {
     if (!isAdminServer) {
@@ -3825,7 +4234,11 @@ export default function AbsensiMultiServerPage() {
           if (!isNaN(ms) && ms < earliestMs) earliestMs = ms;
           arrivalMinutesSum += getWibMinutesOfDay(item.punched_at);
           const shift = getEmployeeShiftForIso(emp, item.punched_at);
-          const detail = calcLateDetail(item.punched_at, shift.startTime);
+          const detail = calcLateDetail(
+            item.punched_at,
+            shift.startTime,
+            lateToleranceMinutes
+          );
           if (detail.isLate) {
             lateCount += 1;
             totalLateMinutes += detail.lateMinutes;
@@ -3877,7 +4290,7 @@ export default function AbsensiMultiServerPage() {
         }
         return a.emp.full_name.localeCompare(b.emp.full_name);
       });
-  }, [staffList, allEntries, minuteBucketMs, todayStr]);
+  }, [staffList, allEntries, minuteBucketMs, todayStr, lateToleranceMinutes]);
 
   const mostDiligentEmployee = useMemo<EmployeeMonthlyMetric | null>(() => {
     if (monthlyScoresRanking.length === 0) return null;
@@ -3939,19 +4352,21 @@ export default function AbsensiMultiServerPage() {
     const hasClockOutToday = mineToday.some((e) => e.entry_type === "CLOCK_OUT");
 
     const last = mineAll[0] || null;
-    if (!last) {
+    const cooldownMs = Math.max(0, cooldownHours) * 60 * 60 * 1000;
+
+    if (!last || cooldownMs <= 0) {
       return {
         hasClockInToday,
         hasClockOutToday,
         inCooldown: false,
         remainingText: "",
-        lastEntry: null,
+        lastEntry: last,
       };
     }
 
     const diff = minuteBucketMs - new Date(last.punched_at).getTime();
-    if (diff >= 0 && diff < SIX_HOURS_MS) {
-      const remMins = Math.ceil((SIX_HOURS_MS - diff) / 60000);
+    if (diff >= 0 && diff < cooldownMs) {
+      const remMins = Math.ceil((cooldownMs - diff) / 60000);
       const h = Math.floor(remMins / 60);
       const m = remMins % 60;
       return {
@@ -3970,7 +4385,7 @@ export default function AbsensiMultiServerPage() {
       remainingText: "",
       lastEntry: last,
     };
-  }, [activeUser, allEntries, todayStr, minuteBucketMs]);
+  }, [activeUser, allEntries, todayStr, minuteBucketMs, cooldownHours]);
 
   const isActionLocked = (actionType: "CLOCK_IN" | "CLOCK_OUT") => {
     if (actionType === "CLOCK_IN" && attendanceGuard.hasClockInToday) {
@@ -4057,7 +4472,7 @@ export default function AbsensiMultiServerPage() {
         if (!targetEmployeeOverride && attendanceGuard.inCooldown) {
           notify(
             "err",
-            `Harus menunggu 6 jam setelah absen terakhir (sisa ${attendanceGuard.remainingText}).`
+            `Harus menunggu ${cooldownHours} jam setelah absen terakhir (sisa ${attendanceGuard.remainingText}).`
           );
           return;
         }
@@ -4133,7 +4548,11 @@ export default function AbsensiMultiServerPage() {
         const shiftToday = getEmployeeShiftForIso(targetEmp, punchedAtIso);
         const lateInfo =
           entryType === "CLOCK_IN"
-            ? calcLateDetail(punchedAtIso, shiftToday.startTime)
+            ? calcLateDetail(
+                punchedAtIso,
+                shiftToday.startTime,
+                lateToleranceMinutes
+              )
             : { rawDiffMinutes: 0, lateMinutes: 0, isLate: false, statusNote: "" };
 
         const uuid =
@@ -4197,6 +4616,10 @@ export default function AbsensiMultiServerPage() {
         setOfflineQueue(nextQueue);
         setServerEntries(nextEntriesOptimistic);
         localStorage.setItem(QUEUE_KEY, JSON.stringify(nextQueue));
+        persistPermanentEntriesAndCsv(
+          nextEntriesOptimistic,
+          deletedUuidsRef.current
+        );
         try {
           const rawCache = localStorage.getItem(CACHE_KEY);
           const parsedCache = rawCache ? JSON.parse(rawCache) : {};
@@ -4250,6 +4673,7 @@ export default function AbsensiMultiServerPage() {
         }
 
         broadcastLiveSync({
+          entries: [newPunch],
           lateLogState: {
             month_key: getJakartaDateStr(punchedAtIso).slice(0, 7),
             records: updatedLateList,
@@ -4280,7 +4704,9 @@ export default function AbsensiMultiServerPage() {
             );
           }
         } else {
-          speakIndonesian("Terimakasih, Silahkan Pulang, Sampai Rumah Jangan Lupa Bikin Kopi");
+          speakIndonesian(
+            "Terimakasih, Silahkan Pulang, Sampai Rumah Jangan Lupa Bikin Kopi"
+          );
         }
 
         notify(
@@ -4304,6 +4730,8 @@ export default function AbsensiMultiServerPage() {
       allEntries,
       todayStr,
       attendanceGuard,
+      cooldownHours,
+      lateToleranceMinutes,
       qrInput,
       resolveEmployeeFromQrScan,
       officeQrCode,
@@ -4701,7 +5129,10 @@ export default function AbsensiMultiServerPage() {
       if (item.entry_type === "CLOCK_IN") {
         masukEntries.push(item);
         const shift = getEmployeeShiftForIso(emp, item.punched_at);
-        if (calcLateDetail(item.punched_at, shift.startTime).isLate) {
+        if (
+          calcLateDetail(item.punched_at, shift.startTime, lateToleranceMinutes)
+            .isLate
+        ) {
           terlambatEntries.push(item);
         }
       } else if (item.entry_type === "CLOCK_OUT") {
@@ -4717,7 +5148,7 @@ export default function AbsensiMultiServerPage() {
       terlambatEntries,
       keluarEntries,
     };
-  }, [allEntries, todayStr, employees]);
+  }, [allEntries, todayStr, employees, lateToleranceMinutes]);
 
   const activeSummaryList = useMemo(() => {
     if (activeSummaryCategory === "MASUK") return summaryToday.masukEntries;
@@ -4758,7 +5189,11 @@ export default function AbsensiMultiServerPage() {
     const telatMenit = entries.reduce((acc, item) => {
       if (item.entry_type !== "CLOCK_IN") return acc;
       const shift = getEmployeeShiftForIso(selectedEmp, item.punched_at);
-      return acc + calcLateDetail(item.punched_at, shift.startTime).lateMinutes;
+      return (
+        acc +
+        calcLateDetail(item.punched_at, shift.startTime, lateToleranceMinutes)
+          .lateMinutes
+      );
     }, 0);
 
     return {
@@ -4775,6 +5210,7 @@ export default function AbsensiMultiServerPage() {
     minuteBucketMs,
     allEntries,
     todayStr,
+    lateToleranceMinutes,
   ]);
 
   const filteredEntries = separatedEmployeeReport.entries;
@@ -5228,17 +5664,41 @@ export default function AbsensiMultiServerPage() {
       if (!g.inEntry) return acc;
       return (
         acc +
-        calcLateDetail(g.inEntry.punched_at, g.shiftInfo.startTime).lateMinutes
+        calcLateDetail(
+          g.inEntry.punched_at,
+          g.shiftInfo.startTime,
+          lateToleranceMinutes
+        ).lateMinutes
       );
     }, 0);
 
     setInspectionMode(format);
     setInspectionNote(
-      `Inspeksi ${format} [${reportFilter} • ${meta.memberName}]: ${grouped.length} rekap terpisah (${entriesToUse.length} scan) • Total telat (>5 mnt): ${totalLateMins} menit • Data tidak tercampur karyawan lain.`
+      `Inspeksi ${format} [${reportFilter} • ${meta.memberName}]: ${grouped.length} rekap terpisah (${entriesToUse.length} scan) • Total telat (>${lateToleranceMinutes} mnt): ${totalLateMins} menit • Data permanen tersimpan.`
     );
     notify(
       "ok",
       `Inspeksi ${format} ${reportFilter} untuk ${meta.memberName} selesai.`
+    );
+  };
+
+  const downloadPermanentCsvArchive = () => {
+    if (isKaryawanMode) return;
+    persistPermanentEntriesAndCsv(allEntries, deletedEntryUuids);
+    const savedCsv =
+      (typeof window !== "undefined" &&
+        localStorage.getItem(PERMANENT_CSV_ARCHIVE_KEY)) ||
+      "";
+    const blob = new Blob([savedCsv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `ARSIP_PERMANEN_ABSENSI_${todayStr}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    notify(
+      "ok",
+      `Arsip CSV permanen (${allEntries.length} catatan) disimpan & diunduh.`
     );
   };
 
@@ -5268,7 +5728,11 @@ export default function AbsensiMultiServerPage() {
     if (format === "CSV") {
       const csvRows = groupedRows.map((g) => {
         const lateInfo = g.inEntry
-          ? calcLateDetail(g.inEntry.punched_at, g.shiftInfo.startTime)
+          ? calcLateDetail(
+              g.inEntry.punched_at,
+              g.shiftInfo.startTime,
+              lateToleranceMinutes
+            )
           : { lateMinutes: 0, isLate: false, statusNote: "-" };
         return [
           g.dateStr,
@@ -5304,6 +5768,7 @@ export default function AbsensiMultiServerPage() {
           r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")
         )
         .join("\n");
+      persistPermanentEntriesAndCsv(allEntries, deletedEntryUuids);
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -5322,7 +5787,11 @@ export default function AbsensiMultiServerPage() {
     const bodyRowsHtml = groupedRows
       .map((g) => {
         const lateInfo = g.inEntry
-          ? calcLateDetail(g.inEntry.punched_at, g.shiftInfo.startTime)
+          ? calcLateDetail(
+              g.inEntry.punched_at,
+              g.shiftInfo.startTime,
+              lateToleranceMinutes
+            )
           : { lateMinutes: 0, isLate: false, statusNote: "-" };
         const shiftHtml =
           g.shiftInfo.code === "OFF"
@@ -5401,13 +5870,14 @@ export default function AbsensiMultiServerPage() {
       ? new Date(nowMs).toISOString()
       : d.toISOString();
 
-    setServerEntries((prev) =>
-      prev.map((x) =>
-        x.client_uuid === editingUuid
-          ? { ...x, entry_type: editType, punched_at: nextIso, notes: editNotes }
-          : x
-      )
+    const updatedServer = serverEntries.map((x) =>
+      x.client_uuid === editingUuid
+        ? { ...x, entry_type: editType, punched_at: nextIso, notes: editNotes }
+        : x
     );
+    setServerEntries(updatedServer);
+    persistPermanentEntriesAndCsv(updatedServer, deletedEntryUuids);
+
     setOfflineQueue((prev) => {
       const next = prev.map((x) =>
         x.client_uuid === editingUuid
@@ -5416,6 +5886,11 @@ export default function AbsensiMultiServerPage() {
       );
       localStorage.setItem(QUEUE_KEY, JSON.stringify(next));
       return next;
+    });
+
+    broadcastLiveSync({
+      entries: updatedServer.filter((x) => x.client_uuid === editingUuid),
+      triggerRefresh: true,
     });
 
     if (navigator.onLine) {
@@ -5449,6 +5924,12 @@ export default function AbsensiMultiServerPage() {
 
   const removeEntry = async (item: TimeEntry, silent = false) => {
     if (isKaryawanMode) return;
+    const nextDeletedEntries = Array.from(
+      new Set([...deletedEntryUuids, item.client_uuid])
+    );
+    setDeletedEntryUuids(nextDeletedEntries);
+    saveDeletedEntryUuids(nextDeletedEntries);
+
     const nextServer = serverEntries.filter(
       (x) =>
         x.client_uuid !== item.client_uuid && (!item.id || x.id !== item.id)
@@ -5460,25 +5941,29 @@ export default function AbsensiMultiServerPage() {
     setServerEntries(nextServer);
     setOfflineQueue(nextQueue);
     localStorage.setItem(QUEUE_KEY, JSON.stringify(nextQueue));
+    persistPermanentEntriesAndCsv(nextServer, nextDeletedEntries);
 
+    let nextLate = lateRecords;
+    let nextDeletedLate = deletedLateUuids;
     if (item.entry_type === "CLOCK_IN") {
-      const nextDeleted = Array.from(
+      nextDeletedLate = Array.from(
         new Set([...deletedLateUuids, item.client_uuid])
       );
-      const nextLate = lateRecords.filter(
-        (r) => r.client_uuid !== item.client_uuid
-      );
-      setDeletedLateUuids(nextDeleted);
+      nextLate = lateRecords.filter((r) => r.client_uuid !== item.client_uuid);
+      setDeletedLateUuids(nextDeletedLate);
       setLateRecords(nextLate);
-      saveLateRecordsStore(currentMonthKey, nextLate, nextDeleted);
-      broadcastLiveSync({
-        lateLogState: {
-          month_key: currentMonthKey,
-          records: nextLate,
-          deletedUuids: nextDeleted,
-        },
-      });
+      saveLateRecordsStore(currentMonthKey, nextLate, nextDeletedLate);
     }
+
+    broadcastLiveSync({
+      deletedEntryUuids: nextDeletedEntries,
+      lateLogState: {
+        month_key: currentMonthKey,
+        records: nextLate,
+        deletedUuids: nextDeletedLate,
+      },
+      triggerRefresh: true,
+    });
 
     try {
       const rawCache = localStorage.getItem(CACHE_KEY);
@@ -5520,7 +6005,7 @@ export default function AbsensiMultiServerPage() {
         "ok",
         `Data absen ${
           item.full_name || ""
-        } dihapus — status absen anggota tersebut terbuka kembali.`
+        } dihapus — tombol absen karyawan langsung aktif (ON) kembali.`
       );
     }
   };
@@ -5539,6 +6024,12 @@ export default function AbsensiMultiServerPage() {
     if (targets.length === 0) return;
 
     const targetUuids = new Set(targets.map((t) => t.client_uuid));
+    const nextDeletedEntries = Array.from(
+      new Set([...deletedEntryUuids, ...Array.from(targetUuids)])
+    );
+    setDeletedEntryUuids(nextDeletedEntries);
+    saveDeletedEntryUuids(nextDeletedEntries);
+
     const nextServer = serverEntries.filter(
       (x) => !targetUuids.has(x.client_uuid)
     );
@@ -5549,25 +6040,29 @@ export default function AbsensiMultiServerPage() {
     setServerEntries(nextServer);
     setOfflineQueue(nextQueue);
     localStorage.setItem(QUEUE_KEY, JSON.stringify(nextQueue));
+    persistPermanentEntriesAndCsv(nextServer, nextDeletedEntries);
 
+    let nextLate = lateRecords;
+    let nextDeletedLate = deletedLateUuids;
     if (category === "MASUK" || category === "TERLAMBAT") {
-      const nextDeleted = Array.from(
+      nextDeletedLate = Array.from(
         new Set([...deletedLateUuids, ...Array.from(targetUuids)])
       );
-      const nextLate = lateRecords.filter(
-        (r) => !targetUuids.has(r.client_uuid)
-      );
-      setDeletedLateUuids(nextDeleted);
+      nextLate = lateRecords.filter((r) => !targetUuids.has(r.client_uuid));
+      setDeletedLateUuids(nextDeletedLate);
       setLateRecords(nextLate);
-      saveLateRecordsStore(currentMonthKey, nextLate, nextDeleted);
-      broadcastLiveSync({
-        lateLogState: {
-          month_key: currentMonthKey,
-          records: nextLate,
-          deletedUuids: nextDeleted,
-        },
-      });
+      saveLateRecordsStore(currentMonthKey, nextLate, nextDeletedLate);
     }
+
+    broadcastLiveSync({
+      deletedEntryUuids: nextDeletedEntries,
+      lateLogState: {
+        month_key: currentMonthKey,
+        records: nextLate,
+        deletedUuids: nextDeletedLate,
+      },
+      triggerRefresh: true,
+    });
 
     try {
       const rawCache = localStorage.getItem(CACHE_KEY);
@@ -5606,7 +6101,7 @@ export default function AbsensiMultiServerPage() {
 
     notify(
       "ok",
-      `${targets.length} data absen ${category} hari ini berhasil dihapus.`
+      `${targets.length} data absen ${category} hari ini dihapus — tombol absen karyawan aktif kembali.`
     );
   };
 
@@ -6132,8 +6627,8 @@ export default function AbsensiMultiServerPage() {
     return (
       <div className="min-h-screen bg-[#ECEFF4] flex items-center justify-center p-4">
         <form
-          onSubmit={(e) => void handleStaffMemberLogin(e)}
-          className="max-w-sm w-full bg-white rounded-2xl p-5 shadow space-y-3 border border-slate-200"
+          onSubmit={handleStaffMemberLogin}
+          className="max-w-sm w-full bg-white rounded-2xl p-5 shadow space-y-3.5 border border-slate-200"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -6146,12 +6641,17 @@ export default function AbsensiMultiServerPage() {
                 }}
                 className="w-8 h-8 rounded-lg object-contain border border-slate-200 bg-slate-50"
               />
-              <span className="text-xs font-extrabold uppercase text-slate-900">
-                Login Anggota Karyawan
-              </span>
+              <div>
+                <h1 className="text-xs font-extrabold uppercase text-slate-900">
+                  Login Anggota Karyawan
+                </h1>
+                <p className="text-[10px] text-slate-500">
+                  Server Khusus Karyawan • Terpisah Per Akun
+                </p>
+              </div>
             </div>
             <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-[9px] font-extrabold">
-              SERVER KARYAWAN
+              KARYAWAN
             </span>
           </div>
 
@@ -6159,107 +6659,106 @@ export default function AbsensiMultiServerPage() {
             {indonesiaClockWIB}
           </div>
 
+          <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[10px] text-slate-600">
+            <span className="font-bold text-slate-800 block">
+              Sistem Perangkat HP Terdeteksi:
+            </span>
+            <span className="font-mono">{currentHpDevice.summary}</span>
+          </div>
+
           {toast && (
             <div
               className={`px-3 py-2 rounded-lg text-white text-xs font-bold ${
-                toast.type === "ok"
-                  ? "bg-emerald-600"
+                toast.type === "err"
+                  ? "bg-rose-600"
                   : toast.type === "warn"
                   ? "bg-amber-600"
-                  : "bg-rose-600"
+                  : "bg-emerald-600"
               }`}
             >
               {toast.text}
             </div>
           )}
 
-          <p className="text-xs text-slate-500">
-            Masukkan <b>ID Karyawan</b> dan <b>PIN</b> yang dibuat Admin di
-            server utama agar akun &amp; HP rapi dan tidak bentrok.
-          </p>
+          <div className="space-y-2">
+            <label className="block">
+              <span className="text-[10px] font-bold text-slate-600">
+                ID Karyawan atau Nama Lengkap
+              </span>
+              <input
+                type="text"
+                placeholder="Contoh: AP-SCRTY-MPI.22112026.0001"
+                value={staffLoginCode}
+                onChange={(e) => setStaffLoginCode(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
+              />
+            </label>
 
-          <input
-            type="text"
-            placeholder="ID Karyawan (cth: LJ-SCRTY-MPI.22112026.0004)"
-            value={staffLoginCode}
-            onChange={(e) => setStaffLoginCode(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold uppercase"
-          />
-
-          <input
-            type="password"
-            inputMode="numeric"
-            placeholder="PIN Anggota buatan Admin"
-            value={staffLoginPin}
-            onChange={(e) => setStaffLoginPin(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-center tracking-widest"
-          />
-
-          <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[10px] text-slate-600 space-y-0.5">
-            <div className="font-bold text-slate-800">
-              Sistem Perangkat HP Terbaca:
-            </div>
-            <div>{currentHpDevice.summary}</div>
-            <div>
-              Layar: {currentHpDevice.screen_size} • {currentHpDevice.timezone}
-            </div>
+            <label className="block">
+              <span className="text-[10px] font-bold text-slate-600">
+                Kode PIN (Dibuat Admin)
+              </span>
+              <input
+                type="password"
+                inputMode="numeric"
+                placeholder="Masukkan PIN akun Anda"
+                value={staffLoginPin}
+                onChange={(e) => setStaffLoginPin(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-center tracking-widest"
+              />
+            </label>
           </div>
 
           <button
             type="submit"
             disabled={isLoggingInStaff}
-            className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold"
+            className="w-full py-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-extrabold"
           >
-            {isLoggingInStaff
-              ? "Menyinkronkan ke Server Admin..."
-              : "Masuk Ke Akun Anggota"}
+            {isLoggingInStaff ? "Memverifikasi Akun..." : "Masuk ke Akun Saya"}
           </button>
 
           <button
             type="button"
-            onClick={() => void triggerGoogleAppDownloadInstall()}
-            className="w-full py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
+            onClick={triggerGoogleAppDownloadInstall}
+            className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold flex items-center justify-center gap-1.5"
           >
-            {installPromptEvent
-              ? "Download & Instal Aplikasi (Google)"
-              : "Instal Aplikasi di Google / HP"}
+            <span>⬇ Unduh & Instal Aplikasi ke HP (Google PWA)</span>
           </button>
 
           {installGuideOpen && (
-            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[10px] text-emerald-950 space-y-1">
-              <div className="font-extrabold">
-                Cara Menginstal Aplikasi di HP via Google:
-              </div>
-              <div>
-                1. Buka halaman ini di browser <b>Google Chrome</b>.
-              </div>
-              <div>
-                2. Ketuk menu <b>⋮ (titik tiga)</b> di pojok kanan atas lalu
-                pilih <b>Instal aplikasi</b> atau{" "}
-                <b>Tambahkan ke layar utama</b>.
-              </div>
-              <div>
-                3. Ikon aplikasi akan muncul di layar HP dan login memakai ID &amp;
-                PIN yang dibuat Admin.
-              </div>
+            <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-2.5 text-[10px] text-emerald-900 space-y-1">
+              <p className="font-bold">Cara Pasang Aplikasi di HP Android / iOS:</p>
+              <p>
+                1. Buka halaman ini di <b>Google Chrome</b> (Android) atau{" "}
+                <b>Safari</b> (iPhone).
+              </p>
+              <p>
+                2. Ketuk menu titik tiga (⋮) di kanan atas Chrome → pilih{" "}
+                <b>&ldquo;Instal aplikasi&rdquo;</b> atau{" "}
+                <b>&ldquo;Tambahkan ke Layar Utama&rdquo;</b>.
+              </p>
+              <p>
+                3. Ikon aplikasi langsung terpasang di HP untuk login & absen
+                harian.
+              </p>
             </div>
           )}
+
+          <p className="text-[10px] text-slate-400 text-center">
+            Perangkat ini dikunci khusus Karyawan. Setiap anggota wajib login
+            menggunakan ID Karyawan & PIN masing-masing.
+          </p>
         </form>
       </div>
     );
   }
 
-  const qrBannerKey = `${activeUser?.emp_code || ""}__${isQrModeActiveForActiveUser}__${activeUserQrNotification}`;
-  const bannerRemainingSec = activeLateBanner
-    ? Math.max(1, Math.ceil((activeLateBanner.expiresAtMs - nowMs) / 1000))
-    : 0;
-
   return (
-    <div className="min-h-screen bg-[#ECEFF4] text-slate-900 p-2.5 sm:p-4">
-      <div className="max-w-md mx-auto space-y-3.5">
+    <div className="min-h-screen bg-[#ECEFF4] text-slate-800 pb-20">
+      <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-4 space-y-3.5">
         {toast && (
           <div
-            className={`px-4 py-2.5 rounded-xl text-white text-xs font-bold shadow ${
+            className={`fixed top-3 right-3 z-50 px-3.5 py-2 rounded-lg shadow-lg text-xs font-bold text-white ${
               toast.type === "ok"
                 ? "bg-emerald-600"
                 : toast.type === "warn"
@@ -6271,63 +6770,55 @@ export default function AbsensiMultiServerPage() {
           </div>
         )}
 
-        <header className="bg-[#0B1220] text-white rounded-2xl p-3.5 shadow space-y-2.5">
-          <div className="flex items-start justify-between gap-2">
+        {/* HEADER UTAMA */}
+        <header className="bg-white rounded-xl p-3.5 shadow-sm border border-slate-200/80 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={APP_LOGO_SRC}
-                alt="Logo Absensi"
+                src={customCompanyLogo || APP_LOGO_SRC}
+                alt="Logo Aplikasi Absensi"
                 onError={(e) => {
                   e.currentTarget.style.display = "none";
                 }}
-                className="w-9 h-9 rounded-xl object-contain bg-white/10 p-1 shrink-0"
+                className="w-10 h-10 rounded-xl object-contain border border-slate-200 bg-slate-50 shrink-0"
               />
               <div>
-                <h1 className="text-sm font-extrabold tracking-wide uppercase">
-                  APLIKASI ABSENSI QR &amp; GPS
-                </h1>
-                <p className="text-[11px] text-slate-300 mt-0.5">
-                  {activeUser?.full_name} ({activeUser?.emp_code}) •{" "}
-                  {isKaryawanMode ? "KARYAWAN" : serverMode}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <h1 className="text-sm sm:text-base font-extrabold text-slate-900">
+                    Absensi Karyawan
+                  </h1>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
+                      isKaryawanMode
+                        ? "bg-sky-100 text-sky-800"
+                        : isManagerServer
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-indigo-100 text-indigo-800"
+                    }`}
+                  >
+                    {isKaryawanMode ? "SERVER KARYAWAN" : `SERVER ${serverMode}`}
+                  </span>
+                </div>
+                <p className="text-[11px] font-mono text-emerald-700">
+                  {indonesiaClockWIB}
                 </p>
               </div>
             </div>
-            <div className="flex flex-col items-end gap-1.5 shrink-0">
-              <span
-                className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0 whitespace-nowrap ${
-                  isAdminServer
-                    ? "bg-indigo-500 text-white"
-                    : isManagerServer
-                    ? "bg-amber-500 text-slate-950"
-                    : "bg-sky-600 text-white"
-                }`}
-              >
-                {isAdminServer
-                  ? "SERVER ADMIN • FULL"
-                  : isManagerServer
-                  ? "SERVER MANAGER • FULL"
-                  : "SERVER KARYAWAN • MODE TERBATAS"}
-              </span>
 
+            <div className="flex items-center gap-1.5 flex-wrap">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={customCompanyLogo || murindaLogoSrc}
-                alt="Logo Murinda"
+                alt="Logo Perusahaan"
                 onError={() => {
-                  if (customCompanyLogo) {
-                    setCustomCompanyLogo(null);
-                    return;
-                  }
                   if (murindaLogoSrc === MURINDA_EMBEDDED_LOGO_SRC) {
                     setMurindaLogoSrc(MURINDA_PNG_SRC);
                   } else if (murindaLogoSrc === MURINDA_PNG_SRC) {
                     setMurindaLogoSrc(MURINDA_PNG_FALLBACK_SRC);
-                  } else {
-                    setMurindaLogoSrc(MURINDA_EMBEDDED_LOGO_SRC);
                   }
                 }}
-                className="h-9 w-28 rounded-md object-contain border border-white/20 bg-[#061B44]"
+                className="h-7 sm:h-8 w-auto object-contain rounded border border-slate-200 bg-white px-1 py-0.5"
               />
 
               {isAdminServer && (
@@ -6336,352 +6827,370 @@ export default function AbsensiMultiServerPage() {
                     ref={logoInputRef}
                     type="file"
                     accept="image/png,image/jpeg,image/jpg,image/webp,image/*"
-                    onChange={(e) => void handleCompanyLogoFile(e)}
+                    onChange={handleCompanyLogoFile}
                     className="hidden"
                   />
                   <button
                     type="button"
                     disabled={isUploadingLogo}
                     onClick={() => logoInputRef.current?.click()}
-                    className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-[9px] font-bold whitespace-nowrap"
+                    title="Khusus Admin: Unggah logo perusahaan (PNG / JPG)"
+                    className="px-2 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold disabled:opacity-50"
                   >
-                    {isUploadingLogo ? "Menyimpan..." : "Ganti Logo"}
+                    {isUploadingLogo ? "..." : "Ganti Logo"}
                   </button>
                   {customCompanyLogo && (
                     <button
                       type="button"
                       disabled={isUploadingLogo}
-                      onClick={() => void handleDeleteCompanyLogo()}
-                      className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-[9px] font-bold whitespace-nowrap"
+                      onClick={handleDeleteCompanyLogo}
+                      title="Khusus Admin: Hapus logo kustom"
+                      className="px-2 py-1 rounded-md bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold disabled:opacity-50"
                     >
-                      Hapus
+                      Hapus Logo
                     </button>
                   )}
                 </div>
               )}
+
+              <span
+                className={`px-2 py-1 rounded-md text-[10px] font-bold ${
+                  isOnline
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-amber-50 text-amber-700"
+                }`}
+              >
+                {isOnline ? "● Online" : "● Offline"}
+              </span>
+
+              {!isKaryawanMode && (
+                <span
+                  className={`px-2 py-1 rounded-md text-[10px] font-bold ${
+                    dbConnected
+                      ? "bg-indigo-50 text-indigo-700"
+                      : "bg-rose-50 text-rose-700"
+                  }`}
+                >
+                  {dbConnected ? "DB Terhubung" : "DB Offline"}
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={triggerGoogleAppDownloadInstall}
+                className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold"
+              >
+                ⬇ Unduh App HP
+              </button>
+
+              <button
+                type="button"
+                onClick={() => refreshServer(false)}
+                disabled={isSyncing}
+                className="px-2.5 py-1 rounded-md bg-slate-900 text-white text-[10px] font-bold disabled:opacity-50"
+              >
+                {isSyncing ? "..." : "↻ Sync"}
+              </button>
+
+              {isKaryawanMode && (
+                <button
+                  type="button"
+                  onClick={handleStaffMemberLogout}
+                  className="px-2 py-1 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold"
+                >
+                  Ganti Akun
+                </button>
+              )}
             </div>
           </div>
 
-          <div className="text-[11px] font-mono text-emerald-300 bg-white/5 px-2.5 py-1.5 rounded-lg">
-            {indonesiaClockWIB}
-          </div>
-
-          {isKaryawanMode && (
-            <div className="text-[10px] text-sky-200 bg-white/5 px-2.5 py-1 rounded-lg truncate">
-              Device HP: {currentHpDevice.summary}
+          {installGuideOpen && (
+            <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-[10px] text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <b>Unduh Aplikasi ke HP:</b> Buka di <b>Google Chrome</b> → ketuk
+                menu <b>⋮</b> → pilih <b>Instal aplikasi / Tambahkan ke Layar
+                Utama</b>.
+              </span>
+              <button
+                type="button"
+                onClick={() => setInstallGuideOpen(false)}
+                className="px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 font-bold"
+              >
+                Tutup
+              </button>
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className={`px-2.5 py-1 rounded-md text-white text-[10px] font-extrabold uppercase whitespace-nowrap ${
-                dbConnected ? "bg-emerald-600" : "bg-amber-600"
-              }`}
-            >
-              {isOnline
-                ? dbConnected
-                  ? "DB NEON AKTIF"
-                  : "MODE LOKAL"
-                : "OFFLINE"}{" "}
-              • ANTREAN: {offlineQueue.length}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                void refreshServer(false);
-                void runGeminiServerGuardAndSync({
-                  silent: true,
-                  syncToBackend: true,
-                });
-                requestCurrentGps();
-              }}
-              disabled={isSyncing || isGeminiRunning}
-              className="w-28 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold text-center whitespace-nowrap shrink-0"
-            >
-              {isSyncing ? "Menyinkron..." : "Refresh Server"}
-            </button>
-
-            {isKaryawanMode && (
-              <button
-                type="button"
-                onClick={handleStaffMemberLogout}
-                className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-[10px] font-bold whitespace-nowrap shrink-0"
-              >
-                Keluar Akun
-              </button>
-            )}
-
-            {!isKaryawanMode && (
-              <>
+          {/* BAR AKSES & IDENTITAS AKUN AKTIF */}
+          {!isKaryawanMode ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
-                    const nextMode: ServerMode = isAdminServer
-                      ? "MANAGER"
-                      : "ADMIN";
                     localStorage.removeItem(AUTH_SERVER_KEY);
                     setIsPrivilegedAuthed(false);
-                    setPinEntry("");
-                    setServerMode(nextMode);
+                    setServerMode("ADMIN");
                   }}
-                  className="px-2.5 py-1 rounded-md bg-amber-500 text-slate-950 text-[10px] font-extrabold whitespace-nowrap shrink-0"
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
+                    serverMode === "ADMIN"
+                      ? "bg-indigo-600 text-white"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
                 >
-                  {isAdminServer ? "Server Manager" : "Server Admin"}
+                  Server Admin
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    localStorage.removeItem(AUTH_SERVER_KEY);
+                    setIsPrivilegedAuthed(false);
+                    setServerMode("MANAGER");
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
+                    serverMode === "MANAGER"
+                      ? "bg-amber-600 text-white"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  Server Manager
                 </button>
                 <button
                   type="button"
                   onClick={lockDeviceToKaryawan}
-                  className="px-2.5 py-1 rounded-md bg-sky-600 text-white text-[10px] font-bold whitespace-nowrap shrink-0"
+                  className="px-2.5 py-1 rounded-md bg-sky-100 text-sky-800 text-[11px] font-bold"
                 >
-                  Mode HP Karyawan
+                  Kunci Link Karyawan
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    localStorage.removeItem(AUTH_SERVER_KEY);
-                    setIsPrivilegedAuthed(false);
-                    setPinEntry("");
-                  }}
-                  className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-[10px] font-bold whitespace-nowrap shrink-0"
-                >
-                  Keluar
-                </button>
-              </>
-            )}
-          </div>
-        </header>
-
-        {activeLateBanner && (
-          <div className="p-3.5 rounded-2xl bg-rose-600 text-white shadow-lg border-2 border-rose-200 space-y-1 transition-all">
-            <div className="flex items-center justify-between gap-2 text-[10px] font-extrabold uppercase tracking-wider text-rose-100">
-              <span>
-                NOTIFIKASI KETERLAMBATAN (&gt; 5 MENIT) • SHIFT{" "}
-                {activeLateBanner.shiftLabel}
-              </span>
-              <span className="px-2 py-0.5 rounded bg-rose-900/70 text-white font-mono">
-                Kembali {bannerRemainingSec}d
+              </div>
+              <span className="text-[11px] font-semibold text-slate-500">
+                Akun: <b className="text-slate-800">{activeUser?.full_name}</b>
               </span>
             </div>
-            <div className="text-base sm:text-lg font-black leading-tight">
-              {activeLateBanner.employeeName} — Terlambat{" "}
-              {activeLateBanner.lateMinutes} Menit (Scan{" "}
-              {activeLateBanner.punchedTime} WIB)
-            </div>
-            <div className="text-[11px] text-rose-100">
-              {activeLateBanner.statusNote}
-            </div>
-            <div className="pt-0.5 flex items-center justify-between">
-              <span className="text-[10px] text-rose-100">
-                Otomatis kembali ke dasbor absensi QR &amp; GPS dalam{" "}
-                {bannerRemainingSec} detik...
-              </span>
-              <button
-                type="button"
-                onClick={() => setActiveLateBanner(null)}
-                className="text-[10px] font-bold underline text-white"
-              >
-                Kembali Sekarang
-              </button>
-            </div>
-          </div>
-        )}
-
-        <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-emerald-600 border border-slate-200/80 shadow-sm space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs font-extrabold text-slate-800">
-              1. Absen Masuk &amp; Keluar Satu Klik Foto Selfie (QR Cadangan Error)
-            </h2>
-            <span className="text-[10px] font-bold text-slate-500 shrink-0">
-              Shift: {activeUserTodayShift.code} (
-              {activeUserTodayShift.rangeLabel})
-            </span>
-          </div>
-
-          <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[10px] text-slate-600 space-y-1">
-            <div>
-              Klik <b>Absen Masuk</b> atau <b>Absen Keluar</b> untuk foto selfie
-              langsung (otomatis terkirim tanpa tombol kirim terpisah).
-              Toleransi keterlambatan: <b>5 menit</b>.
-            </div>
-            <div className="flex items-center justify-between pt-0.5 border-t border-slate-200/80">
-              <span className="font-bold text-slate-800">
-                Status Mode QR Karyawan:
-              </span>
+          ) : (
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="space-y-0.5">
+                <span className="text-slate-600 block">
+                  Akun Login:{" "}
+                  <b className="text-slate-900">{activeUser?.full_name}</b> (
+                  <span className="font-mono">{activeUser?.emp_code}</span>) •
+                  Jadwal Hari Ini:{" "}
+                  <b className="text-indigo-700">
+                    ({activeUserTodayShift.code}){" "}
+                    {activeUserTodayShift.rangeLabel}
+                  </b>
+                </span>
+                <span className="text-[10px] font-mono text-slate-500 block">
+                  Perangkat HP: {currentHpDevice.summary}
+                </span>
+              </div>
               <span
-                className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
+                className={`px-2 py-0.5 rounded font-bold text-[10px] ${
                   isQrModeActiveForActiveUser
-                    ? "bg-emerald-100 text-emerald-800"
-                    : "bg-rose-100 text-rose-800"
+                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    : "bg-slate-100 text-slate-600 border border-slate-200"
                 }`}
               >
-                {isQrModeActiveForActiveUser ? "AKTIF" : "NONAKTIF"}
+                Mode QR: {isQrModeActiveForActiveUser ? "AKTIF" : "NONAKTIF"}
               </span>
             </div>
-            {!isQrModeActiveForActiveUser && (
-              <div className="text-[9.5px] text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1 font-semibold">
-                Pemberitahuan: Mode QR Code sedang NONAKTIF. Jika terjadi error
-                pada absen foto selfie, izin dulu ke Admin agar mode QR Code
-                diaktifkan.
-              </div>
-            )}
-          </div>
+          )}
+        </header>
 
-          {(attendanceGuard.hasClockInToday ||
-            attendanceGuard.hasClockOutToday ||
-            attendanceGuard.inCooldown) && (
-            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[10px] text-amber-900 space-y-0.5">
-              {attendanceGuard.hasClockInToday && (
-                <div>
-                  • Sudah absen <b>MASUK</b> hari ini.
-                </div>
-              )}
-              {attendanceGuard.hasClockOutToday && (
-                <div>
-                  • Sudah absen <b>KELUAR</b> hari ini.
-                </div>
-              )}
-              {attendanceGuard.inCooldown && (
-                <div>
-                  • Menunggu jeda 6 jam sejak absen terakhir (sisa{" "}
-                  <b>{attendanceGuard.remainingText}</b>).
-                </div>
-              )}
+        {/* NOTIFIKASI AKTIVASI / NONAKTIF MODE QR DARI ADMIN KE KARYAWAN */}
+        {isKaryawanMode &&
+          activeUserQrNotification &&
+          dismissedQrBannerKey !== activeUserQrNotification && (
+            <div
+              className={`rounded-xl p-3 shadow-sm border flex items-start justify-between gap-2 ${
+                isQrModeActiveForActiveUser
+                  ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                  : "bg-amber-50 border-amber-300 text-amber-900"
+              }`}
+            >
+              <div className="text-[11px] leading-snug">
+                <span className="font-extrabold uppercase block">
+                  {isQrModeActiveForActiveUser
+                    ? "Pemberitahuan Admin: Absen QR Code AKTIF"
+                    : "Pemberitahuan Admin: Absen QR Code NONAKTIF"}
+                </span>
+                <span>{activeUserQrNotification}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDismissedQrBannerKey(activeUserQrNotification)}
+                className="px-2 py-1 rounded bg-white/80 text-[10px] font-bold border border-slate-300 shrink-0"
+              >
+                Tutup
+              </button>
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-2">
+        {/* BANNER PERINGATAN KETERLAMBATAN OTOMATIS HILANG 5 DETIK */}
+        {activeLateBanner && (
+          <div className="rounded-xl bg-rose-600 text-white p-3.5 shadow-md border border-rose-700 flex items-start justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-2 py-0.5 rounded bg-white text-rose-700 text-[10px] font-extrabold uppercase">
+                  Terlambat {activeLateBanner.lateMinutes} Menit
+                </span>
+                <span className="text-xs font-extrabold">
+                  {activeLateBanner.employeeName} ({activeLateBanner.empCode})
+                </span>
+              </div>
+              <p className="text-[11px] text-rose-100">
+                Scan Masuk: <b>{activeLateBanner.punchedTime} WIB</b> • Jadwal
+                Shift: <b>{activeLateBanner.shiftLabel}</b>
+              </p>
+              <p className="text-[10px] text-rose-200">
+                {activeLateBanner.statusNote} • Notifikasi menutup otomatis
+                dalam 5 detik.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveLateBanner(null)}
+              className="px-2.5 py-1 rounded bg-rose-800 hover:bg-rose-900 text-white text-[10px] font-bold shrink-0"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
+
+        {/* 1. ABSEN MASUK & ABSEN KELUAR (FOTO SELFIE 1-KLIK + QR CADANGAN SAAT ERROR) */}
+        <section className="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+              1. Absen Masuk & Absen Keluar
+            </h2>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={requestCurrentGps}
+                className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold"
+              >
+                Perbarui GPS
+              </button>
+            </div>
+          </div>
+
+          {/* KARTU JADWAL MINGGUAN HARI INI & SEMINGGU UNTUK KARYAWAN */}
+          {isKaryawanMode && (
+            <div className="rounded-xl bg-indigo-50/70 border border-indigo-200 p-3 space-y-2">
+              <div className="flex items-center justify-between flex-wrap gap-1">
+                <span className="text-[10px] font-extrabold uppercase text-indigo-900">
+                  Jadwal Keberangkatan Anda (Realtime Admin)
+                </span>
+                <span className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">
+                  Hari Ini ({getJakartaDayKey(syncedIsoNow)}):{" "}
+                  {activeUserTodayShift.code} •{" "}
+                  {activeUserTodayShift.rangeLabel}
+                </span>
+              </div>
+              <div className="grid grid-cols-7 gap-1 text-center">
+                {DAYS_OF_WEEK.map((day) => {
+                  const code = activeUserWeeklySchedule[day] || "P";
+                  const preset = SHIFT_PRESETS[code] || SHIFT_PRESETS.P;
+                  const isToday = getJakartaDayKey(syncedIsoNow) === day;
+                  return (
+                    <div
+                      key={day}
+                      className={`rounded-lg p-1.5 border ${
+                        isToday
+                          ? "ring-2 ring-indigo-500 bg-white border-indigo-400"
+                          : "bg-white/90 border-slate-200"
+                      }`}
+                    >
+                      <span className="block text-[9px] font-bold text-slate-500">
+                        {day.slice(0, 3)}
+                      </span>
+                      <span
+                        className={`mt-0.5 inline-block px-1.5 py-0.5 rounded text-[10px] font-extrabold ${preset.badgeClass}`}
+                      >
+                        {code}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TOMBOL UTAMA 1-KLIK LANGSUNG FOTO SELFIE & ABSEN OTOMATIS */}
+          <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               disabled={isActionLocked("CLOCK_IN")}
-              onClick={() => void openSelfieCamera("CLOCK_IN")}
-              className={`py-2.5 rounded-xl text-xs font-extrabold shadow-sm ${
-                isActionLocked("CLOCK_IN")
-                  ? "bg-slate-200 text-slate-400 cursor-not-allowed"
-                  : "bg-emerald-600 hover:bg-emerald-700 text-white"
-              }`}
+              onClick={() => openSelfieCamera("CLOCK_IN")}
+              className="py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold text-xs sm:text-sm shadow-sm flex flex-col items-center justify-center gap-0.5"
             >
-              {attendanceGuard.hasClockInToday
-                ? "Sudah Absen Masuk"
-                : "Absen Masuk (1-Klik Selfie)"}
+              <span>
+                {attendanceGuard.hasClockInToday
+                  ? "✓ Sudah Absen Masuk"
+                  : "📷 Absen Masuk"}
+              </span>
+              {!attendanceGuard.hasClockInToday && (
+                <span className="text-[9px] font-semibold text-emerald-100">
+                  Klik → Foto Selfie Langsung
+                </span>
+              )}
             </button>
             <button
               type="button"
               disabled={isActionLocked("CLOCK_OUT")}
-              onClick={() => void openSelfieCamera("CLOCK_OUT")}
-              className={`py-2.5 rounded-xl text-xs font-extrabold shadow-sm ${
-                isActionLocked("CLOCK_OUT")
-                  ? "bg-slate-200 text-slate-400 cursor-not-allowed"
-                  : "bg-rose-600 hover:bg-rose-700 text-white"
-              }`}
+              onClick={() => openSelfieCamera("CLOCK_OUT")}
+              className="py-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold text-xs sm:text-sm shadow-sm flex flex-col items-center justify-center gap-0.5"
             >
-              {attendanceGuard.hasClockOutToday
-                ? "Sudah Absen Keluar"
-                : "Absen Keluar (1-Klik Selfie)"}
+              <span>
+                {attendanceGuard.hasClockOutToday
+                  ? "✓ Sudah Absen Keluar"
+                  : "📷 Absen Keluar"}
+              </span>
+              {!attendanceGuard.hasClockOutToday && (
+                <span className="text-[9px] font-semibold text-rose-100">
+                  Klik → Foto Selfie Langsung
+                </span>
+              )}
             </button>
           </div>
 
-          <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-extrabold text-amber-950">
-                QR Code Absen Masuk / Keluar (Saat Error Foto Selfie)
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
-                  isQrModeActiveForActiveUser
-                    ? "bg-emerald-100 text-emerald-800"
-                    : "bg-rose-100 text-rose-800"
-                }`}
-              >
-                {isQrModeActiveForActiveUser ? "QR AKTIF" : "QR NONAKTIF"}
-              </span>
+          {attendanceGuard.inCooldown && (
+            <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800 font-semibold">
+              Menunggu jeda {cooldownHours} jam sejak absen terakhir (sisa{" "}
+              <b>{attendanceGuard.remainingText}</b>).
             </div>
+          )}
 
-            {selfieErrorOccurred && selfieErrorMessage && (
-              <div className="p-2 rounded-lg bg-rose-100 border border-rose-300 text-[10px] font-bold text-rose-900">
-                {selfieErrorMessage}
-              </div>
-            )}
-
-            {isQrModeActiveForActiveUser ? (
-              <>
-                <div className="flex gap-1.5">
-                  <input
-                    type="text"
-                    placeholder={`Scan / ketik kode QR (${officeQrCode} atau QR anggota)`}
-                    value={qrInput}
-                    onChange={(e) => setQrInput(e.target.value)}
-                    className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs uppercase"
-                  />
-                  {!qrCameraOn ? (
-                    <button
-                      type="button"
-                      onClick={() => void startScannerCamera(selectedAction)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0"
-                    >
-                      Scan QR
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={stopQrCam}
-                      className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold shrink-0"
-                    >
-                      Tutup
-                    </button>
-                  )}
-                </div>
-
-                {qrCameraOn && (
-                  <video
-                    ref={qrVideoRef}
-                    playsInline
-                    muted
-                    className="w-full h-40 object-cover rounded-xl bg-black"
-                  />
-                )}
-
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    disabled={isActionLocked("CLOCK_IN")}
-                    onClick={() => handleQrFallbackSubmit("CLOCK_IN")}
-                    className="py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-[11px] font-extrabold"
-                  >
-                    Masuk via QR (Error Selfie)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isActionLocked("CLOCK_OUT")}
-                    onClick={() => handleQrFallbackSubmit("CLOCK_OUT")}
-                    className="py-2 rounded-lg bg-rose-700 hover:bg-rose-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-[11px] font-extrabold"
-                  >
-                    Keluar via QR (Error Selfie)
-                  </button>
-                </div>
-              </>
-            ) : (
-              <div className="text-[10px] text-amber-900 font-semibold">
-                Scan QR &amp; tombol absen QR dikunci karena Admin mengatur mode
-                QR Anda <b>NONAKTIF</b>. Hubungi Admin untuk mengaktifkan jika
-                kamera selfie mengalami error.
-              </div>
-            )}
+          {/* STATUS GPS & LOKASI */}
+          <div
+            className={`px-3 py-2 rounded-lg text-[11px] font-semibold ${
+              !geofence
+                ? "bg-slate-100 text-slate-600"
+                : geofence.inside
+                ? "bg-emerald-50 text-emerald-700"
+                : "bg-rose-50 text-rose-700"
+            }`}
+          >
+            {geofenceLabel}
           </div>
 
-          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <div className="flex items-center justify-between">
+          {/* PANEL KAMERA SELFIE 1-KLIK */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-[11px] font-bold text-slate-700">
-                Kamera Selfie 1-Klik ({faceText})
+                Verifikasi Foto Selfie ({selectedAction === "CLOCK_OUT" ? "KELUAR" : "MASUK"})
               </span>
-              {selfieCameraOn && (
-                <button
-                  type="button"
-                  onClick={stopSelfieCam}
-                  className="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-700 text-[10px] font-bold"
-                >
-                  Batal Kamera
-                </button>
-              )}
+              <span
+                className={`text-[10px] font-bold ${
+                  faceStatus === "no_face"
+                    ? "text-rose-600"
+                    : faceStatus === "detected"
+                    ? "text-emerald-700"
+                    : "text-slate-500"
+                }`}
+              >
+                {faceText}
+              </span>
             </div>
 
             {selfieCameraOn && (
@@ -6690,74 +7199,170 @@ export default function AbsensiMultiServerPage() {
                   ref={selfieVideoRef}
                   playsInline
                   muted
-                  style={{ transform: "scaleX(-1)" }}
-                  className="w-full h-56 object-cover rounded-xl bg-black border-2 border-blue-500"
+                  className="w-full max-h-56 object-cover rounded-lg bg-black scale-x-[-1]"
                 />
-                <button
-                  type="button"
-                  onClick={() => void takeSelfiePhoto()}
-                  className={`w-full py-2.5 rounded-xl text-white text-xs font-extrabold shadow ${
-                    selectedAction === "CLOCK_OUT"
-                      ? "bg-rose-600 hover:bg-rose-700"
-                      : "bg-emerald-600 hover:bg-emerald-700"
-                  }`}
-                >
-                  Ambil Foto Selfie &amp; Langsung Absen{" "}
-                  {selectedAction === "CLOCK_OUT" ? "KELUAR" : "MASUK"}
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={takeSelfiePhoto}
+                    className={`flex-1 py-2.5 rounded-lg text-white text-xs font-extrabold shadow ${
+                      selectedAction === "CLOCK_OUT"
+                        ? "bg-rose-600 hover:bg-rose-700"
+                        : "bg-emerald-600 hover:bg-emerald-700"
+                    }`}
+                  >
+                    📸 Ambil Foto & Kirim Absen{" "}
+                    {selectedAction === "CLOCK_OUT" ? "KELUAR" : "MASUK"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={stopSelfieCam}
+                    className="px-3 py-2 rounded-lg bg-slate-200 text-slate-700 text-xs font-bold"
+                  >
+                    Batal
+                  </button>
+                </div>
               </div>
             )}
 
-            {capturedSelfie && (
-              <div className="flex items-center gap-2.5 pt-1">
+            {capturedSelfie && !selfieCameraOn && (
+              <div className="flex items-center gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={capturedSelfie}
                   alt="Selfie Terverifikasi"
-                  className="w-16 h-16 rounded-xl object-cover border border-emerald-400"
+                  className="w-16 h-16 rounded-lg object-cover border border-emerald-400"
                 />
-                <div className="text-[10px] text-emerald-700 font-bold">
-                  Foto selfie terverifikasi TimeMark WIB, Koordinat GPS &amp;
-                  Perangkat HP.
+                <div className="text-[11px] text-emerald-700 font-bold">
+                  ✓ Foto selfie + TimeMark lokasi berhasil diproses.
                 </div>
               </div>
             )}
+
             <canvas ref={selfieCanvasRef} className="hidden" />
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[10px] text-slate-600 pt-1">
-            <span>{geofenceLabel}</span>
-            <button
-              type="button"
-              onClick={requestCurrentGps}
-              className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 font-bold text-slate-700 shrink-0"
-            >
-              Cek GPS
-            </button>
+          {/* PANEL ABSEN QR CODE (KHUSUS SAAT TERJADI ERROR FOTO SELFIE & AKTIF DARI ADMIN) */}
+          <div
+            className={`rounded-xl border p-3 space-y-2 ${
+              selfieErrorOccurred
+                ? "border-amber-400 bg-amber-50/70"
+                : "border-slate-200 bg-white"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <span className="text-[11px] font-extrabold text-slate-800 block">
+                  Absen QR Code (Cadangan Saat Error Foto Selfie)
+                </span>
+                <span className="text-[10px] text-slate-500">
+                  {isKaryawanMode
+                    ? isQrModeActiveForActiveUser
+                      ? "Status QR Anda: AKTIF oleh Admin (siap dipakai jika foto selfie error)."
+                      : "Status QR Anda: NONAKTIF (izin dulu ke Admin agar diaktifkan saat error selfie)."
+                    : "Admin dapat langsung scan QR anggota/kantor secara realtime."}
+                </span>
+              </div>
+              {isKaryawanMode && (
+                <span
+                  className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
+                    isQrModeActiveForActiveUser
+                      ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                      : "bg-rose-100 text-rose-800 border border-rose-300"
+                  }`}
+                >
+                  {isQrModeActiveForActiveUser ? "QR AKTIF" : "QR NONAKTIF"}
+                </span>
+              )}
+            </div>
+
+            {selfieErrorOccurred && selfieErrorMessage && (
+              <div className="px-2.5 py-1.5 rounded-lg bg-rose-100 border border-rose-300 text-[10px] font-bold text-rose-800">
+                {selfieErrorMessage}
+              </div>
+            )}
+
+            {isKaryawanMode && !isQrModeActiveForActiveUser ? (
+              <div className="rounded-lg bg-slate-100 border border-slate-200 px-3 py-2 text-[10px] text-slate-600">
+                Tombol scan QR terkunci karena mode QR Code untuk akun{" "}
+                <b>{activeUser?.full_name}</b> sedang <b>NONAKTIF</b>. Hubungi
+                Admin untuk mengaktifkan mode QR jika kamera selfie HP Anda
+                sedang error.
+              </div>
+            ) : (
+              <>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={qrInput}
+                    onChange={(e) => setQrInput(e.target.value)}
+                    placeholder={`Scan / ketik kode QR (${officeQrCode})`}
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      qrCameraOn ? stopQrCam() : startScannerCamera(selectedAction)
+                    }
+                    className="px-3 py-2 rounded-lg bg-slate-800 text-white text-xs font-bold shrink-0"
+                  >
+                    {qrCameraOn ? "Tutup Cam" : "Scan QR"}
+                  </button>
+                </div>
+
+                {qrCameraOn && (
+                  <video
+                    ref={qrVideoRef}
+                    playsInline
+                    muted
+                    className="w-full max-h-44 object-cover rounded-lg bg-black"
+                  />
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isActionLocked("CLOCK_IN")}
+                    onClick={() => handleQrFallbackSubmit("CLOCK_IN")}
+                    className="py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 disabled:opacity-40 text-emerald-800 border border-emerald-300 text-[11px] font-extrabold"
+                  >
+                    Masuk via QR
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isActionLocked("CLOCK_OUT")}
+                    onClick={() => handleQrFallbackSubmit("CLOCK_OUT")}
+                    className="py-2 rounded-lg bg-rose-50 hover:bg-rose-100 disabled:opacity-40 text-rose-800 border border-rose-300 text-[11px] font-extrabold"
+                  >
+                    Keluar via QR
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
           {myRecentEntries.length > 0 && (
             <div className="pt-2 border-t border-slate-100 space-y-1">
-              <div className="text-[10px] font-bold text-slate-500">
-                Riwayat Absen Anda ({activeUser?.full_name}):
-              </div>
-              {myRecentEntries.map((m) => (
+              <p className="text-[10px] font-bold uppercase text-slate-400">
+                Riwayat Terakhir ({activeUser?.full_name})
+              </p>
+              {myRecentEntries.map((item) => (
                 <div
-                  key={m.client_uuid}
-                  className="flex items-center justify-between text-[10px] bg-slate-50 px-2.5 py-1 rounded-lg"
+                  key={item.client_uuid}
+                  className="flex items-center justify-between text-[11px] bg-slate-50 px-2.5 py-1.5 rounded-lg"
                 >
                   <span
-                    className={`font-extrabold ${
-                      m.entry_type === "CLOCK_OUT"
+                    className={`font-bold ${
+                      item.entry_type === "CLOCK_OUT"
                         ? "text-rose-700"
                         : "text-emerald-700"
                     }`}
                   >
-                    {m.entry_type === "CLOCK_OUT" ? "KELUAR" : "MASUK"}
+                    {item.entry_type === "CLOCK_OUT" ? "KELUAR" : "MASUK"} •{" "}
+                    {getJakartaDateStr(item.punched_at)}
                   </span>
                   <span className="font-mono text-slate-600">
-                    {getJakartaDateStr(m.punched_at)} •{" "}
-                    {formatTimeWIB(m.punched_at)} WIB
+                    {formatTimeWIB(item.punched_at)} WIB
                   </span>
                 </div>
               ))}
@@ -6765,1643 +7370,1986 @@ export default function AbsensiMultiServerPage() {
           )}
         </section>
 
-        {!isKaryawanMode && (
-          <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-rose-600 border border-slate-200/80 shadow-sm space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="text-xs font-extrabold text-slate-800">
-                  Catatan Keterlambatan Bulanan ({currentMonthLabel})
-                </h2>
-                <p className="text-[10px] text-slate-500">
-                  Nama, ID &amp; jam keterlambatan (&gt; 5 menit) • Auto-reset
-                  setiap pergantian bulan.
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 text-[9px] font-extrabold">
-                  {lateRecords.length} CATATAN
+        {/* 2. PENILAIAN KARYAWAN BULANAN (DI BAWAH ABSEN MASUK & KELUAR) */}
+        <section className="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80 space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                2. Penilaian Disiplin Karyawan (30 Hari / 1 Bulan)
+              </h2>
+              <p className="text-[10px] text-slate-500">
+                Ranking otomatis dari rekap waktu scan masuk karyawan (skor
+                0–100 & total menit keterlambatan)
+              </p>
+            </div>
+            <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-extrabold">
+              Evaluasi 1 Bulan Berjalan
+            </span>
+          </div>
+
+          {/* KARTU SOROTAN: PALING RAJIN VS PALING MALAS */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-extrabold uppercase text-emerald-800">
+                  🏆 Karyawan Paling Rajin
                 </span>
-                {isAdminServer && lateRecords.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={resetMonthlyLateRecordsByAdmin}
-                    className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[9px] font-bold"
-                  >
-                    Reset Bulan
-                  </button>
+                {mostDiligentEmployee && (
+                  <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-extrabold">
+                    Skor {mostDiligentEmployee.score}/100
+                  </span>
                 )}
               </div>
+              {mostDiligentEmployee ? (
+                <>
+                  <p className="text-xs font-extrabold text-slate-900">
+                    {mostDiligentEmployee.emp.full_name}
+                  </p>
+                  <p className="text-[10px] font-mono text-slate-600">
+                    {mostDiligentEmployee.emp.emp_code}
+                  </p>
+                  <p className="text-[10px] text-emerald-800 font-semibold">
+                    Hadir {mostDiligentEmployee.clockInCount}x • Tepat Waktu{" "}
+                    {mostDiligentEmployee.onTimeCount}x • Total Telat{" "}
+                    {mostDiligentEmployee.totalLateMinutes} mnt • Rata-rata Scan{" "}
+                    {mostDiligentEmployee.avgArrivalWib}
+                  </p>
+                </>
+              ) : (
+                <p className="text-[10px] text-slate-500">
+                  Belum ada data absensi.
+                </p>
+              )}
             </div>
 
-            {lateRecords.length === 0 ? (
-              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-[10px] text-emerald-800 font-bold text-center">
-                Belum ada anggota yang terlambat pada bulan {currentMonthLabel}.
+            <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-extrabold uppercase text-rose-800">
+                  ⚠️ Paling Sering Terlambat (Malas)
+                </span>
+                {mostLazyEmployee && (
+                  <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold">
+                    Skor {mostLazyEmployee.score}/100
+                  </span>
+                )}
               </div>
-            ) : (
-              <div className="space-y-1.5 max-h-60 overflow-y-auto">
-                {lateRecords.map((rec) => (
-                  <div
-                    key={rec.id}
-                    className="p-2.5 rounded-xl bg-rose-50/70 border border-rose-200 space-y-1.5 text-[10px]"
-                  >
-                    {editingLateId === rec.id && isAdminServer ? (
-                      <div className="space-y-1.5 bg-white p-2 rounded-lg border border-rose-300">
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <input
-                            type="text"
-                            value={editLateName}
-                            onChange={(e) => setEditLateName(e.target.value)}
-                            placeholder="Nama Anggota"
-                            className="rounded border border-slate-300 px-2 py-1 text-[10px] font-bold"
-                          />
-                          <input
-                            type="text"
-                            value={editLateCode}
-                            onChange={(e) => setEditLateCode(e.target.value)}
-                            placeholder="ID Karyawan"
-                            className="rounded border border-slate-300 px-2 py-1 text-[10px] uppercase"
-                          />
-                        </div>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <input
-                            type="text"
-                            value={editLateTimeWib}
-                            onChange={(e) => setEditLateTimeWib(e.target.value)}
-                            placeholder="Jam Scan WIB"
-                            className="rounded border border-slate-300 px-2 py-1 text-[10px] font-mono"
-                          />
-                          <input
-                            type="number"
-                            min={0}
-                            value={editLateMinutes}
-                            onChange={(e) => setEditLateMinutes(e.target.value)}
-                            placeholder="Menit Telat"
-                            className="rounded border border-slate-300 px-2 py-1 text-[10px] font-bold"
-                          />
-                        </div>
-                        <div className="flex justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setEditingLateId(null)}
-                            className="px-2 py-1 rounded bg-slate-200 text-slate-700 font-bold"
+              {mostLazyEmployee ? (
+                <>
+                  <p className="text-xs font-extrabold text-slate-900">
+                    {mostLazyEmployee.emp.full_name}
+                  </p>
+                  <p className="text-[10px] font-mono text-slate-600">
+                    {mostLazyEmployee.emp.emp_code}
+                  </p>
+                  <p className="text-[10px] text-rose-800 font-semibold">
+                    Telat {mostLazyEmployee.lateCount}x (Total{" "}
+                    {mostLazyEmployee.totalLateMinutes} mnt) • Hadir{" "}
+                    {mostLazyEmployee.clockInCount}x • Rata-rata Scan{" "}
+                    {mostLazyEmployee.avgArrivalWib}
+                  </p>
+                </>
+              ) : (
+                <p className="text-[10px] text-slate-500">
+                  Belum ada data absensi.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* TABEL RANKING PENILAIAN PER KARYAWAN */}
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-[11px] border-collapse">
+              <thead>
+                <tr className="bg-slate-900 text-white text-left">
+                  <th className="py-2 px-2.5">Rank</th>
+                  <th className="py-2 px-2.5">Nama Karyawan</th>
+                  <th className="py-2 px-2.5 text-center">Hadir</th>
+                  <th className="py-2 px-2.5 text-center">Telat</th>
+                  <th className="py-2 px-2.5 text-center">Rata Scan</th>
+                  <th className="py-2 px-2.5 text-center">Skor 1 Bln</th>
+                  <th className="py-2 px-2.5 text-right">Predikat</th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthlyScoresRanking.map((m, idx) => {
+                  const isTop =
+                    mostDiligentEmployee?.emp.emp_code === m.emp.emp_code;
+                  const isBottom =
+                    mostLazyEmployee?.emp.emp_code === m.emp.emp_code &&
+                    m.totalLateMinutes > 0;
+                  return (
+                    <tr
+                      key={m.emp.emp_code}
+                      className="border-t border-slate-200 hover:bg-slate-50"
+                    >
+                      <td className="py-2 px-2.5 font-extrabold text-slate-700">
+                        #{idx + 1}
+                      </td>
+                      <td className="py-2 px-2.5">
+                        <span className="font-bold text-slate-900 block">
+                          {m.emp.full_name}
+                        </span>
+                        <span className="text-[9px] font-mono text-slate-500">
+                          {m.emp.emp_code}
+                        </span>
+                      </td>
+                      <td className="py-2 px-2.5 text-center font-semibold">
+                        {m.clockInCount}x
+                      </td>
+                      <td className="py-2 px-2.5 text-center font-bold text-rose-700">
+                        {m.totalLateMinutes}m ({m.lateCount}x)
+                      </td>
+                      <td className="py-2 px-2.5 text-center font-mono text-slate-700">
+                        {m.avgArrivalWib}
+                      </td>
+                      <td className="py-2 px-2.5 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded font-extrabold text-[10px] ${
+                            m.score >= 85
+                              ? "bg-emerald-100 text-emerald-800"
+                              : m.score >= 70
+                              ? "bg-amber-100 text-amber-800"
+                              : "bg-rose-100 text-rose-800"
+                          }`}
+                        >
+                          {m.score}
+                        </span>
+                      </td>
+                      <td className="py-2 px-2.5 text-right">
+                        {isTop ? (
+                          <span className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold">
+                            PALING RAJIN
+                          </span>
+                        ) : isBottom ? (
+                          <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold">
+                            PALING MALAS
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[9px] font-bold">
+                            NORMAL
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* FITUR KHUSUS ADMIN & MANAGER */}
+        {!isKaryawanMode && (
+          <>
+            {/* 3. RINGKASAN HARI INI (BISA DIKLIK UNTUK MELIHAT NAMA KARYAWAN) */}
+            <section className="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80 space-y-2.5">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                  3. Ringkasan Hari Ini ({todayStr})
+                </h2>
+                <span className="text-[10px] text-slate-500">
+                  Klik kotak Masuk / Terlambat / Keluar untuk lihat detail nama
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5 text-center">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveSummaryCategory((prev) =>
+                      prev === "MASUK" ? "NONE" : "MASUK"
+                    )
+                  }
+                  className={`rounded-xl p-3 transition border text-center ${
+                    activeSummaryCategory === "MASUK"
+                      ? "bg-emerald-100 border-emerald-500 ring-2 ring-emerald-400"
+                      : "bg-emerald-50 border-emerald-200 hover:bg-emerald-100/70"
+                  }`}
+                >
+                  <p className="text-2xl font-black text-emerald-700">
+                    {summaryToday.masuk}
+                  </p>
+                  <p className="text-[11px] font-bold text-emerald-900">
+                    Masuk ▾
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveSummaryCategory((prev) =>
+                      prev === "TERLAMBAT" ? "NONE" : "TERLAMBAT"
+                    )
+                  }
+                  className={`rounded-xl p-3 transition border text-center ${
+                    activeSummaryCategory === "TERLAMBAT"
+                      ? "bg-amber-100 border-amber-500 ring-2 ring-amber-400"
+                      : "bg-amber-50 border-amber-200 hover:bg-amber-100/70"
+                  }`}
+                >
+                  <p className="text-2xl font-black text-amber-700">
+                    {summaryToday.terlambat}
+                  </p>
+                  <p className="text-[11px] font-bold text-amber-900">
+                    Terlambat (&gt;{lateToleranceMinutes}m) ▾
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveSummaryCategory((prev) =>
+                      prev === "KELUAR" ? "NONE" : "KELUAR"
+                    )
+                  }
+                  className={`rounded-xl p-3 transition border text-center ${
+                    activeSummaryCategory === "KELUAR"
+                      ? "bg-rose-100 border-rose-500 ring-2 ring-rose-400"
+                      : "bg-rose-50 border-rose-200 hover:bg-rose-100/70"
+                  }`}
+                >
+                  <p className="text-2xl font-black text-rose-700">
+                    {summaryToday.keluar}
+                  </p>
+                  <p className="text-[11px] font-bold text-rose-900">
+                    Keluar ▾
+                  </p>
+                </button>
+              </div>
+
+              {/* PANEL DETAIL DAFTAR KARYAWAN SAAT KATEGORI DIKLIK */}
+              {activeSummaryCategory !== "NONE" && (
+                <div className="rounded-xl border border-slate-300 bg-slate-50 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-extrabold uppercase text-slate-800">
+                      Daftar Karyawan {activeSummaryCategory} Hari Ini (
+                      {activeSummaryList.length} orang)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {activeSummaryList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void removeSummaryCategoryEntries(
+                              activeSummaryCategory
+                            )
+                          }
+                          className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold"
+                        >
+                          Hapus Semua {activeSummaryCategory}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setActiveSummaryCategory("NONE")}
+                        className="px-2 py-1 rounded bg-slate-200 text-slate-700 text-[10px] font-bold"
+                      >
+                        Tutup
+                      </button>
+                    </div>
+                  </div>
+
+                  {activeSummaryList.length === 0 ? (
+                    <p className="text-[11px] text-slate-500 py-2 text-center">
+                      Tidak ada karyawan pada kategori {activeSummaryCategory}{" "}
+                      hari ini.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                      {activeSummaryList.map((item) => {
+                        const emp = employees.find(
+                          (e) =>
+                            Number(e.id) === Number(item.employee_id) ||
+                            (item.emp_code &&
+                              e.emp_code.toUpperCase() ===
+                                item.emp_code.toUpperCase())
+                        );
+                        const shift = getEmployeeShiftForIso(
+                          emp,
+                          item.punched_at
+                        );
+                        const lateInfo =
+                          item.entry_type === "CLOCK_IN"
+                            ? calcLateDetail(
+                                item.punched_at,
+                                shift.startTime,
+                                lateToleranceMinutes
+                              )
+                            : null;
+                        return (
+                          <div
+                            key={item.client_uuid}
+                            className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-[11px]"
                           >
-                            Batal
-                          </button>
-                          <button
-                            type="button"
-                            onClick={commitEditLateRecord}
-                            className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold"
-                          >
-                            Simpan Edit
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="space-y-0.5">
-                          <div className="font-extrabold text-slate-900">
-                            {rec.full_name}{" "}
-                            <span className="font-mono text-[9px] text-slate-500">
-                              ({rec.emp_code})
-                            </span>
-                          </div>
-                          <div className="text-rose-800 font-bold">
-                            Tanggal {rec.date_str} • Jam Masuk:{" "}
-                            <span className="font-mono">{rec.scan_time_wib}</span>{" "}
-                            • Telat {rec.late_minutes} menit (Shift{" "}
-                            {rec.shift_code} • {rec.shift_start})
-                          </div>
-                        </div>
-                        {isAdminServer && (
-                          <div className="flex items-center gap-1 shrink-0">
+                            <div>
+                              <span className="font-extrabold text-slate-900 block">
+                                {item.full_name || emp?.full_name || "Karyawan"}
+                              </span>
+                              <span className="text-[10px] font-mono text-slate-500">
+                                {item.emp_code || emp?.emp_code || "-"} • Jam:{" "}
+                                <b className="text-slate-800">
+                                  {formatTimeWIB(item.punched_at)} WIB
+                                </b>{" "}
+                                • Shift {shift.code}
+                                {lateInfo && lateInfo.isLate
+                                  ? ` • Telat ${lateInfo.lateMinutes} mnt`
+                                  : ""}
+                              </span>
+                            </div>
                             <button
                               type="button"
-                              onClick={() => startEditLateRecord(rec)}
-                              className="px-2 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white text-[9px] font-bold"
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => deleteLateRecordByAdmin(rec)}
-                              className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[9px] font-bold"
+                              onClick={() => void removeEntry(item)}
+                              className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold shrink-0"
                             >
                               Hapus
                             </button>
                           </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* CATATAN KETERLAMBATAN BULANAN (RESET TIAP BULAN & EDIT/HAPUS KHUSUS ADMIN) */}
+              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <h3 className="text-[11px] font-extrabold uppercase text-amber-900">
+                      Catatan Keterlambatan Karyawan — Bulan {currentMonthLabel}
+                    </h3>
+                    <p className="text-[10px] text-amber-800">
+                      Otomatis tercatat jika scan masuk melewati toleransi{" "}
+                      {lateToleranceMinutes} menit, otomatis reset saat berganti
+                      bulan, serta bisa diedit & dihapus khusus Admin.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded bg-amber-200 text-amber-950 text-[10px] font-extrabold">
+                      {lateRecords.length} Catatan
+                    </span>
+                    {isAdminServer && lateRecords.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={resetMonthlyLateRecordsByAdmin}
+                        className="px-2 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold"
+                      >
+                        Reset Bulan Ini
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {lateRecords.length === 0 ? (
+                  <p className="text-[10px] text-slate-500 bg-white rounded-lg border border-amber-100 px-3 py-2 text-center">
+                    Belum ada catatan keterlambatan pada bulan{" "}
+                    {currentMonthLabel}.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                    {lateRecords.map((lr) => (
+                      <div
+                        key={lr.id}
+                        className="rounded-lg bg-white border border-amber-200 px-2.5 py-2 text-[11px]"
+                      >
+                        {editingLateId === lr.id && isAdminServer ? (
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              <input
+                                type="text"
+                                value={editLateName}
+                                onChange={(e) =>
+                                  setEditLateName(e.target.value)
+                                }
+                                placeholder="Nama Karyawan"
+                                className="rounded border border-slate-300 px-2 py-1 text-xs"
+                              />
+                              <input
+                                type="text"
+                                value={editLateCode}
+                                onChange={(e) =>
+                                  setEditLateCode(e.target.value)
+                                }
+                                placeholder="ID Karyawan"
+                                className="rounded border border-slate-300 px-2 py-1 text-xs font-mono uppercase"
+                              />
+                              <input
+                                type="text"
+                                value={editLateTimeWib}
+                                onChange={(e) =>
+                                  setEditLateTimeWib(e.target.value)
+                                }
+                                placeholder="Waktu Scan (mis. 07:12:00 WIB)"
+                                className="rounded border border-slate-300 px-2 py-1 text-xs font-mono"
+                              />
+                              <input
+                                type="number"
+                                min={0}
+                                value={editLateMinutes}
+                                onChange={(e) =>
+                                  setEditLateMinutes(e.target.value)
+                                }
+                                placeholder="Menit Terlambat"
+                                className="rounded border border-slate-300 px-2 py-1 text-xs"
+                              />
+                            </div>
+                            <div className="flex gap-1.5 justify-end">
+                              <button
+                                type="button"
+                                onClick={commitEditLateRecord}
+                                className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[10px] font-bold"
+                              >
+                                Simpan Perubahan
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingLateId(null)}
+                                className="px-2.5 py-1 rounded bg-slate-200 text-slate-700 text-[10px] font-bold"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div>
+                              <span className="font-extrabold text-slate-900">
+                                {lr.full_name}
+                              </span>{" "}
+                              <span className="text-[10px] font-mono text-slate-500">
+                                ({lr.emp_code})
+                              </span>
+                              <div className="text-[10px] text-slate-600">
+                                Tanggal: <b>{lr.date_str}</b> • Scan:{" "}
+                                <b className="font-mono">{lr.scan_time_wib}</b>{" "}
+                                • Shift <b>{lr.shift_code}</b> ({lr.shift_start}
+                                ) •{" "}
+                                <span className="text-rose-700 font-extrabold">
+                                  Terlambat {lr.late_minutes} menit
+                                </span>
+                                {lr.edited_by_admin && (
+                                  <span className="ml-1.5 px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 text-[9px] font-bold">
+                                    Diedit Admin
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {isAdminServer && (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditLateRecord(lr)}
+                                  className="px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteLateRecordByAdmin(lr)}
+                                  className="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold"
+                                >
+                                  Hapus
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         )}
                       </div>
-                    )}
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* 4. FOTO VERIFIKASI ABSENSI KARYAWAN */}
+            <section className="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                    4. Foto Verifikasi Absensi Karyawan
+                  </h2>
+                  <p className="text-[10px] text-slate-500">
+                    Foto masuk & keluar tersinkron TimeMark waktu WIB, tanggal,
+                    tahun & titik koordinat GPS
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    value={photoEmpFilter}
+                    onChange={(e) => setPhotoEmpFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] bg-white font-semibold"
+                  >
+                    <option value="ALL">Semua Anggota (4 Karyawan)</option>
+                    {staffList.map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        {s.full_name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    value={photoDateFilter || todayStr}
+                    onChange={(e) => setPhotoDateFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {employeePhotoCards.map((card) => (
+                  <div
+                    key={card.emp.emp_code}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-slate-900">
+                          {card.emp.full_name}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-500">
+                          {card.emp.emp_code}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
+                          card.isAuthentic
+                            ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                            : "bg-amber-100 text-amber-800 border border-amber-300"
+                        }`}
+                      >
+                        {card.authStatus}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      {/* FOTO MASUK */}
+                      <div className="rounded-lg border border-slate-200 bg-white p-2 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-extrabold text-emerald-700">
+                            MASUK
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-600">
+                            {card.inTimeWib}
+                          </span>
+                        </div>
+                        {card.inEntry?.selfie_data ? (
+                          <>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={card.inEntry.selfie_data}
+                              alt={`Masuk ${card.emp.full_name}`}
+                              className="w-full h-32 object-cover rounded-md border border-slate-200"
+                            />
+                            <div className="flex gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setInspectedPhotoModal({
+                                    entry: card.inEntry!,
+                                    empName: card.emp.full_name,
+                                    empCode: card.emp.emp_code,
+                                    inTimeWib: card.inTimeWib,
+                                    outTimeWib: card.outTimeWib,
+                                    dayName: card.dayName,
+                                    dateYearLabel: card.dateYearLabel,
+                                    coordsLabel: card.coordsLabel,
+                                    authStatus: card.authStatus,
+                                    authSeal: card.authSeal,
+                                  })
+                                }
+                                className="flex-1 py-1 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold"
+                              >
+                                Inspeksi
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDownloadPhotoAsset({
+                                    dataUrl: card.inEntry!.selfie_data!,
+                                    empCode: card.emp.emp_code,
+                                    typeLabel: "MASUK",
+                                    dateStr: card.dateStr,
+                                    timeWib: card.inTimeWib,
+                                    coordsLabel: card.coordsLabel,
+                                    authSeal: card.authSeal,
+                                  })
+                                }
+                                className="flex-1 py-1 rounded bg-emerald-600 text-white text-[10px] font-bold"
+                              >
+                                Unduh
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="h-32 rounded-md bg-slate-100 flex items-center justify-center text-[10px] text-slate-400 text-center px-2">
+                            {card.inEntry
+                              ? "Absen QR (Tanpa Foto)"
+                              : "Belum Foto Masuk"}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* FOTO KELUAR */}
+                      <div className="rounded-lg border border-slate-200 bg-white p-2 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-extrabold text-rose-700">
+                            KELUAR
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-600">
+                            {card.outTimeWib}
+                          </span>
+                        </div>
+                        {card.outEntry?.selfie_data ? (
+                          <>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={card.outEntry.selfie_data}
+                              alt={`Keluar ${card.emp.full_name}`}
+                              className="w-full h-32 object-cover rounded-md border border-slate-200"
+                            />
+                            <div className="flex gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setInspectedPhotoModal({
+                                    entry: card.outEntry!,
+                                    empName: card.emp.full_name,
+                                    empCode: card.emp.emp_code,
+                                    inTimeWib: card.inTimeWib,
+                                    outTimeWib: card.outTimeWib,
+                                    dayName: card.dayName,
+                                    dateYearLabel: card.dateYearLabel,
+                                    coordsLabel: card.coordsLabel,
+                                    authStatus: card.authStatus,
+                                    authSeal: card.authSeal,
+                                  })
+                                }
+                                className="flex-1 py-1 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold"
+                              >
+                                Inspeksi
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDownloadPhotoAsset({
+                                    dataUrl: card.outEntry!.selfie_data!,
+                                    empCode: card.emp.emp_code,
+                                    typeLabel: "KELUAR",
+                                    dateStr: card.dateStr,
+                                    timeWib: card.outTimeWib,
+                                    coordsLabel: card.coordsLabel,
+                                    authSeal: card.authSeal,
+                                  })
+                                }
+                                className="flex-1 py-1 rounded bg-rose-600 text-white text-[10px] font-bold"
+                              >
+                                Unduh
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="h-32 rounded-md bg-slate-100 flex items-center justify-center text-[10px] text-slate-400 text-center px-2">
+                            {card.outEntry
+                              ? "Absen QR (Tanpa Foto)"
+                              : "Belum Foto Keluar"}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg bg-white border border-slate-200 px-2.5 py-2 text-[10px] space-y-0.5 text-slate-600">
+                      <div className="flex justify-between">
+                        <span>Hari / Tanggal:</span>
+                        <b className="text-slate-800">
+                          {card.dayName}, {card.dateYearLabel}
+                        </b>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Jam Masuk / Keluar:</span>
+                        <b className="font-mono text-slate-800">
+                          {card.inTimeWib} / {card.outTimeWib}
+                        </b>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Titik Koordinat GPS:</span>
+                        <b className="font-mono text-emerald-700">
+                          {card.coordsLabel}
+                        </b>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Segel Keaslian Foto:</span>
+                        <b className="font-mono text-indigo-700">
+                          {card.authSeal}
+                        </b>
+                      </div>
+                    </div>
                   </div>
                 ))}
               </div>
-            )}
-          </section>
-        )}
+            </section>
 
-        {!isKaryawanMode && (
-          <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-blue-600 border border-slate-200/80 shadow-sm space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-xs font-extrabold text-slate-800">
-                  2. Ringkasan Hari Ini ({todayStr})
+            {/* 5. KELOLA KODE QR & AKTIVASI MODE QR KARYAWAN */}
+            <section className="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80 space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                  5. Kelola Kode QR & Kontrol Mode QR Karyawan
                 </h2>
-                <p className="text-[9.5px] text-slate-500">
-                  Klik kotak Masuk, Terlambat, atau Keluar untuk melihat, edit
-                  &amp; hapus data anggota.
-                </p>
+                <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">
+                  Realtime & Download QR
+                </span>
               </div>
-              <span className="text-[9px] font-extrabold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0">
-                AUTO-AI SYNC: {geminiHealth?.healthScore ?? 100}%
-              </span>
-            </div>
 
-            <div className="grid grid-cols-3 gap-2 text-center">
-              <button
-                type="button"
-                onClick={() =>
-                  setActiveSummaryCategory((prev) =>
-                    prev === "MASUK" ? "NONE" : "MASUK"
-                  )
-                }
-                className={`p-2.5 rounded-xl bg-emerald-50 border transition-all ${
-                  activeSummaryCategory === "MASUK"
-                    ? "border-emerald-600 ring-2 ring-emerald-400/50"
-                    : "border-emerald-200 hover:border-emerald-400"
-                }`}
-              >
-                <div className="text-lg font-extrabold text-emerald-700">
-                  {summaryToday.masuk}
-                </div>
-                <div className="text-[10px] font-semibold text-slate-600">
-                  Masuk
-                </div>
-                <div className="text-[8.5px] font-bold text-emerald-700 mt-0.5">
-                  {activeSummaryCategory === "MASUK"
-                    ? "Tutup ▲"
-                    : "Klik Lihat ▼"}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  setActiveSummaryCategory((prev) =>
-                    prev === "TERLAMBAT" ? "NONE" : "TERLAMBAT"
-                  )
-                }
-                className={`p-2.5 rounded-xl bg-amber-50 border transition-all ${
-                  activeSummaryCategory === "TERLAMBAT"
-                    ? "border-amber-600 ring-2 ring-amber-400/50"
-                    : "border-amber-200 hover:border-amber-400"
-                }`}
-              >
-                <div className="text-lg font-extrabold text-amber-700">
-                  {summaryToday.terlambat}
-                </div>
-                <div className="text-[10px] font-semibold text-slate-600">
-                  Terlambat (&gt;5m)
-                </div>
-                <div className="text-[8.5px] font-bold text-amber-700 mt-0.5">
-                  {activeSummaryCategory === "TERLAMBAT"
-                    ? "Tutup ▲"
-                    : "Klik Lihat ▼"}
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  setActiveSummaryCategory((prev) =>
-                    prev === "KELUAR" ? "NONE" : "KELUAR"
-                  )
-                }
-                className={`p-2.5 rounded-xl bg-rose-50 border transition-all ${
-                  activeSummaryCategory === "KELUAR"
-                    ? "border-rose-600 ring-2 ring-rose-400/50"
-                    : "border-rose-200 hover:border-rose-400"
-                }`}
-              >
-                <div className="text-lg font-extrabold text-rose-700">
-                  {summaryToday.keluar}
-                </div>
-                <div className="text-[10px] font-semibold text-slate-600">
-                  Keluar
-                </div>
-                <div className="text-[8.5px] font-bold text-rose-700 mt-0.5">
-                  {activeSummaryCategory === "KELUAR"
-                    ? "Tutup ▲"
-                    : "Klik Lihat ▼"}
-                </div>
-              </button>
-            </div>
-
-            {activeSummaryCategory !== "NONE" && (
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-200 pb-1.5">
-                  <div className="text-[10px] font-extrabold text-slate-800">
-                    Data{" "}
-                    {activeSummaryCategory === "MASUK"
-                      ? `Absen Masuk (${summaryToday.masuk})`
-                      : activeSummaryCategory === "TERLAMBAT"
-                      ? `Anggota Terlambat >5m (${summaryToday.terlambat})`
-                      : `Absen Keluar (${summaryToday.keluar})`}{" "}
-                    • {todayStr}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {activeSummaryList.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void removeSummaryCategoryEntries(
-                            activeSummaryCategory
-                          )
-                        }
-                        className="px-2 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[9px] font-bold"
-                      >
-                        Hapus Semua{" "}
-                        {activeSummaryCategory === "MASUK"
-                          ? "Masuk"
-                          : activeSummaryCategory === "TERLAMBAT"
-                          ? "Terlambat"
-                          : "Keluar"}
-                      </button>
-                    )}
+              {/* QR RESMI KANTOR */}
+              <div className="flex flex-col sm:flex-row items-center gap-3.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={qrUrl}
+                  alt="QR Resmi Kantor"
+                  className="w-28 h-28 rounded-lg border border-slate-200 p-1 bg-white shrink-0"
+                />
+                <div className="flex-1 w-full space-y-2">
+                  <span className="text-[10px] font-extrabold uppercase text-slate-500 block">
+                    QR Code Resmi Kantor
+                  </span>
+                  <input
+                    type="text"
+                    value={officeQrCode}
+                    onChange={(e) => setOfficeQrCode(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase bg-white"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setActiveSummaryCategory("NONE")}
-                      className="px-2 py-0.5 rounded bg-slate-200 hover:bg-slate-300 text-slate-700 text-[9px] font-bold"
+                      onClick={() => {
+                        const next = `ABSENSI-MPI-${Math.random()
+                          .toString(36)
+                          .slice(2, 6)
+                          .toUpperCase()}`;
+                        void saveOfficeQrToServer(next);
+                        notify("ok", `QR diperbarui & disinkronkan: ${next}`);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold"
                     >
-                      Tutup
+                      Buat QR Baru
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void saveOfficeQrToServer(officeQrCode);
+                        notify(
+                          "ok",
+                          `Kode QR ${officeQrCode} tersimpan ke server.`
+                        );
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold"
+                    >
+                      Simpan Kode
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openOfficeQrModal}
+                      className="px-3 py-1.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200 text-xs font-bold"
+                    >
+                      Perbesar & Unduh QR
                     </button>
                   </div>
                 </div>
+              </div>
 
-                {activeSummaryList.length === 0 ? (
-                  <div className="text-[10px] text-slate-500 text-center py-2">
-                    Belum ada data anggota pada kategori{" "}
-                    {activeSummaryCategory === "MASUK"
-                      ? "Masuk"
-                      : activeSummaryCategory === "TERLAMBAT"
-                      ? "Terlambat (>5m)"
-                      : "Keluar"}{" "}
-                    hari ini.
+              {/* QR CODE PER ANGGOTA KARYAWAN + KONTROL AKTIF / NONAKTIF DARI ADMIN */}
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h3 className="text-[11px] font-extrabold uppercase text-indigo-950">
+                      QR Code Anggota & Tombol Aktif/Nonaktif Mode QR
+                    </h3>
+                    <p className="text-[10px] text-slate-600">
+                      Karyawan yang mengalami error foto selfie wajib izin
+                      Admin; aktifkan QR agar notifikasi otomatis masuk ke
+                      dasbor karyawan.
+                    </p>
                   </div>
-                ) : (
-                  <div className="space-y-1.5 max-h-64 overflow-y-auto">
-                    {activeSummaryList.map((item) => {
-                      const emp = employees.find(
-                        (e) =>
-                          Number(e.id) === Number(item.employee_id) ||
-                          (item.emp_code &&
-                            e.emp_code.toUpperCase() ===
-                              item.emp_code.toUpperCase())
-                      );
-                      const shift = getEmployeeShiftForIso(
-                        emp,
-                        item.punched_at
-                      );
-                      const lateDetail =
-                        item.entry_type === "CLOCK_IN"
-                          ? calcLateDetail(item.punched_at, shift.startTime)
-                          : null;
+                  <select
+                    value={selectedQrEmpId}
+                    onChange={(e) => setSelectedQrEmpId(e.target.value)}
+                    className="rounded-lg border border-indigo-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-800"
+                  >
+                    {staffList.map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        {s.full_name} ({s.emp_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                      return (
-                        <div
-                          key={`sum-${activeSummaryCategory}-${item.client_uuid}`}
-                          className="p-2 rounded-lg bg-white border border-slate-200 space-y-1.5 text-[10px]"
+                {selectedQrEmployee && (
+                  <div className="flex flex-col sm:flex-row items-center gap-3 rounded-lg bg-white border border-indigo-200 p-2.5">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={buildQrCodeImageUrl(
+                        buildEmployeeQrPayload(selectedQrEmployee),
+                        200
+                      )}
+                      alt={`QR ${selectedQrEmployee.full_name}`}
+                      className="w-24 h-24 rounded-lg border border-slate-200 p-1 bg-white shrink-0"
+                    />
+                    <div className="flex-1 w-full space-y-1.5 text-[11px]">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="font-extrabold text-slate-900">
+                          {selectedQrEmployee.full_name}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
+                            (qrPerEmpMap[
+                              selectedQrEmployee.emp_code.toUpperCase()
+                            ] ?? selectedQrEmployee.qr_enabled)
+                              ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                              : "bg-rose-100 text-rose-800 border border-rose-300"
+                          }`}
                         >
-                          {editingUuid === item.client_uuid ? (
-                            <div className="space-y-1.5 bg-blue-50/60 p-2 rounded-lg border border-blue-200">
-                              <div className="font-bold text-slate-800">
-                                Edit Absen: {item.full_name || emp?.full_name}
-                              </div>
-                              <div className="grid grid-cols-2 gap-1.5">
-                                <select
-                                  value={editType}
-                                  onChange={(e) =>
-                                    setEditType(
-                                      e.target.value as
-                                        | "CLOCK_IN"
-                                        | "CLOCK_OUT"
-                                    )
-                                  }
-                                  className="rounded border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold"
-                                >
-                                  <option value="CLOCK_IN">MASUK</option>
-                                  <option value="CLOCK_OUT">KELUAR</option>
-                                </select>
-                                <input
-                                  type="datetime-local"
-                                  value={editTimeLocal}
-                                  onChange={(e) =>
-                                    setEditTimeLocal(e.target.value)
-                                  }
-                                  className="rounded border border-slate-300 bg-white px-2 py-1 text-[10px]"
-                                />
-                              </div>
+                          {(qrPerEmpMap[
+                            selectedQrEmployee.emp_code.toUpperCase()
+                          ] ?? selectedQrEmployee.qr_enabled)
+                            ? "MODE QR: AKTIF"
+                            : "MODE QR: NONAKTIF"}
+                        </span>
+                      </div>
+                      <p className="text-[10px] font-mono text-slate-600">
+                        ID: {selectedQrEmployee.emp_code} • PIN:{" "}
+                        {selectedQrEmployee.pin_code || "-"}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openEmployeeQrModal(selectedQrEmployee)
+                          }
+                          className="px-2.5 py-1 rounded bg-indigo-600 text-white text-[10px] font-bold"
+                        >
+                          Lihat & Download QR
+                        </button>
+                        {isAdminServer && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void setEmployeeQrModeByAdmin(
+                                  selectedQrEmployee,
+                                  true
+                                )
+                              }
+                              className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold"
+                            >
+                              Aktifkan QR
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void setEmployeeQrModeByAdmin(
+                                  selectedQrEmployee,
+                                  false
+                                )
+                              }
+                              className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold"
+                            >
+                              Nonaktifkan QR
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* 6. LAPORAN ABSENSI TERPISAH PER KARYAWAN */}
+            <section className="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                    6. Laporan Absensi ({reportFilter}) — Terpisah Per Karyawan
+                  </h2>
+                  <p className="text-[10px] text-slate-500">
+                    Data setiap karyawan dipisahkan agar tidak bercampur •
+                    Tersimpan permanen di Arsip CSV & Server
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {(["Harian", "Mingguan", "Bulanan"] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => {
+                        setReportFilter(tab);
+                        setSelectedReportUuids([]);
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold ${
+                        reportFilter === tab
+                          ? "bg-slate-900 text-white"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {tab}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* TAB PEMILIH KARYAWAN TERPISAH */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {staffList.map((s) => {
+                  const isSelected =
+                    separatedEmployeeReport.selectedEmp?.emp_code.toUpperCase() ===
+                    s.emp_code.toUpperCase();
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setReportEmpFilter(String(s.id));
+                        setSelectedReportUuids([]);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold border transition ${
+                        isSelected
+                          ? "bg-indigo-600 text-white border-indigo-700 shadow-sm"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {s.full_name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* RINGKASAN KHUSUS KARYAWAN TERPILIH */}
+              {separatedEmployeeReport.selectedEmp && (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div>
+                    <span className="font-extrabold text-slate-900">
+                      {separatedEmployeeReport.selectedEmp.full_name}
+                    </span>{" "}
+                    <span className="text-[10px] font-mono text-slate-500">
+                      ({separatedEmployeeReport.selectedEmp.emp_code})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[10px] font-bold">
+                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">
+                      Masuk: {separatedEmployeeReport.masukCount}x
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800">
+                      Keluar: {separatedEmployeeReport.keluarCount}x
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800">
+                      Telat: {separatedEmployeeReport.telatMenit} mnt
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => runInspection("XLSX")}
+                  className="py-1.5 px-2 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold"
+                >
+                  Inspeksi XLSX
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runInspection("PDF")}
+                  className="py-1.5 px-2 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold"
+                >
+                  Inspeksi PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportReport("XLSX")}
+                  className="py-1.5 px-2 rounded-lg bg-emerald-600 text-white text-[11px] font-bold"
+                >
+                  Unduh XLSX
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportReport("CSV")}
+                  className="py-1.5 px-2 rounded-lg bg-sky-600 text-white text-[11px] font-bold"
+                >
+                  Unduh CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadPermanentCsvArchive}
+                  className="py-1.5 px-2 rounded-lg bg-teal-700 text-white text-[11px] font-bold"
+                >
+                  CSV Permanen
+                </button>
+                <button
+                  type="button"
+                  onClick={() => exportReport("PDF")}
+                  className="py-1.5 px-2 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
+                >
+                  Unduh PDF
+                </button>
+              </div>
+
+              {inspectionMode !== "NONE" && (
+                <div className="px-3 py-2 rounded-lg bg-indigo-50 border border-indigo-200 text-[11px] text-indigo-900 flex items-center justify-between gap-2">
+                  <span>{inspectionNote}</span>
+                  <button
+                    type="button"
+                    onClick={() => setInspectionMode("NONE")}
+                    className="text-[10px] font-bold underline"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              )}
+
+              {filteredEntries.length > 0 && (
+                <div className="flex items-center justify-between text-[11px] bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  <label className="flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={
+                        filteredEntries.length > 0 &&
+                        selectedReportUuids.length === filteredEntries.length
+                      }
+                      onChange={toggleSelectAllReport}
+                    />
+                    <span>
+                      Pilih Semua ({selectedReportUuids.length}/
+                      {filteredEntries.length} dicentang untuk export)
+                    </span>
+                  </label>
+                  {selectedReportUuids.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedReportUuids([])}
+                      className="text-[10px] font-bold text-rose-600"
+                    >
+                      Reset Pilihan
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-1.5 max-h-96 overflow-y-auto">
+                {filteredEntries.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-6">
+                    Belum ada data absensi untuk{" "}
+                    <b>{separatedEmployeeReport.selectedEmp?.full_name}</b> pada
+                    periode {reportFilter}.
+                  </p>
+                ) : (
+                  filteredEntries.map((item) => {
+                    const emp = employees.find(
+                      (e) =>
+                        Number(e.id) === Number(item.employee_id) ||
+                        (item.emp_code &&
+                          e.emp_code.toUpperCase() ===
+                            item.emp_code.toUpperCase())
+                    );
+                    const shiftInfo = getEmployeeShiftForIso(
+                      emp,
+                      item.punched_at
+                    );
+                    const lateDetail =
+                      item.entry_type === "CLOCK_IN"
+                        ? calcLateDetail(
+                            item.punched_at,
+                            shiftInfo.startTime,
+                            lateToleranceMinutes
+                          )
+                        : null;
+                    const isEditing = editingUuid === item.client_uuid;
+                    const isChecked = selectedReportUuids.includes(
+                      item.client_uuid
+                    );
+                    const deviceLabel =
+                      item.device_info || emp?.last_device?.summary || "";
+
+                    return (
+                      <div
+                        key={item.client_uuid}
+                        className={`rounded-lg border p-2.5 text-xs ${
+                          isChecked
+                            ? "border-indigo-400 bg-indigo-50/40"
+                            : "border-slate-200 bg-slate-50/60"
+                        }`}
+                      >
+                        {isEditing ? (
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <select
+                                value={editType}
+                                onChange={(e) =>
+                                  setEditType(
+                                    e.target.value as "CLOCK_IN" | "CLOCK_OUT"
+                                  )
+                                }
+                                className="rounded border border-slate-300 px-2 py-1.5 text-xs bg-white"
+                              >
+                                <option value="CLOCK_IN">MASUK</option>
+                                <option value="CLOCK_OUT">KELUAR</option>
+                              </select>
+                              <input
+                                type="datetime-local"
+                                value={editTimeLocal}
+                                onChange={(e) =>
+                                  setEditTimeLocal(e.target.value)
+                                }
+                                className="rounded border border-slate-300 px-2 py-1.5 text-xs bg-white"
+                              />
                               <input
                                 type="text"
-                                placeholder="Catatan / Keterangan"
                                 value={editNotes}
                                 onChange={(e) => setEditNotes(e.target.value)}
-                                className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-[10px]"
+                                placeholder="Catatan"
+                                className="rounded border border-slate-300 px-2 py-1.5 text-xs bg-white"
                               />
-                              <div className="flex justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingUuid(null)}
-                                  className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-bold"
-                                >
-                                  Batal
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void commitEditEntry()}
-                                  className="px-2.5 py-0.5 rounded bg-blue-600 text-white font-bold"
-                                >
-                                  Simpan
-                                </button>
-                              </div>
                             </div>
-                          ) : (
-                            <div className="flex items-start justify-between gap-2">
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={commitEditEntry}
+                                className="px-3 py-1 rounded bg-emerald-600 text-white text-[11px] font-bold"
+                              >
+                                Simpan
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingUuid(null)}
+                                className="px-3 py-1 rounded bg-slate-200 text-slate-700 text-[11px] font-bold"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-start gap-2.5">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() =>
+                                  toggleReportUuid(item.client_uuid)
+                                }
+                                className="mt-1"
+                              />
+                              {item.selfie_data && (
+                                /* eslint-disable-next-line @next/next/no-img-element */
+                                <img
+                                  src={item.selfie_data}
+                                  alt="Selfie"
+                                  className="w-10 h-10 rounded-md object-cover border border-slate-300 shrink-0"
+                                />
+                              )}
                               <div className="space-y-0.5">
-                                <div className="font-extrabold text-slate-900">
-                                  {item.full_name ||
-                                    emp?.full_name ||
-                                    "Karyawan"}{" "}
-                                  <span className="font-mono text-[9px] text-slate-500">
-                                    ({item.emp_code || emp?.emp_code || "-"})
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-bold text-slate-900">
+                                    {item.full_name || emp?.full_name}
                                   </span>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1.5 text-[9.5px]">
                                   <span
-                                    className={`font-extrabold ${
+                                    className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
                                       item.entry_type === "CLOCK_OUT"
-                                        ? "text-rose-700"
-                                        : "text-emerald-700"
+                                        ? "bg-rose-100 text-rose-700"
+                                        : "bg-emerald-100 text-emerald-700"
                                     }`}
                                   >
                                     {item.entry_type === "CLOCK_OUT"
                                       ? "KELUAR"
                                       : "MASUK"}
                                   </span>
-                                  <span className="font-mono font-bold text-slate-700">
-                                    {formatTimeWIB(item.punched_at)} WIB
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                      SHIFT_PRESETS[shiftInfo.code].badgeClass
+                                    }`}
+                                  >
+                                    Shift {shiftInfo.code}
                                   </span>
-                                  <span className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 font-bold">
-                                    Shift {shift.code} ({shift.startTime})
-                                  </span>
-                                  {lateDetail?.isLate && (
-                                    <span className="px-1.5 py-0.2 rounded bg-rose-100 text-rose-800 font-extrabold">
+                                  {lateDetail && lateDetail.isLate && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-bold">
                                       Telat {lateDetail.lateMinutes}m
                                     </span>
                                   )}
                                 </div>
-                                {item.notes && (
-                                  <div className="text-[9px] text-slate-500 truncate max-w-[230px]">
-                                    {item.notes}
-                                  </div>
+                                <p className="text-[11px] font-mono text-slate-600">
+                                  {getJakartaDateStr(item.punched_at)} •{" "}
+                                  {formatTimeWIB(item.punched_at)} WIB •{" "}
+                                  {item.mode || "SELFIE"}
+                                </p>
+                                {deviceLabel && (
+                                  <p className="text-[10px] font-mono text-indigo-700">
+                                    HP: {deviceLabel}
+                                  </p>
                                 )}
                               </div>
-
-                              <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => startEditEntry(item)}
-                                  className="px-2 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[9px] font-bold"
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void removeEntry(item)}
-                                  className="px-2 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white text-[9px] font-bold"
-                                >
-                                  Hapus
-                                </button>
-                              </div>
                             </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-        )}
 
-        {!isKaryawanMode && (
-          <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-purple-600 border border-slate-200/80 shadow-sm space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="text-xs font-extrabold text-slate-800">
-                  Nilai Skor Bulanan Per Karyawan (30 Hari)
-                </h2>
-                <p className="text-[10px] text-slate-500">
-                  Otomatis menilai kedisiplinan setiap bulan — menampilkan
-                  karyawan paling rajin &amp; paling sering telat.
-                </p>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-purple-100 text-purple-800 text-[9px] font-extrabold shrink-0">
-                AUTO 1 BULAN
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-0.5">
-                <div className="text-[9px] font-extrabold uppercase text-emerald-700">
-                  PALING RAJIN &amp; TEPAT WAKTU
-                </div>
-                <div className="text-xs font-black text-slate-900 truncate">
-                  {mostDiligentEmployee
-                    ? mostDiligentEmployee.emp.full_name
-                    : "-"}
-                </div>
-                <div className="text-[10px] font-bold text-emerald-800">
-                  Skor {mostDiligentEmployee?.score ?? 100}/100 • Telat{" "}
-                  {mostDiligentEmployee?.totalLateMinutes ?? 0}m
-                </div>
-                <div className="text-[9px] text-slate-600">
-                  Avg {mostDiligentEmployee?.avgArrivalWib ?? "-"}
-                </div>
-              </div>
-
-              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 space-y-0.5">
-                <div className="text-[9px] font-extrabold uppercase text-rose-700">
-                  PALING MALAS / SERING TELAT
-                </div>
-                <div className="text-xs font-black text-slate-900 truncate">
-                  {mostLazyEmployee ? mostLazyEmployee.emp.full_name : "-"}
-                </div>
-                <div className="text-[10px] font-bold text-rose-800">
-                  Skor {mostLazyEmployee?.score ?? 100}/100 • Telat{" "}
-                  {mostLazyEmployee?.totalLateMinutes ?? 0}m (
-                  {mostLazyEmployee?.lateCount ?? 0}x) • Avg{" "}
-                  {mostLazyEmployee?.avgArrivalWib ?? "-"}
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-1.5 pt-1">
-              {monthlyScoresRanking.map((m, idx) => (
-                <div
-                  key={m.emp.emp_code}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[10px]"
-                >
-                  <div className="truncate">
-                    <span className="font-black text-slate-800">
-                      #{idx + 1} {m.emp.full_name}
-                    </span>{" "}
-                    <span className="text-slate-500">
-                      ({m.daysElapsed}h • Masuk {m.clockInCount}x • Avg{" "}
-                      {m.avgArrivalWib} • Telat {m.totalLateMinutes}m)
-                    </span>
-                  </div>
-                  <span
-                    className={`px-2 py-0.5 rounded font-extrabold shrink-0 ${
-                      m.score >= 85
-                        ? "bg-emerald-100 text-emerald-800"
-                        : m.score >= 70
-                        ? "bg-amber-100 text-amber-800"
-                        : "bg-rose-100 text-rose-800"
-                    }`}
-                  >
-                    {m.score}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {!isKaryawanMode && (
-          <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-sky-600 border border-slate-200/80 shadow-sm space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-extrabold text-slate-800">
-                3. QR Code Kantor, QR Anggota &amp; Cek Radius GPS
-              </h2>
-              <button
-                type="button"
-                onClick={openOfficeQrModal}
-                className="px-2 py-0.5 rounded bg-slate-900 text-white text-[9px] font-bold"
-              >
-                Perbesar QR Kantor
-              </button>
-            </div>
-
-            <div className="flex items-center gap-3">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={qrUrl}
-                alt="QR Kantor"
-                onClick={openOfficeQrModal}
-                className="w-24 h-24 rounded-xl border border-slate-200 p-1 bg-white cursor-pointer"
-              />
-              <div className="flex-1 space-y-1.5">
-                <input
-                  type="text"
-                  value={officeQrCode}
-                  onChange={(e) => void saveOfficeQrToServer(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold uppercase"
-                />
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleDownloadQrImage(
-                        qrUrl,
-                        `QR_KANTOR_${officeQrCode}.png`,
-                        `Kantor (${officeQrCode})`
-                      )
-                    }
-                    className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold"
-                  >
-                    Download QR Kantor
-                  </button>
-                  <button
-                    type="button"
-                    onClick={requestCurrentGps}
-                    className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold"
-                  >
-                    Perbarui GPS
-                  </button>
-                </div>
-                <p className="text-[10px] text-slate-500">
-                  Target: ({targetLocation.latitude},{" "}
-                  {targetLocation.longitude}) • Default Radius Lock{" "}
-                  <b>{targetLocation.radius_meters}m</b>
-                </p>
-              </div>
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-extrabold text-slate-800">
-                  QR Code Khusus Anggota (ID + Nama + PIN)
-                </span>
-                <select
-                  value={selectedQrEmpId}
-                  onChange={(e) => setSelectedQrEmpId(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-bold max-w-[175px]"
-                >
-                  {staffList.map((s) => (
-                    <option key={s.id} value={String(s.id)}>
-                      {s.full_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {selectedQrEmployee && (
-                <div className="flex items-center gap-2.5 bg-white p-2 rounded-xl border border-slate-200">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={buildQrCodeImageUrl(
-                      buildEmployeeQrPayload(selectedQrEmployee),
-                      220
-                    )}
-                    alt={`QR ${selectedQrEmployee.full_name}`}
-                    onClick={() => openEmployeeQrModal(selectedQrEmployee)}
-                    className="w-20 h-20 rounded-lg border border-slate-200 p-1 bg-white cursor-pointer shrink-0"
-                  />
-                  <div className="flex-1 min-w-0 space-y-1 text-[10px]">
-                    <div className="font-extrabold text-slate-900 truncate">
-                      {selectedQrEmployee.full_name}
-                    </div>
-                    <div className="font-mono text-[9px] text-slate-600 truncate">
-                      {selectedQrEmployee.emp_code}
-                    </div>
-                    <div className="text-[9.5px] font-bold text-indigo-700">
-                      PIN: {selectedQrEmployee.pin_code || "-"} • Shift:{" "}
-                      {selectedQrEmployee.shift_start_time || "07.00"}
-                    </div>
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() => openEmployeeQrModal(selectedQrEmployee)}
-                        className="px-2 py-0.5 rounded bg-slate-800 text-white text-[9px] font-bold"
-                      >
-                        Lihat QR
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleDownloadQrImage(
-                            buildQrCodeImageUrl(
-                              buildEmployeeQrPayload(selectedQrEmployee),
-                              320
-                            ),
-                            `QR_${selectedQrEmployee.emp_code.replace(
-                              /[^A-Za-z0-9._-]/g,
-                              "_"
-                            )}.png`,
-                            selectedQrEmployee.full_name
-                          )
-                        }
-                        className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold"
-                      >
-                        Download QR
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </section>
-        )}
-
-        {!isKaryawanMode && (
-          <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-indigo-600 border border-slate-200/80 shadow-sm space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-extrabold text-slate-800">
-                4. Verifikasi Foto Absen Per Karyawan (Download &amp; Cek
-                Autentik)
-              </h2>
-              <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold">
-                ANTI-EDIT TIMEMARK
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              <select
-                value={photoEmpFilter}
-                onChange={(e) => setPhotoEmpFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold"
-              >
-                <option value="ALL">Semua Anggota Karyawan</option>
-                {staffList.map((s) => (
-                  <option key={s.id} value={String(s.id)}>
-                    {s.full_name}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="date"
-                value={photoDateFilter || todayStr}
-                onChange={(e) => setPhotoDateFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold"
-              />
-            </div>
-
-            <div className="space-y-2.5">
-              {employeePhotoCards.map((card) => (
-                <div
-                  key={`${card.emp.emp_code}-${card.dateStr}`}
-                  className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-extrabold text-slate-900">
-                        {card.emp.full_name}
-                      </div>
-                      <div className="text-[10px] font-mono text-slate-600">
-                        {card.emp.emp_code}
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
-                        card.isAuthentic
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-amber-100 text-amber-800"
-                      }`}
-                    >
-                      {card.authStatus}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1.5 text-[10px] bg-white p-2 rounded-lg border border-slate-200">
-                    <div>
-                      <span className="text-slate-500">Hari / Tanggal:</span>
-                      <div className="font-bold text-slate-800">
-                        {card.dayName}, {card.dateYearLabel}
-                      </div>
-                    </div>
-                    <div>
-                      <span className="text-slate-500">Koordinat GPS:</span>
-                      <div className="font-mono font-bold text-slate-800">
-                        {card.coordsLabel}
-                      </div>
-                    </div>
-                    <div>
-                      <span className="text-slate-500">Jam Masuk:</span>
-                      <div className="font-mono font-extrabold text-emerald-700">
-                        {card.inTimeWib} WIB
-                      </div>
-                    </div>
-                    <div>
-                      <span className="text-slate-500">Jam Keluar:</span>
-                      <div className="font-mono font-extrabold text-rose-700">
-                        {card.outTimeWib} WIB
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="p-2 rounded-lg bg-white border border-slate-200 space-y-1.5">
-                      <div className="flex items-center justify-between text-[9.5px] font-bold">
-                        <span className="text-emerald-700">FOTO MASUK</span>
-                        <span className="font-mono text-slate-500">
-                          {card.inTimeWib}
-                        </span>
-                      </div>
-                      {card.inEntry?.selfie_data ? (
-                        <>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={card.inEntry.selfie_data}
-                            alt={`Masuk ${card.emp.full_name}`}
-                            className="w-full h-28 object-cover rounded-lg border border-slate-200"
-                          />
-                          <div className="grid grid-cols-2 gap-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setInspectedPhotoModal({
-                                  entry: card.inEntry!,
-                                  empName: card.emp.full_name,
-                                  empCode: card.emp.emp_code,
-                                  inTimeWib: card.inTimeWib,
-                                  outTimeWib: card.outTimeWib,
-                                  dayName: card.dayName,
-                                  dateYearLabel: card.dateYearLabel,
-                                  coordsLabel: card.coordsLabel,
-                                  authStatus: card.authStatus,
-                                  authSeal: card.authSeal,
-                                })
-                              }
-                              className="py-1 rounded bg-slate-800 text-white text-[9px] font-bold"
-                            >
-                              Cek Detail
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleDownloadPhotoAsset({
-                                  dataUrl: card.inEntry!.selfie_data!,
-                                  empCode: card.emp.emp_code,
-                                  typeLabel: "MASUK",
-                                  dateStr: card.dateStr,
-                                  timeWib: card.inTimeWib,
-                                  coordsLabel: card.coordsLabel,
-                                  authSeal: card.authSeal,
-                                })
-                              }
-                              className="py-1 rounded bg-emerald-600 text-white text-[9px] font-bold"
-                            >
-                              Download
-                            </button>
-                          </div>
-                        </>
-                      ) : (
-                        <div className="h-28 rounded-lg bg-slate-100 flex items-center justify-center text-[10px] text-slate-400 text-center px-2">
-                          Belum ada foto masuk
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="p-2 rounded-lg bg-white border border-slate-200 space-y-1.5">
-                      <div className="flex items-center justify-between text-[9.5px] font-bold">
-                        <span className="text-rose-700">FOTO KELUAR</span>
-                        <span className="font-mono text-slate-500">
-                          {card.outTimeWib}
-                        </span>
-                      </div>
-                      {card.outEntry?.selfie_data ? (
-                        <>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={card.outEntry.selfie_data}
-                            alt={`Keluar ${card.emp.full_name}`}
-                            className="w-full h-28 object-cover rounded-lg border border-slate-200"
-                          />
-                          <div className="grid grid-cols-2 gap-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setInspectedPhotoModal({
-                                  entry: card.outEntry!,
-                                  empName: card.emp.full_name,
-                                  empCode: card.emp.emp_code,
-                                  inTimeWib: card.inTimeWib,
-                                  outTimeWib: card.outTimeWib,
-                                  dayName: card.dayName,
-                                  dateYearLabel: card.dateYearLabel,
-                                  coordsLabel: card.coordsLabel,
-                                  authStatus: card.authStatus,
-                                  authSeal: card.authSeal,
-                                })
-                              }
-                              className="py-1 rounded bg-slate-800 text-white text-[9px] font-bold"
-                            >
-                              Cek Detail
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleDownloadPhotoAsset({
-                                  dataUrl: card.outEntry!.selfie_data!,
-                                  empCode: card.emp.emp_code,
-                                  typeLabel: "KELUAR",
-                                  dateStr: card.dateStr,
-                                  timeWib: card.outTimeWib,
-                                  coordsLabel: card.coordsLabel,
-                                  authSeal: card.authSeal,
-                                })
-                              }
-                              className="py-1 rounded bg-rose-600 text-white text-[9px] font-bold"
-                            >
-                              Download
-                            </button>
-                          </div>
-                        </>
-                      ) : (
-                        <div className="h-28 rounded-lg bg-slate-100 flex items-center justify-center text-[10px] text-slate-400 text-center px-2">
-                          Belum ada foto keluar
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-teal-600 border border-slate-200/80 shadow-sm space-y-2.5">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="text-xs font-extrabold text-slate-800">
-                {isKaryawanMode
-                  ? "Jadwal Shift & Keberangkatan Anda (Realtime)"
-                  : "5. Jadwal Shift Karyawan & Gambar Jadwal Mingguan"}
-              </h2>
-              <p className="text-[10px] text-slate-500">
-                P: 07.00-15.00 • S: 15.00-23.00 • M: 23.00-07.00 • P/M: Pagi
-                &amp; Malam • OFF: Libur
-              </p>
-            </div>
-            {isAdminServer && (
-              <button
-                type="button"
-                disabled={isGeminiRunning}
-                onClick={() =>
-                  void runGeminiServerGuardAndSync({
-                    silent: false,
-                    syncToBackend: true,
-                  })
-                }
-                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold shrink-0"
-              >
-                {isGeminiRunning ? "AI Sync..." : "AI Gemini Kontrol"}
-              </button>
-            )}
-          </div>
-
-          {geminiHealth && (
-            <div className="p-2.5 rounded-xl bg-indigo-50/80 border border-indigo-200 text-[10px] space-y-1">
-              <div className="flex items-center justify-between font-extrabold text-indigo-950">
-                <span>
-                  Status AI Kontrol Server: {geminiHealth.statusLabel} (
-                  {geminiHealth.healthScore}/100)
-                </span>
-                <span className="text-[9px] text-indigo-700">
-                  {geminiHealth.checkedAt}
-                </span>
-              </div>
-              {geminiHealth.findings.map((f, idx) => (
-                <div key={idx} className="text-indigo-900">
-                  • {f}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {isKaryawanMode ? (
-            <div className="space-y-2">
-              {isQrModeActiveForActiveUser &&
-                activeUserQrNotification &&
-                dismissedQrBannerKey !== qrBannerKey && (
-                  <div className="p-2.5 rounded-xl bg-amber-100 border border-amber-300 text-[10px] text-amber-950 space-y-1">
-                    <div className="flex items-center justify-between font-extrabold">
-                      <span>PEMBERITAHUAN ADMIN (MODE QR AKTIF)</span>
-                      <button
-                        type="button"
-                        onClick={() => setDismissedQrBannerKey(qrBannerKey)}
-                        className="text-[9px] underline font-bold"
-                      >
-                        Tutup
-                      </button>
-                    </div>
-                    <div>{activeUserQrNotification}</div>
-                  </div>
-                )}
-
-              <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-200 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-extrabold text-teal-950">
-                    {activeUser?.full_name}
-                  </span>
-                  <span
-                    className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
-                      SHIFT_PRESETS[activeUserTodayShift.code].badgeClass
-                    }`}
-                  >
-                    Hari Ini: {activeUserTodayShift.code} (
-                    {activeUserTodayShift.rangeLabel})
-                  </span>
-                </div>
-                <div className="grid grid-cols-7 gap-1 text-center pt-1">
-                  {DAYS_OF_WEEK.map((day) => {
-                    const code = activeUserWeeklySchedule[day] || "P";
-                    return (
-                      <div
-                        key={day}
-                        className={`p-1 rounded-lg text-[9px] font-extrabold ${SHIFT_PRESETS[code].badgeClass}`}
-                      >
-                        <div>{day.slice(0, 3)}</div>
-                        <div className="mt-0.5">{code}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                <table className="w-full text-[10px]">
-                  <thead className="bg-slate-100 text-slate-700">
-                    <tr>
-                      <th className="p-1.5 text-left">Anggota</th>
-                      {DAYS_OF_WEEK.map((d) => (
-                        <th key={d} className="p-1 text-center">
-                          {d.slice(0, 3)}
-                        </th>
-                      ))}
-                      {isAdminServer && <th className="p-1.5 text-right">Aksi</th>}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {staffList.map((emp) => {
-                      const wk = sanitizeWeeklySchedule(
-                        emp.weekly_schedule,
-                        shiftTimeToCode(emp.shift_start_time)
-                      );
-                      return (
-                        <tr key={emp.emp_code}>
-                          <td className="p-1.5 font-bold text-slate-900">
-                            <div>{emp.full_name}</div>
-                            <div className="font-mono text-[8.5px] text-slate-500">
-                              {emp.emp_code}
-                            </div>
-                          </td>
-                          {DAYS_OF_WEEK.map((day) => {
-                            const code = wk[day] || "P";
-                            return (
-                              <td key={day} className="p-1 text-center">
-                                <span
-                                  className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-extrabold ${SHIFT_PRESETS[code].badgeClass}`}
-                                >
-                                  {code}
-                                </span>
-                              </td>
-                            );
-                          })}
-                          {isAdminServer && (
-                            <td className="p-1.5 text-right">
+                            <div className="flex items-center gap-1 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => beginEditEmployeeCard(emp)}
-                                className="px-2 py-0.5 rounded bg-blue-600 text-white text-[9px] font-bold"
+                                onClick={() => startEditEntry(item)}
+                                className="px-2 py-1 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold"
                               >
                                 Edit
                               </button>
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                              <button
+                                type="button"
+                                onClick={() => void removeEntry(item)}
+                                className="px-2 py-1 rounded bg-rose-50 text-rose-700 text-[10px] font-bold"
+                              >
+                                Hapus
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+
+            {/* 7. JADWAL MINGGUAN, PENGATURAN ATURAN ADMIN, ANGGOTA & TITIK KOORDINAT */}
+            <section className="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80 space-y-4">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                  7. Jadwal Mingguan, Anggota & Titik Koordinat GPS
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
+                  {isAdminServer
+                    ? "Mode Admin: Jadwal & Aturan Aktif"
+                    : "Mode Manager: Hanya Lihat"}
+                </span>
               </div>
 
+              {/* PENGATURAN WAKTU JEDA & TOLERANSI KETERLAMBATAN KHUSUS ADMIN */}
               {isAdminServer && (
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-extrabold text-slate-800">
-                      Upload Gambar Jadwal Mingguan (Admin)
+                <div className="rounded-xl border border-emerald-300 bg-emerald-50/60 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-1.5">
+                    <div>
+                      <h3 className="text-[11px] font-extrabold uppercase text-emerald-950">
+                        Pengaturan Waktu Jeda & Toleransi Keterlambatan (Khusus Admin)
+                      </h3>
+                      <p className="text-[10px] text-emerald-800">
+                        Atur waktu jeda antar absen (jam) dan batas toleransi
+                        keterlambatan (menit). Perubahan langsung sinkron
+                        realtime ke dasbor Admin & Karyawan.
+                      </p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded bg-emerald-700 text-white text-[9px] font-extrabold">
+                      Jeda {cooldownHours}j • Toleransi {lateToleranceMinutes}m
                     </span>
-                    {schedulePoster && !posterCleared && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteScheduleImage()}
-                        className="px-2 py-0.5 rounded bg-rose-600 text-white text-[9px] font-bold"
-                      >
-                        Hapus Gambar
-                      </button>
-                    )}
                   </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+                    <label className="block">
+                      <span className="text-[10px] font-bold text-slate-700">
+                        Waktu Jeda Absen (Jam)
+                      </span>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        max={72}
+                        value={cooldownHoursInput}
+                        onChange={(e) => setCooldownHoursInput(e.target.value)}
+                        placeholder="Default: 6"
+                        className="mt-1 w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[10px] font-bold text-slate-700">
+                        Toleransi Keterlambatan (Menit)
+                      </span>
+                      <input
+                        type="number"
+                        step="1"
+                        min={0}
+                        max={240}
+                        value={lateToleranceInput}
+                        onChange={(e) => setLateToleranceInput(e.target.value)}
+                        placeholder="Default: 5"
+                        className="mt-1 w-full rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-mono"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void saveAdminAttendanceRules()}
+                      className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm"
+                    >
+                      Simpan Aturan Waktu
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* PANEL KONTROL AI GEMINI SERVER & SINKRONISASI OTOMATIS */}
+              <div className="rounded-xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-sky-50 to-emerald-50 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
+                    <span className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-extrabold">
+                      AI GEMINI GUARD
+                    </span>
+                    <span className="text-xs font-extrabold text-slate-900">
+                      Kontrol Sinkronisasi Server, CSV Permanen & Jadwal
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isGeminiRunning}
+                    onClick={() =>
+                      void runGeminiServerGuardAndSync({
+                        silent: false,
+                        syncToBackend: true,
+                      })
+                    }
+                    className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-[10px] font-extrabold shadow-sm"
+                  >
+                    {isGeminiRunning
+                      ? "AI Memeriksa..."
+                      : "✨ Jalankan AI Kontrol"}
+                  </button>
+                </div>
+
+                {geminiHealth && (
+                  <div className="rounded-lg bg-white/90 border border-indigo-100 p-2.5 text-[10px] space-y-1">
+                    <div className="flex items-center justify-between flex-wrap gap-1">
+                      <span className="font-bold text-slate-700">
+                        Status Sistem:{" "}
+                        <b className="text-emerald-700">
+                          {geminiHealth.statusLabel} ({geminiHealth.healthScore}
+                          /100)
+                        </b>
+                      </span>
+                      <span className="font-mono text-slate-500">
+                        Cek: {geminiHealth.checkedAt}
+                      </span>
+                    </div>
+                    <ul className="list-disc list-inside text-slate-600 space-y-0.5">
+                      {geminiHealth.findings.map((f, idx) => (
+                        <li key={idx}>{f}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+
+              {/* UNGGAH / HAPUS GAMBAR JADWAL MINGGUAN (KHUSUS ADMIN, TAMPIL DI ADMIN & KARYAWAN) */}
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3 space-y-2.5">
+                <div className="flex items-center justify-between flex-wrap gap-1.5">
+                  <p className="text-[11px] font-bold text-slate-700">
+                    Gambar Jadwal Mingguan (Admin & Karyawan)
+                  </p>
+                  <span className="text-[10px] text-slate-500">
+                    P=07.00 • S=15.00 • M=23.00 • P/M=07.00 & 23.00 • OFF=Libur
+                  </span>
+                </div>
+
+                {isAdminServer ? (
+                  <div className="flex flex-wrap items-center gap-2">
                     <input
                       ref={scheduleInputRef}
                       type="file"
                       accept="image/*"
-                      onChange={(e) => void handleScheduleImageFile(e)}
+                      onChange={handleScheduleImageFile}
                       className="hidden"
                     />
                     <button
                       type="button"
                       onClick={() => scheduleInputRef.current?.click()}
-                      className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold shrink-0"
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shrink-0"
                     >
                       Pilih Gambar Jadwal
                     </button>
-                    <span className="text-[10px] text-slate-500 truncate">
-                      {scheduleFileName}
+
+                    {schedulePoster && !posterCleared && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteScheduleImage()}
+                        className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shrink-0"
+                      >
+                        Hapus Gambar Jadwal
+                      </button>
+                    )}
+
+                    <span className="text-[11px] text-slate-600 truncate">
+                      {schedulePoster && !posterCleared
+                        ? schedulePoster.fileName
+                        : scheduleFileName}
                     </span>
                   </div>
+                ) : (
+                  <p className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    Hanya Admin yang dapat mengunggah atau menghapus gambar
+                    jadwal mingguan.
+                  </p>
+                )}
+
+                {schedulePoster && !posterCleared && (
+                  <div className="rounded-lg bg-white border border-slate-200 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between text-[10px] text-slate-600">
+                      <span>
+                        Terpasang: <b>{schedulePoster.fileName}</b> (
+                        {schedulePoster.uploadedAt})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setScheduleImageZoomOpen(true)}
+                        className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold"
+                      >
+                        Perbesar Gambar
+                      </button>
+                    </div>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={schedulePoster.imageDataUrl}
+                      alt={schedulePoster.fileName}
+                      onClick={() => setScheduleImageZoomOpen(true)}
+                      className="w-full max-h-60 object-contain rounded-lg border border-slate-200 bg-slate-50 cursor-pointer"
+                    />
+                  </div>
+                )}
+
+                {schedulePreview.length > 0 && !posterCleared && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {schedulePreview.map((s) => (
+                      <span
+                        key={s.emp_code}
+                        className="px-2 py-1 rounded bg-white border border-slate-200 text-[10px] font-semibold"
+                      >
+                        {s.full_name}: <b>{s.shift_label}</b>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* FORM EDIT / TAMBAH ANGGOTA & JADWAL SHIFT MINGGUAN (KHUSUS ADMIN) */}
+              {isAdminServer ? (
+                <div
+                  ref={empFormSectionRef}
+                  className="space-y-2.5 pt-2 border-t border-slate-100"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-extrabold text-slate-800">
+                      {empForm.id
+                        ? `Edit Data & Jadwal: ${empForm.full_name}`
+                        : "Tambah / Edit Anggota & Jadwal Keberangkatan"}
+                    </span>
+                    {empForm.id !== 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEmpForm({
+                            id: 0,
+                            emp_code: "",
+                            full_name: "",
+                            role: "STAFF",
+                            department: "Security Dormitory Batang",
+                            pin_code: "",
+                            shift_start_time: "07.00",
+                            weekly_schedule: buildDefaultWeeklySchedule("P"),
+                            qr_enabled: false,
+                          })
+                        }
+                        className="text-[10px] font-bold text-rose-600"
+                      >
+                        Batal Edit
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder="ID Karyawan (mis. AP-SCRTY-MPI.22112026.0001)"
+                      value={empForm.emp_code}
+                      onChange={(e) =>
+                        setEmpForm({ ...empForm, emp_code: e.target.value })
+                      }
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Nama Lengkap Anggota"
+                      value={empForm.full_name}
+                      onChange={(e) =>
+                        setEmpForm({ ...empForm, full_name: e.target.value })
+                      }
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                    />
+                    <select
+                      value={empForm.role}
+                      onChange={(e) =>
+                        setEmpForm({
+                          ...empForm,
+                          role: e.target.value as RoleType,
+                        })
+                      }
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                    >
+                      <option value="STAFF">KARYAWAN (STAFF)</option>
+                      <option value="MANAGER">MANAGER</option>
+                      <option value="ADMIN">ADMIN</option>
+                    </select>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="Kode PIN Login Anggota (wajib diisi Admin)"
+                      value={empForm.pin_code}
+                      onChange={(e) =>
+                        setEmpForm({ ...empForm, pin_code: e.target.value })
+                      }
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+                    />
+                    <select
+                      value={empForm.shift_start_time}
+                      onChange={(e) => {
+                        const newStart = e.target.value;
+                        const code = shiftTimeToCode(newStart);
+                        setEmpForm({
+                          ...empForm,
+                          shift_start_time: newStart,
+                          weekly_schedule: buildDefaultWeeklySchedule(code),
+                        });
+                      }}
+                      className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white sm:col-span-2"
+                    >
+                      {SHIFT_OPTIONS.map((opt) => (
+                        <option key={opt.code} value={opt.time}>
+                          Jadwal Utama: {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* PENGATURAN JADWAL MINGGUAN SENIN - MINGGU (P, S, M, P/M, OFF) */}
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between flex-wrap gap-1">
+                      <span className="text-[10px] font-extrabold uppercase text-slate-700">
+                        Jadwal Mingguan (Senin – Minggu) — Edit Manual Admin
+                      </span>
+                      <div className="flex gap-1 flex-wrap">
+                        {(["P", "S", "M", "P/M", "OFF"] as ShiftCode[]).map(
+                          (c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() =>
+                                setEmpForm((prev) => ({
+                                  ...prev,
+                                  shift_start_time: shiftCodeToStartTime(c),
+                                  weekly_schedule: {
+                                    Senin: c,
+                                    Selasa: c,
+                                    Rabu: c,
+                                    Kamis: c,
+                                    Jumat: c,
+                                    Sabtu: c,
+                                    Minggu: prev.weekly_schedule.Minggu,
+                                  },
+                                }))
+                              }
+                              className="px-2 py-0.5 rounded bg-white border border-slate-300 text-[9px] font-extrabold hover:bg-slate-100"
+                            >
+                              Set {c}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-7 gap-1.5">
+                      {DAYS_OF_WEEK.map((day) => {
+                        const code = empForm.weekly_schedule[day] || "P";
+                        const preset = SHIFT_PRESETS[code] || SHIFT_PRESETS.P;
+                        return (
+                          <div
+                            key={day}
+                            className="rounded-lg bg-white border border-slate-200 p-1.5 text-center space-y-1"
+                          >
+                            <span className="block text-[10px] font-bold text-slate-600">
+                              {day}
+                            </span>
+                            <select
+                              value={code}
+                              onChange={(e) => {
+                                const val =
+                                  normalizeShiftCodeToken(e.target.value) ||
+                                  "P";
+                                setEmpForm((prev) => ({
+                                  ...prev,
+                                  shift_start_time:
+                                    val === "P/M"
+                                      ? "P/M"
+                                      : prev.shift_start_time,
+                                  weekly_schedule: {
+                                    ...prev.weekly_schedule,
+                                    [day]: val,
+                                  },
+                                }));
+                              }}
+                              className={`w-full rounded border px-1 py-1 text-[10px] font-extrabold text-center ${preset.selectClass}`}
+                            >
+                              <option value="P">P (07.00)</option>
+                              <option value="S">S (15.00)</option>
+                              <option value="M">M (23.00)</option>
+                              <option value="P/M">P/M (07 & 23)</option>
+                              <option value="OFF">OFF (Libur)</option>
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void saveEmployee()}
+                    className="w-full py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold"
+                  >
+                    Simpan Anggota & Sinkron Jadwal Realtime
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-900">
+                  Anda login sebagai <b>Manager</b>. Pengaturan jadwal
+                  keberangkatan karyawan (<b>P, S, M, P/M, OFF</b>) dan data
+                  akun anggota dikunci khusus untuk <b>Admin</b>.
                 </div>
               )}
 
-              {schedulePreview.length > 0 && (
-                <div className="p-2 rounded-lg bg-teal-50 border border-teal-200 text-[10px] text-teal-900">
-                  Ringkasan jadwal gambar: {schedulePreview.length} baris
-                  terdeteksi.
-                </div>
-              )}
-            </div>
-          )}
+              {/* DAFTAR KARYAWAN & JADWAL MINGGUAN MASING-MASING */}
+              <div className="space-y-2 max-h-[28rem] overflow-y-auto pt-1">
+                {employees.map((emp) => {
+                  const wk = sanitizeWeeklySchedule(
+                    emp.weekly_schedule,
+                    shiftTimeToCode(emp.shift_start_time)
+                  );
+                  const isQrOn =
+                    qrPerEmpMap[emp.emp_code.toUpperCase()] !== undefined
+                      ? Boolean(qrPerEmpMap[emp.emp_code.toUpperCase()])
+                      : Boolean(emp.qr_enabled);
+                  const displayPin =
+                    (pinRegistryMap[emp.emp_code.toUpperCase()] !== undefined
+                      ? String(pinRegistryMap[emp.emp_code.toUpperCase()]).trim()
+                      : "") || String(emp.pin_code || "-").trim();
 
-          {schedulePoster && !posterCleared && schedulePoster.imageDataUrl && (
-            <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-              <div className="flex items-center justify-between text-[10px]">
-                <span className="font-bold text-slate-700 truncate">
-                  Lampiran Jadwal: {schedulePoster.fileName}
-                </span>
+                  return (
+                    <div
+                      key={emp.id}
+                      className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2.5 text-xs space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-extrabold text-slate-900">
+                              {emp.full_name}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[9px] font-bold">
+                              {emp.role}
+                            </span>
+                            {emp.role === "STAFF" && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
+                                  isQrOn
+                                    ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                    : "bg-slate-200 text-slate-600"
+                                }`}
+                              >
+                                QR: {isQrOn ? "AKTIF" : "NONAKTIF"}
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[10px] font-mono text-slate-500 block">
+                            {emp.emp_code} • PIN:{" "}
+                            <b className="text-slate-800">{displayPin}</b>
+                          </span>
+                          {emp.last_device && (
+                            <span className="text-[10px] font-mono text-indigo-700 block">
+                              HP Login: {emp.last_device.summary}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex gap-1.5 shrink-0 flex-wrap justify-end">
+                          {emp.role === "STAFF" && (
+                            <button
+                              type="button"
+                              onClick={() => openEmployeeQrModal(emp)}
+                              className="px-2 py-1 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold"
+                            >
+                              QR Anggota
+                            </button>
+                          )}
+                          {isAdminServer && emp.role === "STAFF" && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void setEmployeeQrModeByAdmin(emp, !isQrOn)
+                              }
+                              className={`px-2 py-1 rounded text-[10px] font-bold border ${
+                                isQrOn
+                                  ? "bg-rose-50 text-rose-700 border-rose-200"
+                                  : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              }`}
+                            >
+                              {isQrOn ? "Nonaktifkan QR" : "Aktifkan QR"}
+                            </button>
+                          )}
+                          {isAdminServer && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => beginEditEmployeeCard(emp)}
+                                className="px-2.5 py-1 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold"
+                              >
+                                Edit Jadwal & Data
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void deleteEmployee(emp)}
+                                className="px-2 py-1 rounded bg-rose-50 text-rose-700 text-[10px] font-bold"
+                              >
+                                Hapus
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* GRID JADWAL MINGGUAN SENIN - MINGGU */}
+                      {emp.role === "STAFF" && (
+                        <div className="grid grid-cols-7 gap-1 text-center pt-1 border-t border-slate-200/80">
+                          {DAYS_OF_WEEK.map((day) => {
+                            const code = wk[day] || "P";
+                            const preset =
+                              SHIFT_PRESETS[code] || SHIFT_PRESETS.P;
+                            return (
+                              <div
+                                key={day}
+                                className="rounded bg-white border border-slate-200 py-1 px-0.5"
+                              >
+                                <span className="block text-[9px] font-bold text-slate-400">
+                                  {day.slice(0, 3)}
+                                </span>
+                                <span
+                                  className={`inline-block mt-0.5 px-1.5 py-0.2 rounded text-[9px] font-extrabold ${preset.badgeClass}`}
+                                >
+                                  {code}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* TITIK KOORDINAT GPS KANTOR & RADIUS */}
+              <div className="pt-3 border-t border-slate-100 space-y-2">
+                <div className="flex items-center justify-between flex-wrap gap-1">
+                  <span className="text-[11px] font-bold text-slate-700">
+                    Titik Koordinat GPS Kantor & Radius Lock (Min. 150m)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={fillFromCurrentGps}
+                    className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold"
+                  >
+                    Ambil dari GPS Saat Ini
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <label className="block">
+                    <span className="text-[10px] font-bold text-slate-500">
+                      Latitude
+                    </span>
+                    <input
+                      type="text"
+                      value={latInput}
+                      onChange={(e) => setLatInput(e.target.value)}
+                      placeholder="-6.9148609"
+                      className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[10px] font-bold text-slate-500">
+                      Longitude
+                    </span>
+                    <input
+                      type="text"
+                      value={lngInput}
+                      onChange={(e) => setLngInput(e.target.value)}
+                      placeholder="109.744683"
+                      className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[10px] font-bold text-slate-500">
+                      Radius Lock (Meter)
+                    </span>
+                    <input
+                      type="number"
+                      min={150}
+                      value={radiusInput}
+                      onChange={(e) => setRadiusInput(e.target.value)}
+                      placeholder="150"
+                      className="mt-0.5 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                    />
+                  </label>
+                </div>
+
                 <button
                   type="button"
-                  onClick={() => setScheduleImageZoomOpen((prev) => !prev)}
-                  className="text-blue-600 font-bold underline shrink-0"
+                  onClick={() => void saveCustomLocation()}
+                  className="w-full py-2 rounded-lg bg-slate-900 text-white text-xs font-bold"
                 >
-                  {scheduleImageZoomOpen ? "Perkecil" : "Perbesar"}
+                  Simpan Titik Koordinat & Radius Lock
                 </button>
               </div>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={schedulePoster.imageDataUrl}
-                alt={schedulePoster.fileName}
-                onClick={() => setScheduleImageZoomOpen((prev) => !prev)}
-                className={`w-full rounded-lg border border-slate-200 cursor-pointer ${
-                  scheduleImageZoomOpen
-                    ? "max-h-[560px] object-contain"
-                    : "max-h-44 object-cover"
-                }`}
-              />
-            </div>
-          )}
-        </section>
+            </section>
+          </>
+        )}
 
-        {!isKaryawanMode && (
-          <section className="bg-white rounded-2xl p-3.5 border-t-4 border-t-amber-500 border border-slate-200/80 shadow-sm space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-extrabold text-slate-800">
-                6. Laporan Absensi Terpisah Per Karyawan (Harian, Mingguan,
-                Bulanan)
-              </h2>
-              <button
-                type="button"
-                onClick={toggleSelectAllReport}
-                className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[9px] font-bold"
-              >
-                {filteredEntries.length > 0 &&
-                selectedReportUuids.length === filteredEntries.length
-                  ? "Batal Pilih"
-                  : "Pilih Semua"}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5">
-              {(["Harian", "Mingguan", "Bulanan"] as const).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => {
-                    setReportFilter(tab);
-                    setSelectedReportUuids([]);
-                  }}
-                  className={`py-1.5 rounded-lg text-[10px] font-extrabold ${
-                    reportFilter === tab
-                      ? "bg-amber-500 text-slate-950"
-                      : "bg-slate-100 text-slate-600"
-                  }`}
-                >
-                  {tab}
-                </button>
-              ))}
-            </div>
-
-            <select
-              value={reportEmpFilter}
-              onChange={(e) => {
-                setReportEmpFilter(e.target.value);
-                setSelectedReportUuids([]);
-              }}
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold"
-            >
-              {staffList.map((s) => (
-                <option key={s.id} value={String(s.id)}>
-                  {s.full_name} ({s.emp_code})
-                </option>
-              ))}
-            </select>
-
-            <div className="grid grid-cols-3 gap-1.5 text-center text-[10px]">
-              <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200">
-                <div className="font-extrabold text-emerald-800">
-                  {separatedEmployeeReport.masukCount}x
+        {/* MODAL INSPEKSI FOTO VERIFIKASI ABSENSI */}
+        {inspectedPhotoModal && (
+          <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full p-4 shadow-2xl space-y-3 border border-slate-200">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    Inspeksi Keaslian Foto Absensi
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {inspectedPhotoModal.empName} ({inspectedPhotoModal.empCode})
+                  </p>
                 </div>
-                <div className="text-slate-600">Masuk</div>
-              </div>
-              <div className="p-2 rounded-lg bg-rose-50 border border-rose-200">
-                <div className="font-extrabold text-rose-800">
-                  {separatedEmployeeReport.keluarCount}x
-                </div>
-                <div className="text-slate-600">Keluar</div>
-              </div>
-              <div className="p-2 rounded-lg bg-amber-50 border border-amber-200">
-                <div className="font-extrabold text-amber-800">
-                  {separatedEmployeeReport.telatMenit}m
-                </div>
-                <div className="text-slate-600">Total Telat</div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => runInspection("XLSX")}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 text-white text-[10px] font-bold"
-              >
-                Inspeksi XLSX
-              </button>
-              <button
-                type="button"
-                onClick={() => exportReport("XLSX")}
-                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-bold"
-              >
-                Export Excel
-              </button>
-              <button
-                type="button"
-                onClick={() => exportReport("CSV")}
-                className="px-2.5 py-1 rounded-lg bg-blue-600 text-white text-[10px] font-bold"
-              >
-                Export CSV
-              </button>
-              <button
-                type="button"
-                onClick={() => exportReport("PDF")}
-                className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold"
-              >
-                Cetak / PDF
-              </button>
-            </div>
-
-            {inspectionMode !== "NONE" && inspectionNote && (
-              <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-[10px] text-amber-950 flex items-center justify-between gap-2">
-                <span>{inspectionNote}</span>
                 <button
                   type="button"
-                  onClick={() => setInspectionMode("NONE")}
-                  className="font-bold underline shrink-0"
+                  onClick={() => setInspectedPhotoModal(null)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold"
                 >
                   Tutup
                 </button>
               </div>
-            )}
 
-            <div className="space-y-1.5 max-h-64 overflow-y-auto">
-              {filteredEntries.length === 0 ? (
-                <div className="text-[10px] text-slate-400 text-center py-3">
-                  Belum ada catatan absensi untuk anggota &amp; periode ini.
-                </div>
-              ) : (
-                filteredEntries.map((item) => (
-                  <div
-                    key={item.client_uuid}
-                    className="p-2 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-[10px]"
-                  >
-                    {editingUuid === item.client_uuid ? (
-                      <div className="space-y-1.5 bg-white p-2 rounded-lg border border-blue-300">
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <select
-                            value={editType}
-                            onChange={(e) =>
-                              setEditType(
-                                e.target.value as "CLOCK_IN" | "CLOCK_OUT"
-                              )
-                            }
-                            className="rounded border border-slate-300 px-2 py-1 text-[10px] font-bold"
-                          >
-                            <option value="CLOCK_IN">MASUK</option>
-                            <option value="CLOCK_OUT">KELUAR</option>
-                          </select>
-                          <input
-                            type="datetime-local"
-                            value={editTimeLocal}
-                            onChange={(e) => setEditTimeLocal(e.target.value)}
-                            className="rounded border border-slate-300 px-2 py-1 text-[10px]"
-                          />
-                        </div>
-                        <input
-                          type="text"
-                          placeholder="Catatan / Keterangan"
-                          value={editNotes}
-                          onChange={(e) => setEditNotes(e.target.value)}
-                          className="w-full rounded border border-slate-300 px-2 py-1 text-[10px]"
-                        />
-                        <div className="flex justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setEditingUuid(null)}
-                            className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-bold"
-                          >
-                            Batal
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void commitEditEntry()}
-                            className="px-2.5 py-0.5 rounded bg-blue-600 text-white font-bold"
-                          >
-                            Simpan
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-start gap-2">
-                          <input
-                            type="checkbox"
-                            checked={selectedReportUuids.includes(
-                              item.client_uuid
-                            )}
-                            onChange={() => toggleReportUuid(item.client_uuid)}
-                            className="mt-0.5"
-                          />
-                          <div>
-                            <div className="font-extrabold text-slate-900">
-                              <span
-                                className={
-                                  item.entry_type === "CLOCK_OUT"
-                                    ? "text-rose-700"
-                                    : "text-emerald-700"
-                                }
-                              >
-                                {item.entry_type === "CLOCK_OUT"
-                                  ? "KELUAR"
-                                  : "MASUK"}
-                              </span>{" "}
-                              • {getJakartaDateStr(item.punched_at)} •{" "}
-                              <span className="font-mono">
-                                {formatTimeWIB(item.punched_at)} WIB
-                              </span>
-                            </div>
-                            <div className="text-slate-500">
-                              {item.notes || item.mode || "-"}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => startEditEntry(item)}
-                            className="px-2 py-0.5 rounded bg-blue-600 text-white text-[9px] font-bold"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void removeEntry(item)}
-                            className="px-2 py-0.5 rounded bg-rose-600 text-white text-[9px] font-bold"
-                          >
-                            Hapus
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ))
+              {inspectedPhotoModal.entry.selfie_data && (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={inspectedPhotoModal.entry.selfie_data}
+                  alt="Foto Verifikasi"
+                  className="w-full max-h-80 object-contain rounded-xl border border-slate-300 bg-black"
+                />
               )}
-            </div>
-          </section>
-        )}
 
-        {!isKaryawanMode && (
-          <section
-            ref={empFormSectionRef}
-            className="bg-white rounded-2xl p-3.5 border-t-4 border-t-slate-800 border border-slate-200/80 shadow-sm space-y-3"
-          >
-            <h2 className="text-xs font-extrabold text-slate-800">
-              7. Kelola Anggota, Kode Shift P/S/M/P-M/OFF, QR Karyawan &amp;
-              Titik GPS Kantor
-            </h2>
-
-            {isAdminServer && (
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="text-[11px] font-extrabold text-slate-800">
-                  {empForm.id
-                    ? `Edit Data & Jadwal: ${empForm.full_name}`
-                    : "Tambah / Ubah Data Anggota Karyawan"}
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-[11px] space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Status Keaslian:</span>
+                  <b className="text-emerald-700">
+                    {inspectedPhotoModal.authStatus}
+                  </b>
                 </div>
-
-                <div className="grid grid-cols-2 gap-1.5">
-                  <input
-                    type="text"
-                    placeholder="ID Karyawan"
-                    value={empForm.emp_code}
-                    onChange={(e) =>
-                      setEmpForm({ ...empForm, emp_code: e.target.value })
-                    }
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold uppercase"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Nama Lengkap"
-                    value={empForm.full_name}
-                    onChange={(e) =>
-                      setEmpForm({ ...empForm, full_name: e.target.value })
-                    }
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold"
-                  />
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Hari / Tanggal / Tahun:</span>
+                  <b>
+                    {inspectedPhotoModal.dayName},{" "}
+                    {inspectedPhotoModal.dateYearLabel}
+                  </b>
                 </div>
-
-                <div className="grid grid-cols-3 gap-1.5">
-                  <select
-                    value={empForm.role}
-                    onChange={(e) =>
-                      setEmpForm({
-                        ...empForm,
-                        role: e.target.value as RoleType,
-                      })
-                    }
-                    className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold"
-                  >
-                    <option value="STAFF">STAFF</option>
-                    <option value="MANAGER">MANAGER</option>
-                    <option value="ADMIN">ADMIN</option>
-                  </select>
-                  <input
-                    type="text"
-                    placeholder="PIN Login"
-                    value={empForm.pin_code}
-                    onChange={(e) =>
-                      setEmpForm({ ...empForm, pin_code: e.target.value })
-                    }
-                    className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-center"
-                  />
-                  <select
-                    value={empForm.shift_start_time}
-                    onChange={(e) => {
-                      const nextTime = e.target.value;
-                      const nextCode = shiftTimeToCode(nextTime);
-                      setEmpForm({
-                        ...empForm,
-                        shift_start_time: nextTime,
-                        weekly_schedule: buildDefaultWeeklySchedule(nextCode),
-                      });
-                    }}
-                    className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[10px] font-bold"
-                  >
-                    {SHIFT_OPTIONS.map((opt) => (
-                      <option key={opt.code} value={opt.time}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Jam Masuk / Keluar:</span>
+                  <b className="font-mono">
+                    {inspectedPhotoModal.inTimeWib} /{" "}
+                    {inspectedPhotoModal.outTimeWib}
+                  </b>
                 </div>
-
-                <div className="space-y-1">
-                  <div className="text-[10px] font-bold text-slate-600">
-                    Jadwal Mingguan Manual (Senin - Minggu):
-                  </div>
-                  <div className="grid grid-cols-7 gap-1">
-                    {DAYS_OF_WEEK.map((day) => {
-                      const val = empForm.weekly_schedule[day] || "P";
-                      return (
-                        <div key={day} className="text-center">
-                          <div className="text-[9px] font-bold text-slate-600 mb-0.5">
-                            {day.slice(0, 3)}
-                          </div>
-                          <select
-                            value={val}
-                            onChange={(e) =>
-                              setEmpForm({
-                                ...empForm,
-                                weekly_schedule: {
-                                  ...empForm.weekly_schedule,
-                                  [day]: e.target.value as ShiftCode,
-                                },
-                              })
-                            }
-                            className={`w-full rounded border px-0.5 py-1 text-[9px] font-extrabold text-center ${SHIFT_PRESETS[val].selectClass}`}
-                          >
-                            <option value="P">P</option>
-                            <option value="S">S</option>
-                            <option value="M">M</option>
-                            <option value="P/M">P/M</option>
-                            <option value="OFF">OFF</option>
-                          </select>
-                        </div>
-                      );
-                    })}
-                  </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Titik Koordinat GPS:</span>
+                  <b className="font-mono text-emerald-700">
+                    {inspectedPhotoModal.coordsLabel}
+                  </b>
                 </div>
-
-                <label className="flex items-center gap-2 text-[10px] font-bold text-slate-700 pt-0.5">
-                  <input
-                    type="checkbox"
-                    checked={empForm.qr_enabled}
-                    onChange={(e) =>
-                      setEmpForm({ ...empForm, qr_enabled: e.target.checked })
-                    }
-                  />
-                  Aktifkan Mode QR Code cadangan saat terjadi error foto selfie
-                </label>
-
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void saveEmployee()}
-                    className="flex-1 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold"
-                  >
-                    Simpan Data &amp; Jadwal Anggota
-                  </button>
-                  {empForm.id > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEmpForm({
-                          id: 0,
-                          emp_code: "",
-                          full_name: "",
-                          role: "STAFF",
-                          department: "Security Dormitory Batang",
-                          pin_code: "",
-                          shift_start_time: "07.00",
-                          weekly_schedule: buildDefaultWeeklySchedule("P"),
-                          qr_enabled: false,
-                        })
-                      }
-                      className="px-3 py-2 rounded-lg bg-slate-200 text-slate-700 text-xs font-bold"
-                    >
-                      Batal
-                    </button>
-                  )}
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Segel Kriptografi:</span>
+                  <b className="font-mono text-indigo-700">
+                    {inspectedPhotoModal.authSeal}
+                  </b>
                 </div>
               </div>
-            )}
 
-            <div className="space-y-1.5">
-              {employees.map((emp) => {
-                const codeUpper = emp.emp_code.toUpperCase();
-                const qrActive =
-                  qrPerEmpMap[codeUpper] !== undefined
-                    ? Boolean(qrPerEmpMap[codeUpper])
-                    : Boolean(emp.qr_enabled);
-                return (
-                  <div
-                    key={emp.emp_code}
-                    className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-[10px]"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-extrabold text-slate-900 truncate">
-                        {emp.full_name}{" "}
-                        <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[8.5px]">
-                          {emp.role}
-                        </span>
-                      </div>
-                      <div className="font-mono text-[9px] text-slate-600 truncate">
-                        {emp.emp_code} • PIN:{" "}
-                        {pinRegistryMap[codeUpper] || emp.pin_code || "-"}
-                      </div>
-                      {emp.last_device?.summary && (
-                        <div className="text-[9px] text-slate-500 truncate">
-                          HP: {emp.last_device.summary}
-                        </div>
-                      )}
-                    </div>
-
-                    {isAdminServer && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        {emp.role === "STAFF" && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void setEmployeeQrModeByAdmin(emp, !qrActive)
-                            }
-                            className={`px-2 py-1 rounded text-[9px] font-extrabold ${
-                              qrActive
-                                ? "bg-emerald-600 text-white"
-                                : "bg-slate-200 text-slate-700"
-                            }`}
-                          >
-                            {qrActive ? "QR: ON" : "QR: OFF"}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => beginEditEmployeeCard(emp)}
-                          className="px-2 py-1 rounded bg-blue-600 text-white text-[9px] font-bold"
-                        >
-                          Edit
-                        </button>
-                        {emp.role === "STAFF" && (
-                          <button
-                            type="button"
-                            onClick={() => void deleteEmployee(emp)}
-                            className="px-2 py-1 rounded bg-rose-600 text-white text-[9px] font-bold"
-                          >
-                            Hapus
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-extrabold text-slate-800">
-                  Titik Koordinat Kantor &amp; Radius Lock
-                </span>
+              {inspectedPhotoModal.entry.selfie_data && (
                 <button
                   type="button"
-                  onClick={fillFromCurrentGps}
-                  className="px-2 py-0.5 rounded bg-slate-800 text-white text-[9px] font-bold"
+                  onClick={() =>
+                    handleDownloadPhotoAsset({
+                      dataUrl: inspectedPhotoModal.entry.selfie_data!,
+                      empCode: inspectedPhotoModal.empCode,
+                      typeLabel:
+                        inspectedPhotoModal.entry.entry_type === "CLOCK_OUT"
+                          ? "KELUAR"
+                          : "MASUK",
+                      dateStr: getJakartaDateStr(
+                        inspectedPhotoModal.entry.punched_at
+                      ),
+                      timeWib: formatTimeWIB(
+                        inspectedPhotoModal.entry.punched_at
+                      ),
+                      coordsLabel: inspectedPhotoModal.coordsLabel,
+                      authSeal: inspectedPhotoModal.authSeal,
+                    })
+                  }
+                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
                 >
-                  Ambil GPS Saat Ini
+                  Unduh Foto Terverifikasi
                 </button>
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                <input
-                  type="text"
-                  value={latInput}
-                  onChange={(e) => setLatInput(e.target.value)}
-                  placeholder="Latitude"
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[10px] font-mono"
-                />
-                <input
-                  type="text"
-                  value={lngInput}
-                  onChange={(e) => setLngInput(e.target.value)}
-                  placeholder="Longitude"
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[10px] font-mono"
-                />
-                <input
-                  type="number"
-                  min={LOCKED_DEFAULT_RADIUS}
-                  value={radiusInput}
-                  onChange={(e) => setRadiusInput(e.target.value)}
-                  placeholder="Radius (m)"
-                  className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[10px] font-mono"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => void saveCustomLocation()}
-                className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
-              >
-                Simpan Titik GPS &amp; Radius Kantor
-              </button>
+              )}
             </div>
-          </section>
+          </div>
         )}
 
+        {/* MODAL PREVIEW & DOWNLOAD QR CODE ANGGOTA / KANTOR */}
         {qrModalState && (
-          <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-xs w-full p-4 space-y-3 text-center shadow-xl">
-              <div className="text-xs font-extrabold text-slate-900">
-                {qrModalState.title}
+          <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-sm w-full p-4 shadow-2xl space-y-3 border border-slate-200 text-center">
+              <div className="flex items-start justify-between text-left gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    {qrModalState.title}
+                  </h3>
+                  <p className="text-[10px] font-mono text-slate-500">
+                    {qrModalState.subtitle}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQrModalState(null)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold shrink-0"
+                >
+                  Tutup
+                </button>
               </div>
-              <div className="text-[10px] text-slate-500">
-                {qrModalState.subtitle}
+
+              <div className="flex justify-center py-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={qrModalState.qrImageUrl}
+                  alt={qrModalState.title}
+                  className="w-56 h-56 rounded-xl border border-slate-300 p-2 bg-white shadow-sm"
+                />
               </div>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={qrModalState.qrImageUrl}
-                alt={qrModalState.title}
-                className="w-56 h-56 mx-auto rounded-xl border border-slate-200 p-2 bg-white"
-              />
-              <div className="text-[9px] font-mono bg-slate-100 p-1.5 rounded break-all text-slate-700">
+
+              <div className="rounded-lg bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-[10px] font-mono text-slate-700 break-all">
                 {qrModalState.payloadText}
               </div>
-              <div className="grid grid-cols-2 gap-2">
+
+              <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() =>
@@ -8411,68 +9359,68 @@ export default function AbsensiMultiServerPage() {
                       qrModalState.title
                     )
                   }
-                  className="py-2 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold"
                 >
-                  Download PNG
+                  ⬇ Download Gambar QR
                 </button>
                 <button
                   type="button"
-                  onClick={() => setQrModalState(null)}
-                  className="py-2 rounded-lg bg-slate-200 text-slate-800 text-xs font-bold"
+                  onClick={() => {
+                    if (typeof navigator !== "undefined" && navigator.clipboard) {
+                      void navigator.clipboard.writeText(
+                        qrModalState.payloadText
+                      );
+                      notify("ok", "Kode QR disalin ke clipboard.");
+                    }
+                  }}
+                  className="px-3 py-2.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold"
                 >
-                  Tutup
+                  Salin Kode
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {inspectedPhotoModal && (
-          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-sm w-full p-4 space-y-2.5 shadow-xl text-[10px]">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-extrabold text-slate-900">
-                  Detail Verifikasi Foto Absen
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setInspectedPhotoModal(null)}
-                  className="px-2 py-0.5 rounded bg-slate-200 font-bold"
-                >
-                  Tutup
-                </button>
-              </div>
-              {inspectedPhotoModal.entry.selfie_data && (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={inspectedPhotoModal.entry.selfie_data}
-                  alt={inspectedPhotoModal.empName}
-                  className="w-full h-64 object-cover rounded-xl border border-slate-200"
-                />
-              )}
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+        {/* MODAL ZOOM GAMBAR JADWAL MINGGUAN */}
+        {scheduleImageZoomOpen && schedulePoster && !posterCleared && (
+          <div className="fixed inset-0 z-50 bg-slate-900/80 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-2xl w-full p-4 shadow-2xl space-y-3 border border-slate-200">
+              <div className="flex items-center justify-between gap-2">
                 <div>
-                  <b>Nama:</b> {inspectedPhotoModal.empName} (
-                  {inspectedPhotoModal.empCode})
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    Jadwal Mingguan: {schedulePoster.fileName}
+                  </h3>
+                  <p className="text-[10px] text-slate-500">
+                    Diunggah oleh {schedulePoster.uploadedBy} •{" "}
+                    {schedulePoster.uploadedAt}
+                  </p>
                 </div>
-                <div>
-                  <b>Hari / Tanggal:</b> {inspectedPhotoModal.dayName},{" "}
-                  {inspectedPhotoModal.dateYearLabel}
-                </div>
-                <div>
-                  <b>Masuk / Keluar:</b> {inspectedPhotoModal.inTimeWib} WIB /{" "}
-                  {inspectedPhotoModal.outTimeWib} WIB
-                </div>
-                <div>
-                  <b>GPS:</b> {inspectedPhotoModal.coordsLabel}
-                </div>
-                <div>
-                  <b>Status:</b> {inspectedPhotoModal.authStatus}
-                </div>
-                <div className="font-mono text-[9px] text-indigo-700">
-                  Seal: {inspectedPhotoModal.authSeal}
+                <div className="flex items-center gap-1.5">
+                  {isAdminServer && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteScheduleImage()}
+                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                    >
+                      Hapus Gambar
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setScheduleImageZoomOpen(false)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold"
+                  >
+                    Tutup
+                  </button>
                 </div>
               </div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={schedulePoster.imageDataUrl}
+                alt={schedulePoster.fileName}
+                className="w-full max-h-[75vh] object-contain rounded-xl border border-slate-200 bg-slate-50"
+              />
             </div>
           </div>
         )}
