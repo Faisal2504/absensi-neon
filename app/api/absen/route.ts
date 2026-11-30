@@ -4,6 +4,12 @@ import { createClient } from "@libsql/client";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+// ============================================================================
+// UBAH KODE PIN ADMIN DEFAULT DI SINI SETELAH COPY-PASTE KE SERVER
+// ============================================================================
+const DEFAULT_ADMIN_PIN = "252325";
+// ============================================================================
+
 type RoleType = "ADMIN" | "MANAGER" | "STAFF";
 type ShiftCode = "P" | "S" | "M" | "P/M" | "OFF";
 type DayKey =
@@ -70,6 +76,7 @@ interface SchedulePosterRecord {
 interface ServerStore {
   officeQr: string;
   companyLogo: string | null;
+  lastCodeAdminPin?: string;
   employees: EmployeeRecord[];
   locations: LocationRecord[];
   entries: PunchRecord[];
@@ -91,9 +98,12 @@ const DEFAULT_WEEKLY: WeeklyScheduleMap = {
   Minggu: "OFF",
 };
 
+const CLEAN_DEFAULT_ADMIN_PIN = String(DEFAULT_ADMIN_PIN || "0000").trim();
+
 const DEFAULT_STORE: ServerStore = {
   officeQr: "ABSENSI-KANTOR-MPI-BTG",
   companyLogo: null,
+  lastCodeAdminPin: CLEAN_DEFAULT_ADMIN_PIN,
   employees: [
     {
       id: 1,
@@ -101,7 +111,7 @@ const DEFAULT_STORE: ServerStore = {
       full_name: "Admin Operasional",
       role: "ADMIN",
       department: "Administrator",
-      pin_code: "0000",
+      pin_code: CLEAN_DEFAULT_ADMIN_PIN,
       shift_start_time: "07.00",
       weekly_schedule: { ...DEFAULT_WEEKLY },
       qr_enabled: true,
@@ -192,7 +202,7 @@ const DEFAULT_STORE: ServerStore = {
   qrPerEmployee: {},
   qrNotifications: {},
   pinMap: {
-    "ADM-001": "0000",
+    "ADM-001": CLEAN_DEFAULT_ADMIN_PIN,
     "MGR-001": "2026",
     "AP-SCRTY-MPI.22112026.0001": "1001",
     "DDS-SCRTY-MPI.22112026.0002": "0002",
@@ -208,11 +218,50 @@ const globalForAbsen = globalThis as unknown as {
   __tursoSchemaReady?: boolean;
 };
 
+function syncPinConsistency(store: ServerStore): ServerStore {
+  const normalizedPinMap: Record<string, string> = {};
+
+  if (store.pinMap && typeof store.pinMap === "object") {
+    for (const [rawCode, rawPin] of Object.entries(store.pinMap)) {
+      const code = String(rawCode || "").trim().toUpperCase();
+      const pin = String(rawPin ?? "").trim();
+      if (code && pin) {
+        normalizedPinMap[code] = pin;
+      }
+    }
+  }
+
+  const syncedEmployees = store.employees.map((emp) => {
+    const code = String(emp.emp_code || "").trim().toUpperCase();
+    const resolvedPin =
+      normalizedPinMap[code] ||
+      String(emp.pin_code ?? "").trim() ||
+      (code === "ADM-001" ? CLEAN_DEFAULT_ADMIN_PIN : "1001");
+
+    normalizedPinMap[code] = resolvedPin;
+    return {
+      ...emp,
+      emp_code: code,
+      pin_code: resolvedPin,
+    };
+  });
+
+  if (!normalizedPinMap["ADM-001"]) {
+    normalizedPinMap["ADM-001"] = CLEAN_DEFAULT_ADMIN_PIN;
+  }
+
+  return {
+    ...store,
+    employees: syncedEmployees,
+    pinMap: normalizedPinMap,
+  };
+}
+
 function getMemoryStore(): ServerStore {
   if (!globalForAbsen.__absensiMemoryStore) {
-    globalForAbsen.__absensiMemoryStore = JSON.parse(
-      JSON.stringify(DEFAULT_STORE)
-    ) as ServerStore;
+    globalForAbsen.__absensiMemoryStore = syncPinConsistency(
+      JSON.parse(JSON.stringify(DEFAULT_STORE)) as ServerStore
+    );
   }
   return globalForAbsen.__absensiMemoryStore;
 }
@@ -231,6 +280,41 @@ function getTursoClient() {
 
   if (!url) return null;
   return createClient({ url, authToken });
+}
+
+async function persistStore(store: ServerStore): Promise<boolean> {
+  const consistentStore = syncPinConsistency(store);
+  globalForAbsen.__absensiMemoryStore = consistentStore;
+
+  const turso = getTursoClient();
+  if (!turso) return false;
+
+  try {
+    if (!globalForAbsen.__tursoSchemaReady) {
+      await turso.execute(`
+        CREATE TABLE IF NOT EXISTS absensi_app_state (
+          id INTEGER PRIMARY KEY,
+          state_json TEXT NOT NULL,
+          updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      globalForAbsen.__tursoSchemaReady = true;
+    }
+
+    const serialized = JSON.stringify(consistentStore);
+    await turso.execute({
+      sql: `
+        INSERT INTO absensi_app_state (id, state_json, updated_at)
+        VALUES (1, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(id) DO UPDATE
+        SET state_json = excluded.state_json, updated_at = CURRENT_TIMESTAMP
+      `,
+      args: [serialized],
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function ensureTursoSchemaAndLoad(): Promise<{
@@ -271,7 +355,7 @@ async function ensureTursoSchemaAndLoad(): Promise<{
         typeof rawJson === "string" ? JSON.parse(rawJson) : rawJson
       ) as Partial<ServerStore>;
 
-      const merged: ServerStore = {
+      let merged: ServerStore = {
         ...mem,
         ...saved,
         companyLogo:
@@ -307,20 +391,33 @@ async function ensureTursoSchemaAndLoad(): Promise<{
         posterCleared: Boolean(saved.posterCleared),
       };
 
-      globalForAbsen.__absensiMemoryStore = merged;
+      // Deteksi otomatis:
+      // 1. Jika DEFAULT_ADMIN_PIN di kode server baru saja diubah -> terapkan ke DB Turso.
+      // 2. Jika diubah lewat Board APK Admin -> pertahankan PIN dari DB Turso.
+      const prevCodePin = String(saved.lastCodeAdminPin ?? "").trim();
+      const codePinChanged = prevCodePin !== CLEAN_DEFAULT_ADMIN_PIN;
+
+      merged = syncPinConsistency(merged);
+
+      if (codePinChanged) {
+        merged.lastCodeAdminPin = CLEAN_DEFAULT_ADMIN_PIN;
+        merged.pinMap["ADM-001"] = CLEAN_DEFAULT_ADMIN_PIN;
+        merged.employees = merged.employees.map((emp) =>
+          emp.emp_code.toUpperCase() === "ADM-001"
+            ? { ...emp, pin_code: CLEAN_DEFAULT_ADMIN_PIN }
+            : emp
+        );
+        await persistStore(merged);
+      } else {
+        globalForAbsen.__absensiMemoryStore = merged;
+      }
+
       return { store: merged, dbConnected: true };
     }
 
-    const initialPayload = JSON.stringify(mem);
-    await turso.execute({
-      sql: `
-        INSERT INTO absensi_app_state (id, state_json, updated_at)
-        VALUES (1, ?, CURRENT_TIMESTAMP)
-        ON CONFLICT(id) DO NOTHING
-      `,
-      args: [initialPayload],
-    });
-    return { store: mem, dbConnected: true };
+    const initialStore = syncPinConsistency(mem);
+    await persistStore(initialStore);
+    return { store: initialStore, dbConnected: true };
   } catch (err) {
     return {
       store: mem,
@@ -330,59 +427,29 @@ async function ensureTursoSchemaAndLoad(): Promise<{
   }
 }
 
-async function persistStore(store: ServerStore): Promise<boolean> {
-  globalForAbsen.__absensiMemoryStore = store;
-  const turso = getTursoClient();
-  if (!turso) return false;
-
-  try {
-    if (!globalForAbsen.__tursoSchemaReady) {
-      await turso.execute(`
-        CREATE TABLE IF NOT EXISTS absensi_app_state (
-          id INTEGER PRIMARY KEY,
-          state_json TEXT NOT NULL,
-          updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-        )
-      `);
-      globalForAbsen.__tursoSchemaReady = true;
-    }
-
-    const serialized = JSON.stringify(store);
-    await turso.execute({
-      sql: `
-        INSERT INTO absensi_app_state (id, state_json, updated_at)
-        VALUES (1, ?, CURRENT_TIMESTAMP)
-        ON CONFLICT(id) DO UPDATE
-        SET state_json = excluded.state_json, updated_at = CURRENT_TIMESTAMP
-      `,
-      args: [serialized],
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function buildStateResponse(
   store: ServerStore,
   dbConnected: boolean,
   extra: Record<string, unknown> = {}
 ) {
+  const consistent = syncPinConsistency(store);
   return NextResponse.json(
     {
       ok: true,
       dbConnected,
-      officeQr: store.officeQr,
-      companyLogo: store.companyLogo,
-      employees: store.employees,
-      locations: store.locations,
-      entries: store.entries,
-      weeklySchedules: store.weeklySchedules,
-      qrPerEmployee: store.qrPerEmployee,
-      qrNotifications: store.qrNotifications,
-      pinMap: store.pinMap,
-      schedulePoster: store.posterCleared ? null : store.schedulePoster,
-      posterCleared: store.posterCleared,
+      officeQr: consistent.officeQr,
+      companyLogo: consistent.companyLogo,
+      employees: consistent.employees,
+      locations: consistent.locations,
+      entries: consistent.entries,
+      weeklySchedules: consistent.weeklySchedules,
+      qrPerEmployee: consistent.qrPerEmployee,
+      qrNotifications: consistent.qrNotifications,
+      pinMap: consistent.pinMap,
+      schedulePoster: consistent.posterCleared
+        ? null
+        : consistent.schedulePoster,
+      posterCleared: consistent.posterCleared,
       ...extra,
     },
     {
@@ -479,28 +546,39 @@ export async function POST(req: NextRequest) {
         .toUpperCase();
       const name = String(payload.full_name || "").trim();
       const pin = String(payload.pin_code ?? "").trim();
+
       if (code && name) {
         const roleRaw = String(payload.role || "STAFF").toUpperCase();
         const role: RoleType =
-          roleRaw === "ADMIN" || roleRaw === "MANAGER" ? roleRaw : "STAFF";
+          code === "ADM-001"
+            ? "ADMIN"
+            : roleRaw === "ADMIN" || roleRaw === "MANAGER"
+            ? roleRaw
+            : "STAFF";
+
         const weekly =
           payload.weekly_schedule && typeof payload.weekly_schedule === "object"
             ? (payload.weekly_schedule as WeeklyScheduleMap)
             : { ...DEFAULT_WEEKLY };
-
-        store.weeklySchedules[code] = weekly;
-        if (pin) {
-          store.pinMap[code] = pin;
-        }
-        if (payload.qr_enabled !== undefined) {
-          store.qrPerEmployee[code] = Boolean(payload.qr_enabled);
-        }
 
         const idx = store.employees.findIndex(
           (e) =>
             e.emp_code.toUpperCase() === code ||
             (Number(payload.id || 0) > 0 && e.id === Number(payload.id))
         );
+
+        const resolvedPin =
+          pin ||
+          store.pinMap[code] ||
+          (idx >= 0 ? store.employees[idx].pin_code : "1001");
+
+        store.weeklySchedules[code] = weekly;
+        store.pinMap[code] = resolvedPin;
+
+        if (payload.qr_enabled !== undefined) {
+          store.qrPerEmployee[code] = Boolean(payload.qr_enabled);
+        }
+
         const record: EmployeeRecord = {
           id:
             idx >= 0
@@ -510,9 +588,12 @@ export async function POST(req: NextRequest) {
           full_name: name,
           role,
           department: String(
-            payload.department || "Security Dormitory Batang"
+            payload.department ||
+              (code === "ADM-001"
+                ? "Administrator"
+                : "Security Dormitory Batang")
           ),
-          pin_code: pin || (idx >= 0 ? store.employees[idx].pin_code : "1001"),
+          pin_code: resolvedPin,
           shift_start_time: String(payload.shift_start_time || "07.00"),
           weekly_schedule: weekly,
           qr_enabled:
@@ -534,13 +615,20 @@ export async function POST(req: NextRequest) {
         .trim()
         .toUpperCase();
       const id = Number(payload.id || 0);
-      store.employees = store.employees.filter(
-        (e) =>
-          !((code && e.emp_code.toUpperCase() === code) || (id > 0 && e.id === id))
-      );
-      if (code) {
-        delete store.pinMap[code];
-        delete store.qrPerEmployee[code];
+
+      // Lindungi akun Admin utama ADM-001 agar tidak terhapus tidak sengaja
+      if (code !== "ADM-001" && id !== 1) {
+        store.employees = store.employees.filter(
+          (e) =>
+            !(
+              (code && e.emp_code.toUpperCase() === code) ||
+              (id > 0 && e.id === id)
+            )
+        );
+        if (code) {
+          delete store.pinMap[code];
+          delete store.qrPerEmployee[code];
+        }
       }
     } else if (action === "SAVE_LOCATION") {
       const lat = Number(payload.latitude);
@@ -564,7 +652,6 @@ export async function POST(req: NextRequest) {
       if (nextQr) store.officeQr = nextQr;
     } else if (action === "SAVE_COMPANY_LOGO") {
       const logoData = String(payload.logoDataUrl || "").trim();
-      // Mendukung semua format gambar (GIF animasi, PNG, JPG, WebP, SVG, AVIF, BMP, ICO)
       if (logoData.startsWith("data:image/")) {
         store.companyLogo = logoData;
       }
@@ -598,16 +685,21 @@ export async function POST(req: NextRequest) {
         .trim()
         .toUpperCase();
       const pin = String(payload.pin_code ?? "").trim();
-      const matched = store.employees.find((e) => {
+      const consistent = syncPinConsistency(store);
+
+      const matched = consistent.employees.find((e) => {
         const empCode = e.emp_code.toUpperCase();
-        const empPin = String(store.pinMap[empCode] ?? e.pin_code ?? "").trim();
+        const empPin = String(
+          consistent.pinMap[empCode] ?? e.pin_code ?? ""
+        ).trim();
         return (
           (empCode === codeOrName || e.full_name.toUpperCase() === codeOrName) &&
           empPin === pin
         );
       });
-      const saved = await persistStore(store);
-      return buildStateResponse(store, dbConnected || saved, {
+
+      const saved = await persistStore(consistent);
+      return buildStateResponse(consistent, dbConnected || saved, {
         matchedEmployee: matched || null,
       });
     } else if (action === "AI_GEMINI_SYNC_SCHEDULE") {
@@ -634,8 +726,9 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const savedToDb = await persistStore(store);
-    return buildStateResponse(store, dbConnected || savedToDb, {
+    const consistentStore = syncPinConsistency(store);
+    const savedToDb = await persistStore(consistentStore);
+    return buildStateResponse(consistentStore, dbConnected || savedToDb, {
       syncedCount,
       syncedUuids,
     });
@@ -649,6 +742,7 @@ export async function POST(req: NextRequest) {
         employees: store.employees,
         locations: store.locations,
         entries: store.entries,
+        pinMap: store.pinMap,
       },
       { status: 500 }
     );
