@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { createClient, Client } from "@libsql/client";
+import { createClient, Client } from "@libsql/client/web";
 
+export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 function getTurso(): Client {
@@ -15,7 +16,7 @@ function getTurso(): Client {
     ""
   ).trim();
 
-  if (!url) throw new Error("TURSO_DATABASE_URL belum diatur di Vercel");
+  if (!url) throw new Error("TURSO_DATABASE_URL belum diatur di Cloudflare");
   return createClient({ url, authToken });
 }
 
