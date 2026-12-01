@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
 
+export const runtime = 'edge';
+export const dynamic = 'force-dynamic';
+
 async function ensureTables() {
   await sql`
     CREATE TABLE IF NOT EXISTS karyawan (
@@ -122,6 +125,3 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ status: 'error', message: String(error) }, { status: 500 });
   }
 }
-
-      
-  
