@@ -1,9 +1,10 @@
 {
+  "id": "/",
   "name": "Fast Absensi Pro MFR",
   "short_name": "Absensi MFR",
   "description": "Sistem Absensi Karyawan & Security Dormitory Batang",
-  "start_url": "https://NAMA-APP-ANDA.netlify.app/",
-  "scope": "https://NAMA-APP-ANDA.netlify.app/",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
   "background_color": "#ECEFF4",
@@ -13,13 +14,13 @@
       "src": "/fast-absensi-pro-mfr.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "/fast-absensi-pro-mfr.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }
