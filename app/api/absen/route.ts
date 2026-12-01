@@ -1,138 +1,75 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@libsql/client/web';
+import { sql } from '@/lib/db';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
-function getDb() {
-  const url = process.env.TURSO_DATABASE_URL;
-  const authToken = process.env.TURSO_AUTH_TOKEN;
-
-  if (!url || !authToken) {
-    throw new Error('TURSO_DATABASE_URL atau TURSO_AUTH_TOKEN belum diatur di Cloudflare Pages.');
-  }
-
-  return createClient({
-    url,
-    authToken,
-  });
-}
-
-async function initTable(db: ReturnType<typeof getDb>) {
-  await db.execute(`
-    CREATE TABLE IF NOT EXISTS absensi_store (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL,
-      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+async function ensureTables() {
+  await sql`
+    CREATE TABLE IF NOT EXISTS karyawan (
+      id TEXT PRIMARY KEY,
+      nama TEXT NOT NULL,
+      jabatan TEXT,
+      shift TEXT,
+      pin TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
-  `);
+  `;
 }
 
-export async function GET(req: NextRequest) {
+export async function GET() {
   try {
-    const db = getDb();
-    await initTable(db);
-
-    const { searchParams } = new URL(req.url);
-    const key = searchParams.get('key');
-
-    if (key) {
-      const res = await db.execute({
-        sql: 'SELECT value FROM absensi_store WHERE key = ?',
-        args: [key],
-      });
-      if (res.rows.length === 0) {
-        return NextResponse.json({ success: true, data: null });
-      }
-      return NextResponse.json({
-        success: true,
-        data: JSON.parse(String(res.rows[0].value)),
-      });
-    }
-
-    const allRes = await db.execute('SELECT key, value FROM absensi_store');
-    const store: Record<string, unknown> = {};
-    for (const row of allRes.rows) {
-      try {
-        store[String(row.key)] = JSON.parse(String(row.value));
-      } catch {
-        store[String(row.key)] = row.value;
-      }
-    }
-
-    return NextResponse.json({ success: true, data: store });
+    await ensureTables();
+    const rows = await sql`SELECT * FROM karyawan ORDER BY nama ASC`;
+    return NextResponse.json({ success: true, data: rows });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Gagal membaca database Turso';
+    const message = error instanceof Error ? error.message : 'Gagal memuat data karyawan';
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const db = getDb();
-    await initTable(db);
-
+    await ensureTables();
     const body = await req.json();
-    const { key, value, bulk } = body;
+    const { id, nama, jabatan, shift, pin } = body;
 
-    if (bulk && typeof bulk === 'object') {
-      for (const [k, v] of Object.entries(bulk)) {
-        await db.execute({
-          sql: `
-            INSERT INTO absensi_store (key, value, updated_at)
-            VALUES (?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(key) DO UPDATE SET
-              value = excluded.value,
-              updated_at = CURRENT_TIMESTAMP
-          `,
-          args: [k, JSON.stringify(v)],
-        });
-      }
-      return NextResponse.json({ success: true });
+    if (!nama) {
+      return NextResponse.json({ success: false, error: 'Nama karyawan wajib diisi' }, { status: 400 });
     }
 
-    if (!key) {
-      return NextResponse.json({ success: false, error: 'Parameter key wajib diisi' }, { status: 400 });
-    }
+    const empId = id || String(Date.now());
+    await sql`
+      INSERT INTO karyawan (id, nama, jabatan, shift, pin)
+      VALUES (${empId}, ${nama}, ${jabatan || ''}, ${shift || 'P'}, ${pin || ''})
+      ON CONFLICT(id) DO UPDATE SET
+        nama = excluded.nama,
+        jabatan = excluded.jabatan,
+        shift = excluded.shift,
+        pin = excluded.pin
+    `;
 
-    await db.execute({
-      sql: `
-        INSERT INTO absensi_store (key, value, updated_at)
-        VALUES (?, ?, CURRENT_TIMESTAMP)
-        ON CONFLICT(key) DO UPDATE SET
-          value = excluded.value,
-          updated_at = CURRENT_TIMESTAMP
-      `,
-      args: [String(key), JSON.stringify(value)],
-    });
-
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, id: empId });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Gagal menyimpan ke database Turso';
+    const message = error instanceof Error ? error.message : 'Gagal menyimpan data karyawan';
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
   try {
-    const db = getDb();
-    await initTable(db);
-
+    await ensureTables();
     const { searchParams } = new URL(req.url);
-    const key = searchParams.get('key');
+    const id = searchParams.get('id');
 
-    if (!key) {
-      return NextResponse.json({ success: false, error: 'Parameter key wajib diisi' }, { status: 400 });
+    if (!id) {
+      return NextResponse.json({ success: false, error: 'ID karyawan wajib diisi' }, { status: 400 });
     }
 
-    await db.execute({
-      sql: 'DELETE FROM absensi_store WHERE key = ?',
-      args: [key],
-    });
-
+    await sql`DELETE FROM karyawan WHERE id = ${id}`;
     return NextResponse.json({ success: true });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Gagal menghapus data Turso';
+    const message = error instanceof Error ? error.message : 'Gagal menghapus karyawan';
     return NextResponse.json({ success: false, error: message }, { status: 500 });
   }
 }
