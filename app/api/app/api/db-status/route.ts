@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@libsql/client";
+import { createClient } from "@libsql/client/web";
 
 export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
+export const runtime = "edge";
 
 export async function GET() {
   const envNamesFound = Object.keys(process.env).filter((k) =>
@@ -26,7 +26,7 @@ export async function GET() {
       ok: false,
       dbConnected: false,
       reason:
-        "TURSO_DATABASE_URL belum ditemukan di process.env (pastikan integrasi Turso terhubung di Vercel lalu Redeploy).",
+        "TURSO_DATABASE_URL belum ditemukan di process.env (pastikan variabel Turso sudah ditambahkan di Cloudflare Pages lalu Redeploy).",
       envNamesFound,
     });
   }
