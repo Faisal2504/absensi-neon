@@ -1,13 +1,20 @@
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
-export const metadata = {
-  title: "FAST ABSENSI PRO",
-  description: "Aplikasi Absensi Karyawan QR & GPS Real-Time",
+export const metadata: Metadata = {
+  title: "Fast Absensi Pro MFR",
+  description: "Sistem Absensi Karyawan & Security Dormitory Batang",
   manifest: "/manifest.json",
   icons: {
-    icon: "/fast-absensi-pro-mfr-192.png",
-    apple: "/fast-absensi-pro-mfr-192.png",
+    icon: "/fast-absensi-pro-mfr.png",
+    apple: "/fast-absensi-pro-mfr.png",
   },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#061B44",
+  width: "device-width",
+  initialScale: 1,
 };
 
 export default function RootLayout({
@@ -17,7 +24,23 @@ export default function RootLayout({
 }) {
   return (
     <html lang="id">
-      <body>{children}</body>
+      <head>
+        <link rel="manifest" href="/manifest.json" />
+      </head>
+      <body>
+        {children}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              if ('serviceWorker' in navigator) {
+                window.addEventListener('load', function() {
+                  navigator.serviceWorker.register('/sw.js').catch(function() {});
+                });
+              }
+            `,
+          }}
+        />
+      </body>
     </html>
   );
 }
