@@ -1,6 +1,9 @@
 name: Verify isolated Turso staging connection
 
 on:
+  push:
+    branches:
+      - workers-staging-prep
   workflow_dispatch:
 
 permissions:
