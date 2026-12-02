@@ -32,6 +32,12 @@ function randomBytes(length: number): Uint8Array {
   return bytes;
 }
 
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return toBase64Url(new Uint8Array(digest));
@@ -71,7 +77,7 @@ export async function hashPin(pin: string): Promise<string> {
     {
       name: "PBKDF2",
       hash: "SHA-256",
-      salt,
+      salt: toArrayBuffer(salt),
       iterations: PIN_HASH_ITERATIONS,
     },
     key,
@@ -110,7 +116,7 @@ export async function verifyPin(pin: string, storedHash: string): Promise<boolea
       ["deriveBits"]
     );
     const actualBuffer = await crypto.subtle.deriveBits(
-      { name: "PBKDF2", hash: "SHA-256", salt, iterations },
+      { name: "PBKDF2", hash: "SHA-256", salt: toArrayBuffer(salt), iterations },
       key,
       256
     );
