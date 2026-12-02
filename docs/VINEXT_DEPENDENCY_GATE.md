@@ -69,4 +69,4 @@ Temuan keamanan tersebut lebih penting daripada mempercepat upgrade dependency. 
 
 ## Status
 
-Konfigurasi awal dan dokumen dependency gate sudah dibuat. Matriks dependency Vinext terbaru sudah diverifikasi dari manifest paket resmi. Audit source awal menemukan beberapa isu keamanan dan kontrak API yang perlu dibereskan sebelum uji dengan data nyata. Belum ada dependency yang dipasang atau diperbarui, belum ada perubahan database/secrets, dan belum ada deployment. Tahap selanjutnya adalah audit lengkap kontrak API dan menyiapkan upgrade React 19 yang terisolasi di branch ini.
+Konfigurasi awal dan dokumen dependency gate sudah dibuat. Matriks dependency Vinext terbaru sudah diverifikasi dari manifest paket resmi. Audit source menemukan isu keamanan dan ketidakcocokan kontrak API. Mitigasi service worker sudah diterapkan; rencana perbaikan API terperinci ada di \`docs/API_SECURITY_REMEDIATION_PLAN.md\`. Belum ada dependency yang dipasang atau diperbarui, belum ada perubahan database/secrets, dan belum ada deployment. Tahap selanjutnya adalah audit lengkap kontrak API dan menyiapkan upgrade React 19 yang terisolasi di branch ini.
