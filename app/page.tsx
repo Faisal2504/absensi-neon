@@ -1959,6 +1959,31 @@ export default function AbsensiMultiServerPage() {
   const [isPrivilegedAuthed, setIsPrivilegedAuthed] = useState<boolean>(false);
   const [pinEntry, setPinEntry] = useState("");
 
+  useEffect(() => {
+    if (boot.isDeviceLockedKaryawan || boot.serverMode === "KARYAWAN") return;
+    let cancelled = false;
+    fetch("/api/auth/session", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.authenticated && (data.role === "ADMIN" || data.role === "MANAGER")) {
+          setServerMode(data.role);
+          setIsPrivilegedAuthed(true);
+          localStorage.setItem(AUTH_SERVER_KEY, data.role);
+        } else {
+          setIsPrivilegedAuthed(false);
+          localStorage.removeItem(AUTH_SERVER_KEY);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsPrivilegedAuthed(false);
+          localStorage.removeItem(AUTH_SERVER_KEY);
+        }
+      });
+    return () => { cancelled = true; };
+  }, [boot.isDeviceLockedKaryawan, boot.serverMode]);
+
   const [employees, setEmployees] = useState<Employee[]>(boot.employees);
   const [pinRegistryMap, setPinRegistryMap] = useState<Record<string, string>>(
     boot.pinMap
@@ -6932,6 +6957,7 @@ export default function AbsensiMultiServerPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    void fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
                     localStorage.removeItem(AUTH_SERVER_KEY);
                     setIsPrivilegedAuthed(false);
                     setServerMode("ADMIN");
@@ -6947,6 +6973,7 @@ export default function AbsensiMultiServerPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    void fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
                     localStorage.removeItem(AUTH_SERVER_KEY);
                     setIsPrivilegedAuthed(false);
                     setServerMode("MANAGER");
