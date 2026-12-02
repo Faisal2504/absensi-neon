@@ -157,7 +157,7 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-const APP_LOGO_SRC = "/fast-absensi-pro-mfr.png";
+const APP_LOGO_SRC = "/fast-absensi-pro-mfr-512.png";
 
 const MURINDA_SVG_MARKUP = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 84" width="360" height="84"><rect width="360" height="84" rx="10" fill="#061B44"/><text x="14" y="57" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-size="48" fill="#FFFFFF" letter-spacing="1.5">MURINDA</text><path d="M236 55 L344 16 L292 58 L352 49 L252 74 Z" fill="#DC2626"/><path d="M224 61 L332 24 L282 62 Z" fill="#991B1B"/></svg>`;
 
