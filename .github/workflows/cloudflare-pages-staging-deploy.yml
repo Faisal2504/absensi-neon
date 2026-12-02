@@ -59,7 +59,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx --yes wrangler@latest pages deploy .vercel/output/static --project-name=absensi-neon --branch=staging --commit-hash="$GITHUB_SHA" --commit-message="Staging deploy $GITHUB_SHA"
+        run: npx --yes wrangler@latest pages deploy .vercel/output/static --no-bundle --project-name=absensi-neon --branch=staging --commit-hash="$GITHUB_SHA" --commit-message="Staging deploy $GITHUB_SHA"
 
       - name: Verify deployed PWA endpoints
         run: |
