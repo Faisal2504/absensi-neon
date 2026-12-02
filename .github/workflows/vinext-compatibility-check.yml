@@ -25,8 +25,11 @@ jobs:
       - name: Install repository dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Install Vite for the compatibility scanner
-        run: npm install --no-save --no-package-lock vite
+      - name: Install Vinext and Vite locally for compatibility scan
+        run: npm install --no-save --no-package-lock vite vinext
 
-      - name: Run vinext compatibility check
-        run: npx --yes vinext check
+      - name: Verify local scanner dependencies
+        run: node -e "console.log('vite:', require.resolve('vite/package.json')); console.log('vinext:', require.resolve('vinext/package.json'))"
+
+      - name: Run local Vinext compatibility check
+        run: ./node_modules/.bin/vinext check
