@@ -1820,7 +1820,6 @@ function getInitialBoot() {
   try {
     const params = new URLSearchParams(window.location.search);
     const qServer = (params.get("server") || "").toLowerCase();
-    const savedAuthServer = localStorage.getItem(AUTH_SERVER_KEY);
 
     if (
       qServer === "karyawan" ||
@@ -1834,10 +1833,10 @@ function getInitialBoot() {
       isAuthenticatedPrivileged = false;
     } else if (qServer === "manager") {
       serverMode = "MANAGER";
-      isAuthenticatedPrivileged = savedAuthServer === "MANAGER";
+      isAuthenticatedPrivileged = false;
     } else {
       serverMode = "ADMIN";
-      isAuthenticatedPrivileged = savedAuthServer === "ADMIN";
+      isAuthenticatedPrivileged = false;
     }
 
     const savedQr = localStorage.getItem(QR_CODE_KEY);
@@ -1957,9 +1956,7 @@ export default function AbsensiMultiServerPage() {
     useState<BeforeInstallPromptEvent | null>(null);
   const [installGuideOpen, setInstallGuideOpen] = useState<boolean>(false);
 
-  const [isPrivilegedAuthed, setIsPrivilegedAuthed] = useState<boolean>(
-    boot.isAuthenticatedPrivileged
-  );
+  const [isPrivilegedAuthed, setIsPrivilegedAuthed] = useState<boolean>(false);
   const [pinEntry, setPinEntry] = useState("");
 
   const [employees, setEmployees] = useState<Employee[]>(boot.employees);
@@ -5093,17 +5090,26 @@ export default function AbsensiMultiServerPage() {
     );
   };
 
-  const verifyPrivilegedLogin = (e?: React.FormEvent) => {
+  const verifyPrivilegedLogin = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const expectedPin =
-      activeUser?.pin_code || (isManagerServer ? "2026" : "0000");
-    if (pinEntry.trim() === expectedPin) {
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ role: serverMode, pin: pinEntry.trim() }),
+        cache: "no-store",
+      });
+      const data = await response.json();
+      if (!response.ok || !data?.authenticated) {
+        notify("err", data?.error || "Login " + serverMode + " gagal.");
+        return;
+      }
       localStorage.setItem(AUTH_SERVER_KEY, serverMode);
       setIsPrivilegedAuthed(true);
       setPinEntry("");
-      notify("ok", `Login ${serverMode} berhasil.`);
-    } else {
-      notify("err", `PIN ${serverMode} salah.`);
+      notify("ok", "Login " + serverMode + " berhasil melalui server.");
+    } catch {
+      notify("err", "Server autentikasi tidak dapat dihubungi.");
     }
   };
 
@@ -6583,9 +6589,7 @@ export default function AbsensiMultiServerPage() {
             type="password"
             inputMode="numeric"
             placeholder={
-              isManagerServer
-                ? "PIN Manager (default: 2026)"
-                : "PIN Admin (default: 0000)"
+              isManagerServer ? "Masukkan PIN Manager" : "Masukkan PIN Admin"
             }
             value={pinEntry}
             onChange={(e) => setPinEntry(e.target.value)}
