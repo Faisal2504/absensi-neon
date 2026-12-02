@@ -50,7 +50,7 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    if (!/^\\d{4,12}$/.test(pin)) {
+    if (!/^\d{4,12}$/.test(pin)) {
       return NextResponse.json(
         { ok: false, error: "PIN harus 4 sampai 12 angka." },
         { status: 400 }
