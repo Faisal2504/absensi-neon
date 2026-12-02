@@ -1,6 +1,4 @@
 import type { Metadata, Viewport } from 'next';
-import PwaRegistrar from '@/components/PwaRegistrar';
-import './globals.css';
 
 export const metadata: Metadata = {
   title: 'Absensi Neon',
@@ -24,10 +22,23 @@ export default function RootLayout({
 }) {
   return (
     <html lang="id">
-      <body>
-        <PwaRegistrar />
-        {children}
-      </body>
+      <head>
+        <link rel="manifest" href="/manifest.json" />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              if ('serviceWorker' in navigator) {
+                window.addEventListener('load', function() {
+                  navigator.serviceWorker.register('/sw.js').catch(function(err) {
+                    console.error('SW gagal:', err);
+                  });
+                });
+              }
+            `,
+          }}
+        />
+      </head>
+      <body>{children}</body>
     </html>
   );
 }
