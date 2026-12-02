@@ -3,7 +3,7 @@ name: Verify isolated Turso staging connection
 on:
   push:
     branches:
-      - workers-staging-prep
+      - staging
   workflow_dispatch:
 
 permissions:
@@ -19,7 +19,7 @@ jobs:
       - name: Checkout staging preparation branch
         uses: actions/checkout@v4
         with:
-          ref: workers-staging-prep
+          ref: staging
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
