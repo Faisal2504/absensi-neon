@@ -1,0 +1,30 @@
+name: Vinext compatibility check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    name: Read-only compatibility assessment
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout staging preparation branch
+        uses: actions/checkout@v4
+        with:
+          ref: workers-staging-prep
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install repository dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run vinext compatibility check
+        run: npx --yes vinext check
