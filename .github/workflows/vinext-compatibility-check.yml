@@ -25,5 +25,8 @@ jobs:
       - name: Install repository dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Install Vite for the compatibility scanner
+        run: npm install --no-save --no-package-lock vite
+
       - name: Run vinext compatibility check
         run: npx --yes vinext check
