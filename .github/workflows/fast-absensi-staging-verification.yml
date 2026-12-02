@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/fast-absensi-api-compatibility
+      - staging
   workflow_dispatch:
 
 permissions:
