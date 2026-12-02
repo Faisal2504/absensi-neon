@@ -12,7 +12,7 @@ import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
-    private val appUrl = "https://absensi-neon.pages.dev/" // Hosted application endpoint
+    private val appUrl = "https://absensi-neon.pages.dev/" // Hosted PWA application endpoint
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
