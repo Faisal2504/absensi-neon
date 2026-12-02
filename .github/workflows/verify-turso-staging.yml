@@ -31,8 +31,8 @@ jobs:
 
       - name: Verify staging URL and read-only connection
         env:
-          TURSO_DATABASE_URL: ${{ vars.TURSO_DATABASE_URL }}
-          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          TURSO_DATABASE_URL: ${{ vars.TURSO_DATABASE_URL || secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN || vars.TURSO_AUTH_TOKEN }}
         run: |
           node --input-type=module <<'NODE'
           import { createClient } from "@libsql/client";
