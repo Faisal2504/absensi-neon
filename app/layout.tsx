@@ -1,20 +1,20 @@
-import type { Metadata, Viewport } from "next";
-import "./globals.css";
+import type { Metadata, Viewport } from 'next';
+import PwaRegistrar from '@/components/PwaRegistrar';
+import './globals.css';
 
 export const metadata: Metadata = {
-  title: "Fast Absensi Pro MFR",
-  description: "Sistem Absensi Karyawan & Security Dormitory Batang",
-  manifest: "/manifest.json",
-  icons: {
-    icon: "/fast-absensi-pro-mfr.png",
-    apple: "/fast-absensi-pro-mfr.png",
+  title: 'Absensi Neon',
+  description: 'Aplikasi Absensi Karyawan',
+  manifest: '/manifest.json',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'Absensi Neon',
   },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#061B44",
-  width: "device-width",
-  initialScale: 1,
+  themeColor: '#1d4ed8',
 };
 
 export default function RootLayout({
@@ -24,22 +24,9 @@ export default function RootLayout({
 }) {
   return (
     <html lang="id">
-      <head>
-        <link rel="manifest" href="/manifest.json" />
-      </head>
       <body>
+        <PwaRegistrar />
         {children}
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              if ('serviceWorker' in navigator) {
-                window.addEventListener('load', function() {
-                  navigator.serviceWorker.register('/sw.js').catch(function() {});
-                });
-              }
-            `,
-          }}
-        />
       </body>
     </html>
   );
