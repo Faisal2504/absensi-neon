@@ -6,8 +6,8 @@ export const metadata: Metadata = {
   description: "Sistem Absensi Karyawan & Security Dormitory Batang",
   manifest: "/manifest.json",
   icons: {
-    icon: "/fast-absensi-pro-mfr.png",
-    apple: "/fast-absensi-pro-mfr.png",
+    icon: "/fast-absensi-pro-mfr-512.png",
+    apple: "/fast-absensi-pro-mfr-512.png",
   },
 };
 
