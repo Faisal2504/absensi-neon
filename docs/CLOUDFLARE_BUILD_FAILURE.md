@@ -1,47 +1,39 @@
-# Cloudflare staging build failure — 2026-12-02
+# Cloudflare staging build verification — 2026-12-02
 
-Branch: `staging`  
-Failing commit: `403f3cb0fdb1e44d73dc4f24e696b21282ca81f2`  
-GitHub Actions run: https://github.com/Faisal2504/absensi-neon/actions/runs/46834021400
+Branch: `staging`
+Verified commit: `38ea8368010c4d1628f7899f08375db73e950bb4`
+GitHub Actions run: https://github.com/Faisal2504/absensi-neon/actions/runs/46834447891
 
-## Verified result
+## Latest verified result
 
-- `npm install --no-audit --no-fund`: passed.
-- `npx tsc --noEmit`: passed.
-- `npm run build` (Next.js): passed.
-- `npm run pages:build` (Cloudflare Pages adapter): failed.
+The complete staging verification workflow passed on the current staging commit:
 
-The adapter failure is reproducible after Next.js compilation and Vercel output generation. esbuild reports:
+- Dependency installation: passed.
+- TypeScript check (`npx tsc --noEmit`): passed.
+- Next.js production build (`npm run build`): passed.
+- Cloudflare Pages compatibility build (`npm run pages:build`): passed.
 
-```text
-Could not resolve "async_hooks"
-The package "async_hooks" wasn't found on the file system but is built into node.
-```
+The earlier Pages adapter build failed on `async_hooks` while using `@cloudflare/next-on-pages@1.13.4`. Staging was updated to `@cloudflare/next-on-pages@1.13.7`, which includes the upstream fix for that bundling issue. The latest successful run verifies that the adapter build now completes.
 
-The failing toolchain resolved Vercel CLI 68.2.0 at build time. At the failing commit, the repo pinned `@cloudflare/next-on-pages@1.13.4`, used Next.js 14.2.18, and had `nodejs_compat` with compatibility date 2024-09-23. A later staging-only commit updates the adapter to 1.13.7.
+## Important distinction: build is not deployment
 
-## Interpretation
+A successful `pages:build` job only proves that the repository can generate the Cloudflare Pages output. It does not publish a Cloudflare deployment or prove that the live URL, runtime bindings, database, or API routes work.
 
-This is an adapter/toolchain packaging failure, not a TypeScript error or a failure in the ordinary Next.js production build. Do not remove the `async_hooks` alias from `next.config.mjs` as a blind workaround.
+The repository workflow currently runs validation only. It does not run `wrangler pages deploy`. No successful Cloudflare deployment or staging runtime test has been verified in this workflow.
 
-The upstream next-on-pages fix for this exact `async_hooks` bundling error was released in 1.13.6 (mark `async_hooks` as external). Staging has therefore been updated to 1.13.7, which includes that fix. This is a targeted compatibility test only: the package is now deprecated/archived, so it is not a durable long-term platform strategy.
+## Adapter lifecycle
 
-The Cloudflare documentation now recommends Vinext for new projects and documents OpenNext as the maintenance adapter for existing Next.js projects. Current OpenNext Cloudflare documentation supports Next.js 15 and 16, not Next.js 14. Therefore the current Next 14 app cannot be moved directly to OpenNext without a separately tested framework upgrade.
+`@cloudflare/next-on-pages` is deprecated/archived and should be treated as a temporary compatibility path. Cloudflare recommends Vinext for new projects and OpenNext as the adapter for existing Next.js projects. Current OpenNext Cloudflare documentation supports Next.js 15 and 16, not Next.js 14. A move to OpenNext therefore needs a separately tested framework upgrade and must not be mixed into this staging fix.
 
-## Safe next plan
-
-1. Keep this failure visible; do not mark the Pages build green.
-2. In a separate branch, test the narrow Vercel CLI pin workaround against the current Pages adapter. Do not modify production.
-3. In a separate migration branch, upgrade Next.js to a patched supported line and validate the app before switching adapters. Next.js 14.2.35 is the patched 14.x line listed in current security guidance; OpenNext requires moving to supported Next.js 15 or 16.
-4. Evaluate OpenNext on Cloudflare Workers separately from Pages. Preserve the current Pages branch until a full preview and API test pass.
-5. Do not configure database bindings or run auth/session tests until staging secrets are verified as separate from production.
-
-## Security and application blockers remain
+## Release blockers — preserve existing features
 
 - `/api/absen` currently exposes generic read/write/delete operations without session/role authorization.
 - `/api/karyawan` returns PIN fields and has default demo accounts.
 - `/api/all-in` exposes PIN-bearing employee records and seeds a predictable admin PIN.
-- Main UI still contains PIN-bearing client-side state and QR generation paths; migrate the full login/QR flow before removing compatibility.
-- The existing privileged session helper uses the general `getDb()` connection and must not be invoked until a dedicated staging Turso database is verified.
+- Employee login, QR, offline queue, and sync need a coordinated server-side authorization migration; do not lock routes blindly or remove compatibility.
+- The privileged session helper uses the general `getDb()` connection. Do not invoke it until a dedicated staging Turso database is verified separately from production.
+- Runtime environment variables for staging auth and Turso must be set on the actual staging deployment, not only in GitHub Actions.
+- The app still needs a real staging deployment and end-to-end runtime tests before it can be called production-ready.
+- Android packaging requires a stable HTTPS staging origin and a repeatable signing setup. Do not publish an APK that points to an unverified or production backend.
 
-No production database, production environment, DNS, deployment, or `main` branch was changed by this audit.
+No production database, production environment, DNS, deployment, or `main` branch was changed by this verification.
