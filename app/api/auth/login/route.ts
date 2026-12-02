@@ -6,6 +6,7 @@ import {
   setSessionCookie,
   verifyPin,
 } from "@/lib/server-auth";
+import { getRequestContext } from "@cloudflare/next-on-pages";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -14,6 +15,25 @@ const ROLE_HASH_ENV: Record<"ADMIN" | "MANAGER", string> = {
   ADMIN: "FAST_ABSENSI_ADMIN_PIN_HASH",
   MANAGER: "FAST_ABSENSI_MANAGER_PIN_HASH",
 };
+
+function readRolePinHash(role: "ADMIN" | "MANAGER"): string | undefined {
+  const name = ROLE_HASH_ENV[role];
+
+  // Cloudflare Pages secrets are runtime bindings. Read them from the
+  // request context first; process.env is retained for local/test runtimes.
+  try {
+    const env = getRequestContext().env as Record<string, unknown>;
+    const value = env[name];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  } catch {
+    // Outside a Cloudflare request context, fall back to process.env.
+  }
+
+  const fallback = process.env[name];
+  return typeof fallback === "string" && fallback.trim()
+    ? fallback.trim()
+    : undefined;
+}
 
 export async function POST(request: NextRequest) {
   const originError = requireSameOrigin(request);
@@ -30,29 +50,29 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    if (!/^\d{4,12}$/.test(pin)) {
+    if (!/^\\d{4,12}$/.test(pin)) {
       return NextResponse.json(
         { ok: false, error: "PIN harus 4 sampai 12 angka." },
         { status: 400 }
       );
     }
 
-    const hash = process.env[ROLE_HASH_ENV[role]];
+    const hash = readRolePinHash(role);
     if (!hash) {
       return NextResponse.json(
         {
           ok: false,
           code: "AUTH_NOT_CONFIGURED",
-          error: "Login server belum dikonfigurasi. Hash PIN Admin/Manager harus dipasang di environment staging.",
+          error: "Login server belum dikonfigurasi. Pastikan hash PIN Admin/Manager tersedia pada environment Cloudflare untuk deployment ini.",
         },
-        { status: 503 }
+        { status: 503, headers: { "Cache-Control": "no-store" } }
       );
     }
 
     if (!(await verifyPin(pin, hash))) {
       return NextResponse.json(
         { ok: false, error: "PIN tidak sesuai." },
-        { status: 401 }
+        { status: 401, headers: { "Cache-Control": "no-store" } }
       );
     }
 
@@ -72,7 +92,7 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json(
       { ok: false, error: "Login gagal diproses oleh server." },
-      { status: 500 }
+      { status: 500, headers: { "Cache-Control": "no-store" } }
     );
   }
 }
