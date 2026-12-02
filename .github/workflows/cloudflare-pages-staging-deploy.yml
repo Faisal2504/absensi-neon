@@ -1,0 +1,72 @@
+name: Deploy FAST ABSENSI to Cloudflare Pages (staging)
+
+on:
+  push:
+    branches:
+      - staging
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-pages-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout staging
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify PWA files
+        run: npm run verify:pwa
+
+      - name: TypeScript check
+        run: npx tsc --noEmit
+
+      - name: Build Cloudflare Pages output
+        run: npm run pages:build
+
+      - name: Verify Cloudflare output
+        run: |
+          test -f .vercel/output/static/manifest.json
+          test -f .vercel/output/static/sw.js
+          test -f .vercel/output/static/fast-absensi-pro-mfr-192.png
+          test -f .vercel/output/static/fast-absensi-pro-mfr-512.png
+
+      - name: Check deployment credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Cloudflare deploy is blocked: add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in GitHub Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Deploy staging preview to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@latest pages deploy .vercel/output/static --project-name=absensi-neon --branch=staging --commit-hash="$GITHUB_SHA" --commit-message="Staging deploy $GITHUB_SHA"
+
+      - name: Verify deployed PWA endpoints
+        run: |
+          URL="https://staging.absensi-neon.pages.dev"
+          for path in / /manifest.json /sw.js /fast-absensi-pro-mfr-192.png /fast-absensi-pro-mfr-512.png; do
+            code="$(curl -L -sS -o /dev/null -w '%{http_code}' "$URL$path")"
+            echo "$path -> HTTP $code"
+            test "$code" = "200"
+          done
