@@ -29,7 +29,10 @@ jobs:
         run: npm install --no-save --no-package-lock vite vinext
 
       - name: Verify local scanner dependencies
-        run: node -e "console.log('vite:', require.resolve('vite/package.json')); console.log('vinext:', require.resolve('vinext/package.json'))"
+        run: |
+          test -x node_modules/.bin/vinext
+          test -f node_modules/vite/package.json
+          echo "Vinext CLI and Vite package are present."
 
       - name: Run local Vinext compatibility check
         run: ./node_modules/.bin/vinext check
