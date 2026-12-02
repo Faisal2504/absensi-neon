@@ -33,6 +33,7 @@ The repository workflow currently runs validation only. It does not run `wrangle
 - Employee login, QR, offline queue, and sync need a coordinated server-side authorization migration; do not lock routes blindly or remove compatibility.
 - The privileged session helper uses the general `getDb()` connection. Do not invoke it until a dedicated staging Turso database is verified separately from production.
 - Runtime environment variables for staging auth and Turso must be set on the actual staging deployment, not only in GitHub Actions.
+- A read-only staging Turso verification was attempted from the `staging` branch. It failed before connecting because the GitHub Actions `staging` environment did not provide `TURSO_DATABASE_URL` or `TURSO_AUTH_TOKEN`. No database was contacted or modified. Add the isolated staging database URL as an environment variable and its token as an environment secret before any DB-backed runtime tests.
 - The app still needs a real staging deployment and end-to-end runtime tests before it can be called production-ready.
 - Android packaging requires a stable HTTPS staging origin and a repeatable signing setup. Do not publish an APK that points to an unverified or production backend.
 
