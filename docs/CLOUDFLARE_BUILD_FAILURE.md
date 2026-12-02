@@ -18,13 +18,13 @@ Could not resolve "async_hooks"
 The package "async_hooks" wasn't found on the file system but is built into node.
 ```
 
-The failing toolchain resolved Vercel CLI 68.2.0 at build time. The repo currently pins `@cloudflare/next-on-pages@1.13.4`, uses Next.js 14.2.18, and has `nodejs_compat` with compatibility date 2024-09-23.
+The failing toolchain resolved Vercel CLI 68.2.0 at build time. At the failing commit, the repo pinned `@cloudflare/next-on-pages@1.13.4`, used Next.js 14.2.18, and had `nodejs_compat` with compatibility date 2024-09-23. A later staging-only commit updates the adapter to 1.13.7.
 
 ## Interpretation
 
 This is an adapter/toolchain packaging failure, not a TypeScript error or a failure in the ordinary Next.js production build. Do not remove the `async_hooks` alias from `next.config.mjs` as a blind workaround.
 
-A historical next-on-pages issue documents the same error and a workaround pinning Vercel CLI 39.1.1. This can be tested in an isolated compatibility branch only; it is not a durable platform strategy.
+The upstream next-on-pages fix for this exact `async_hooks` bundling error was released in 1.13.6 (mark `async_hooks` as external). Staging has therefore been updated to 1.13.7, which includes that fix. This is a targeted compatibility test only: the package is now deprecated/archived, so it is not a durable long-term platform strategy.
 
 The Cloudflare documentation now recommends Vinext for new projects and documents OpenNext as the maintenance adapter for existing Next.js projects. Current OpenNext Cloudflare documentation supports Next.js 15 and 16, not Next.js 14. Therefore the current Next 14 app cannot be moved directly to OpenNext without a separately tested framework upgrade.
 
