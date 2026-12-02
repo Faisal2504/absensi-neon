@@ -121,3 +121,22 @@ Never reuse production credentials in staging. Never ask users to paste secret v
 ## 9. Not implemented
 
 No code, schema, secrets, database, DNS, hosting configuration, or deployment was changed while preparing this proposal. No production or staging database was contacted. The proposal does not claim the current API is secure.
+
+
+## 10. Staging implementation checkpoint (2026-12-02)
+
+Added `lib/server-auth.ts` as an isolated set of server-side primitives:
+- Opaque 256-bit random session tokens; only SHA-256 token hashes are stored.
+- A dedicated `auth_sessions` table is created lazily only when a helper is called.
+- Session expiry is 12 hours; logout revocation is supported.
+- Session cookies are HttpOnly, Secure, SameSite=Lax, Path=/, and use the `__Host-` prefix.
+- PIN hashing and verification use PBKDF2-HMAC-SHA-256 with a per-PIN random 16-byte salt and 210,000 iterations.
+- A same-origin check helper is provided for state-changing cookie-authenticated routes.
+
+**Important limitations / not yet production-ready:**
+- No API route imports or calls these helpers yet; existing endpoints remain unchanged and must still be treated as unprotected.
+- No login/logout endpoint has been connected because the canonical employee table and credential migration are not yet selected.
+- The helper stores the role in the session at issuance. A future integration must also check current account status/role from the selected canonical user record, and revoke sessions when role or credentials change.
+- Distributed rate limiting, login audit events, CSRF integration on every mutation route, and a Workers performance benchmark for PBKDF2 remain outstanding.
+- No database was contacted and no table was created by this commit; schema creation is lazy and only occurs if a route calls the helper.
+- No build, typecheck, or automated tests have been run. Do not treat this checkpoint as a completed or activated authentication system.
