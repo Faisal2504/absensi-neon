@@ -1822,10 +1822,14 @@ function getInitialBoot() {
     const qServer = (params.get("server") || "").toLowerCase();
     const savedAuthServer = localStorage.getItem(AUTH_SERVER_KEY);
 
+    const isExplicitPrivilegedRoute =
+      qServer === "admin" || qServer === "manager";
+
     if (
       qServer === "karyawan" ||
       qServer === "staff" ||
-      localStorage.getItem(DEVICE_LOCK_KEY) === "1"
+      (localStorage.getItem(DEVICE_LOCK_KEY) === "1" &&
+        !isExplicitPrivilegedRoute)
     ) {
       localStorage.setItem(DEVICE_LOCK_KEY, "1");
       localStorage.removeItem(AUTH_SERVER_KEY);
@@ -5098,6 +5102,9 @@ export default function AbsensiMultiServerPage() {
     const expectedPin =
       activeUser?.pin_code || (isManagerServer ? "2026" : "0000");
     if (pinEntry.trim() === expectedPin) {
+      // Hapus kunci mode karyawan hanya setelah PIN admin/manager benar.
+      localStorage.removeItem(DEVICE_LOCK_KEY);
+      setIsDeviceLockedKaryawan(false);
       localStorage.setItem(AUTH_SERVER_KEY, serverMode);
       setIsPrivilegedAuthed(true);
       setPinEntry("");
