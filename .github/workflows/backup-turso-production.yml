@@ -24,15 +24,9 @@ jobs:
           test -x "$HOME/.turso/turso"
           "$HOME/.turso/turso" --version
 
-      - name: Authenticate Turso CLI
-        env:
-          TURSO_API_TOKEN: ${{ secrets.TURSO_API_TOKEN }}
-        run: |
-          test -n "$TURSO_API_TOKEN" || { echo "Missing TURSO_API_TOKEN repository secret."; exit 1; }
-          turso auth login --headless
-
       - name: Export and encrypt database dump
         env:
+          TURSO_API_TOKEN: ${{ secrets.TURSO_API_TOKEN }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
         run: |
           set -euo pipefail
