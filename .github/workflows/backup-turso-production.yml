@@ -31,6 +31,10 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$BACKUP_ENCRYPTION_KEY" || { echo "Missing BACKUP_ENCRYPTION_KEY repository secret."; exit 1; }
+          echo "Checking databases visible to the configured Turso API token..."
+          turso db list
+          echo "Checking the configured production database name..."
+          turso db show turso-absensi
           mkdir -p backup
           # Stream the SQL dump directly into encryption; never write plaintext SQL to disk.
           turso db shell turso-absensi .dump |
