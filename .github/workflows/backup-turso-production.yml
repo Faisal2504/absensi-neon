@@ -1,0 +1,52 @@
+name: Encrypted Turso production backup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: turso-production-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Export and encrypt production database
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - name: Install Turso CLI
+        run: |
+          curl -sSfL https://get.tur.so/install.sh | bash
+          echo "$HOME/.turso/bin" >> "$GITHUB_PATH"
+
+      - name: Authenticate Turso CLI
+        env:
+          TURSO_API_TOKEN: ${{ secrets.TURSO_API_TOKEN }}
+        run: |
+          test -n "$TURSO_API_TOKEN" || { echo "Missing TURSO_API_TOKEN repository secret."; exit 1; }
+          turso auth token --headless
+
+      - name: Export and encrypt database dump
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$BACKUP_ENCRYPTION_KEY" || { echo "Missing BACKUP_ENCRYPTION_KEY repository secret."; exit 1; }
+          mkdir -p backup
+          # Stream the SQL dump directly into encryption; never write plaintext SQL to disk.
+          turso db shell turso-absensi .dump |
+            openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 \
+              -pass env:BACKUP_ENCRYPTION_KEY \
+              -out "backup/turso-absensi-$(date -u +%Y%m%dT%H%M%SZ).sql.enc"
+          test -s backup/*.sql.enc
+
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: turso-absensi-encrypted-backup-${{ github.run_id }}
+          path: backup/*.sql.enc
+          if-no-files-found: error
+          retention-days: 30
