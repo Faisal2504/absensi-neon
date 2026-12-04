@@ -234,3 +234,47 @@
   .fast-login-brand img{width:104px;height:104px}
   .fast-login-screen form{border-radius:26px!important}
 }
+
+
+/* Unified Fast Absensi Pro login: both roles share one purple-and-gold portal. */
+.fast-login-admin {
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  align-items:center;
+  gap:18px;
+  padding-left:18px!important;
+  padding-right:18px!important;
+}
+.fast-login-admin form {
+  width:min(100%,640px);
+}
+.fast-login-admin .fast-login-brand {
+  margin:0 auto 2px;
+}
+.fast-login-admin .fast-login-brand img {
+  width:128px;
+  height:128px;
+  object-fit:contain;
+  border-radius:28px;
+}
+.fast-login-admin form button:not([type="submit"]) {
+  border:1px solid rgba(219,174,66,.55);
+}
+.fast-login-admin form button[type="submit"] {
+  background:linear-gradient(105deg,#fff08a,#e6b83c 55%,#b96705)!important;
+  color:#211606!important;
+  border:1px solid #f5d56d!important;
+  box-shadow:0 7px 22px rgba(214,160,32,.25)!important;
+}
+.fast-login-admin form button.bg-emerald-600 {
+  background:linear-gradient(105deg,#fff08a,#e6b83c 55%,#b96705)!important;
+  color:#211606!important;
+}
+.fast-login-admin form .fast-login-tabs button {
+  cursor:pointer;
+}
+@media(max-width:480px) {
+  .fast-login-admin {padding-top:28px!important;padding-bottom:28px!important}
+  .fast-login-admin .fast-login-brand img {width:112px;height:112px}
+}
