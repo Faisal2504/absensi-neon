@@ -1,0 +1,55 @@
+name: Validate encrypted Turso backup restore
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup_run_id:
+        description: "GitHub Actions run ID that created the encrypted backup artifact"
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  validate-restore:
+    name: Decrypt and restore into temporary SQLite database
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - name: Download encrypted backup artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: turso-absensi-encrypted-backup-${{ inputs.backup_run_id }}
+          path: backup
+          run-id: ${{ inputs.backup_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install SQLite
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y sqlite3
+
+      - name: Decrypt and validate restore safely
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$BACKUP_ENCRYPTION_KEY" || { echo "Missing BACKUP_ENCRYPTION_KEY."; exit 1; }
+          encrypted_file="$(find backup -maxdepth 1 -type f -name '*.sql.enc' -print -quit)"
+          test -n "$encrypted_file" || { echo "Encrypted backup file not found."; exit 1; }
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
+            -pass env:BACKUP_ENCRYPTION_KEY \
+            -in "$encrypted_file" -out "$workdir/restore.sql"
+          test -s "$workdir/restore.sql"
+          sqlite3 "$workdir/restore-test.db" < "$workdir/restore.sql"
+          sqlite3 "$workdir/restore-test.db" "SELECT name FROM sqlite_master WHERE type='table' AND name='absensi_store';" | grep -qx 'absensi_store'
+          row_count="$(sqlite3 "$workdir/restore-test.db" "SELECT COUNT(*) FROM absensi_store;")"
+          echo "Restore validation successful."
+          echo "Verified table: absensi_store"
+          echo "Stored records: $row_count"
+          echo "This was a temporary local restore. Production database was not accessed or changed."
