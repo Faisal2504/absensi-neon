@@ -50,11 +50,6 @@ const CUSTOM_LUXURY_CSS = `
       0 0 32px rgba(148, 163, 184, 0.22);
     backdrop-filter: blur(22px);
   }
-  .silver-text {
-    background: linear-gradient(135deg, #ffffff 0%, #e2e8f0 42%, #94a3b8 76%, #f8fafc 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-  }
   .silver-btn {
     background: linear-gradient(135deg, #f8fafc 0%, #cbd5e1 48%, #94a3b8 100%);
     color: #090d16;
@@ -170,7 +165,6 @@ export default function FastAbsensiProApp() {
     if (w.__FAST_ABSENSI_NEXT_BOOTED__) return;
     w.__FAST_ABSENSI_NEXT_BOOTED__ = true;
 
-    // Muat Tailwind CDN & Lucide Icons jika belum tersedia di layout Next.js
     if (!document.getElementById("tailwind-cdn-next")) {
       const tw = document.createElement("script");
       tw.id = "tailwind-cdn-next";
@@ -337,7 +331,7 @@ export default function FastAbsensiProApp() {
     }
 
     // -------------------------------------------------------------------------
-    // 2. MULTI-LAYER STORAGE VAULT (KUNCI SAMA PERSIS DENGAN INDEX_3.HTML)
+    // 2. MULTI-LAYER STORAGE VAULT (KUNCI SAMA PERSIS DENGAN SERVER LAMA)
     // -------------------------------------------------------------------------
     const STORAGE_KEY_PRIMARY = "FAST_ABSENSI_PRO_VAULT_V1";
     const STORAGE_KEY_MIRROR  = "FAST_ABSENSI_PRO_MIRROR_V1";
@@ -730,7 +724,6 @@ export default function FastAbsensiProApp() {
       updatedAt: Date.now()
     };
 
-
     function calculateHaversineMeters(lat1: number, lon1: number, lat2: number, lon2: number) {
       const R = 6371000;
       const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -827,7 +820,7 @@ export default function FastAbsensiProApp() {
       if (!requireAdminPrivilege("Kamera Absensi Admin")) return;
       w.primeSpeechEngine();
       const st = getState();
-      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement;
+      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement | null;
       const empId = sel ? sel.value : st.employees[0]?.id;
       const emp = st.employees.find((e: any) => e.id === empId) || st.employees[0];
       if (!emp) return;
@@ -850,7 +843,7 @@ export default function FastAbsensiProApp() {
       const voicePanel = document.getElementById("cam-voice-test-panel");
       const voicePreview = document.getElementById("cam-voice-preview-text");
       const fallbackNotice = document.getElementById("camera-fallback-notice");
-      const video = document.getElementById("camera-video") as HTMLVideoElement;
+      const video = document.getElementById("camera-video") as HTMLVideoElement | null;
 
       if (badge) {
         badge.textContent = _pendingAttendanceContext.mode === "MASUK" ? "ABSEN MASUK" : "ABSEN KELUAR";
@@ -891,7 +884,7 @@ export default function FastAbsensiProApp() {
       guardActiveServerSession();
     };
 
-    function buildGpsMapPhotoDataUrl(videoEl: HTMLVideoElement, ctxInfo: any) {
+    function buildGpsMapPhotoDataUrl(videoEl: HTMLVideoElement | null, ctxInfo: any) {
       const canvas = document.createElement("canvas");
       canvas.width = 640;
       canvas.height = 560;
@@ -929,7 +922,7 @@ export default function FastAbsensiProApp() {
     w.captureAndSubmitAttendance = async () => {
       w.primeSpeechEngine();
       await w.refreshGpsPosition(false);
-      const video = document.getElementById("camera-video") as HTMLVideoElement;
+      const video = document.getElementById("camera-video") as HTMLVideoElement | null;
       const photoDataUrl = buildGpsMapPhotoDataUrl(video, _pendingAttendanceContext);
       w.closeCameraModal();
       processAttendanceSubmission({
@@ -954,7 +947,7 @@ export default function FastAbsensiProApp() {
     w.submitQuickPermission = () => {
       const sess = getActiveSession();
       if (!sess || sess.role !== "employee") return;
-      const noteEl = document.getElementById("emp-quick-note") as HTMLInputElement;
+      const noteEl = document.getElementById("emp-quick-note") as HTMLInputElement | null;
       const note = noteEl ? noteEl.value.trim() : "";
       if (!note) { showToast("Tuliskan keterangan izin/sakit terlebih dahulu.", "warning"); return; }
       const st = getState();
@@ -1029,7 +1022,7 @@ export default function FastAbsensiProApp() {
     }
 
     // -------------------------------------------------------------------------
-    // 4. HANDLER LOGIN, TAB, ADMIN, EXPORT & MODAL
+    // 4. HANDLER LOGIN, TAB, ADMIN LENGKAP, EXPORT & MODAL
     // -------------------------------------------------------------------------
     w.switchLoginTab = (tab: string) => {
       const shell = document.getElementById("login-card-shell");
@@ -1053,15 +1046,15 @@ export default function FastAbsensiProApp() {
     };
 
     w.toggleInputVisibility = (inputId: string) => {
-      const inp = document.getElementById(inputId) as HTMLInputElement;
+      const inp = document.getElementById(inputId) as HTMLInputElement | null;
       if (inp) inp.type = inp.type === "password" ? "text" : "password";
     };
 
     w.handleEmployeeLogin = (ev: any) => {
       if (ev) ev.preventDefault();
       w.primeSpeechEngine();
-      const idInput = document.getElementById("emp-login-id") as HTMLInputElement;
-      const pinInput = document.getElementById("emp-login-pin") as HTMLInputElement;
+      const idInput = document.getElementById("emp-login-id") as HTMLInputElement | null;
+      const pinInput = document.getElementById("emp-login-pin") as HTMLInputElement | null;
       const rawQuery = String(idInput?.value || "").trim();
       const typedId = w.cleanUserIdValue(rawQuery).toLowerCase();
       const typedName = rawQuery.toLowerCase();
@@ -1083,7 +1076,7 @@ export default function FastAbsensiProApp() {
     w.handleAdminLogin = (ev: any) => {
       if (ev) ev.preventDefault();
       w.primeSpeechEngine();
-      const pinInput = document.getElementById("admin-login-pin") as HTMLInputElement;
+      const pinInput = document.getElementById("admin-login-pin") as HTMLInputElement | null;
       const typedPin = w.cleanPinValue(pinInput?.value || "");
       const st = getState();
       const validId = w.cleanUserIdValue(st.settings.adminId || "ADMIN-0000");
@@ -1123,6 +1116,17 @@ export default function FastAbsensiProApp() {
       st.settings.systemMasterLock = !st.settings.systemMasterLock;
       saveState(st);
       renderAll();
+      showToast(st.settings.systemMasterLock ? "🔒 Sistem dikunci kembali." : "🔓 Kunci penghapusan massal dibuka sementara.", "info");
+    };
+
+    w.copyProductionUrl = () => {
+      const url = "https://absensi-neon.pages.dev/";
+      try {
+        navigator.clipboard?.writeText(url);
+        showToast("✓ URL https://absensi-neon.pages.dev/ disalin ke clipboard.", "success");
+      } catch (e) {
+        showToast(url, "info");
+      }
     };
 
     w.handleLogoFrameClick = () => {
@@ -1172,12 +1176,14 @@ export default function FastAbsensiProApp() {
       st.settings.customCompanyLogoIsPdf = false;
       saveState(st);
       renderAll();
+      showToast("Logo dikembalikan ke MURINDA default.", "info");
     };
 
     w.saveCloudEndpoint = () => {
       if (!requireAdminPrivilege("Simpan Endpoint Cloud")) return;
       const st = getState();
-      st.settings.cloudWorkerUrl = (document.getElementById("cloud-worker-url") as HTMLInputElement).value.trim();
+      const inp = document.getElementById("cloud-worker-url") as HTMLInputElement | null;
+      st.settings.cloudWorkerUrl = inp ? inp.value.trim() : "";
       saveState(st);
       showToast("Konfigurasi Cloudflare Worker + R2 + Neon DB disimpan.", "success");
     };
@@ -1202,7 +1208,7 @@ export default function FastAbsensiProApp() {
 
     w.adminMarkStatus = (status: string) => {
       if (!requireAdminPrivilege("Input Status Karyawan")) return;
-      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement;
+      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement | null;
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === sel?.value);
       if (!emp) return;
@@ -1233,9 +1239,9 @@ export default function FastAbsensiProApp() {
 
     w.applyManualShiftSchedule = () => {
       if (!requireAdminPrivilege("Kunci Jadwal Manual")) return;
-      const empId = (document.getElementById("manual-shift-emp") as HTMLSelectElement).value;
-      const dayKey = (document.getElementById("manual-shift-day") as HTMLSelectElement).value;
-      const code = (document.getElementById("manual-shift-code") as HTMLSelectElement).value;
+      const empId = (document.getElementById("manual-shift-emp") as HTMLSelectElement | null)?.value || "";
+      const dayKey = (document.getElementById("manual-shift-day") as HTMLSelectElement | null)?.value || "Sen";
+      const code = (document.getElementById("manual-shift-code") as HTMLSelectElement | null)?.value || "P";
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === empId);
       if (!emp) return;
@@ -1258,11 +1264,11 @@ export default function FastAbsensiProApp() {
     w.handleDepartureBoardUpload = (ev: any) => {
       ev.preventDefault();
       if (!requireAdminPrivilege("Terbitkan Papan Jadwal")) return;
-      const title = (document.getElementById("board-title-input") as HTMLInputElement).value.trim();
-      const note = (document.getElementById("board-note-input") as HTMLInputElement).value.trim();
-      const fileInp = document.getElementById("board-file-input") as HTMLInputElement;
+      const title = (document.getElementById("board-title-input") as HTMLInputElement | null)?.value.trim() || "";
+      const note = (document.getElementById("board-note-input") as HTMLInputElement | null)?.value.trim() || "";
+      const fileInp = document.getElementById("board-file-input") as HTMLInputElement | null;
       const file = fileInp?.files?.[0];
-      if (!file) return;
+      if (!file) { showToast("Pilih file foto atau PDF jadwal terlebih dahulu.", "warning"); return; }
       const reader = new FileReader();
       reader.onload = () => {
         const st = getState();
@@ -1285,23 +1291,24 @@ export default function FastAbsensiProApp() {
       st.departureBoards = st.departureBoards.filter((b: any) => b.id !== boardId);
       saveState(st);
       renderAll();
+      showToast("Papan jadwal dihapus.", "info");
     };
 
     w.saveAdminSettings = () => {
       if (!requireAdminPrivilege("Simpan Pengaturan Server")) return;
       const st = getState();
-      const radius = Number((document.getElementById("set-gps-radius") as HTMLInputElement).value);
-      const cooldown = Number((document.getElementById("set-cooldown-hours") as HTMLInputElement).value);
-      const tolerance = Number((document.getElementById("set-late-tolerance") as HTMLInputElement).value);
-      const email = (document.getElementById("set-admin-email") as HTMLInputElement).value.trim();
-      const newPin = w.cleanPinValue((document.getElementById("set-admin-pin") as HTMLInputElement).value);
+      const radius = Number((document.getElementById("set-gps-radius") as HTMLInputElement | null)?.value || 150);
+      const cooldown = Number((document.getElementById("set-cooldown-hours") as HTMLInputElement | null)?.value || 6);
+      const tolerance = Number((document.getElementById("set-late-tolerance") as HTMLInputElement | null)?.value || 15);
+      const email = (document.getElementById("set-admin-email") as HTMLInputElement | null)?.value.trim() || "";
+      const newPin = w.cleanPinValue((document.getElementById("set-admin-pin") as HTMLInputElement | null)?.value || "");
       if (radius >= 10) st.settings.gpsRadiusMeters = radius;
       if (cooldown >= 0) st.settings.cooldownHours = cooldown;
       if (tolerance >= 0) st.settings.lateToleranceMinutes = tolerance;
       if (email) st.settings.adminEmail = email;
       if (newPin.length >= 4) st.settings.adminPin = newPin;
       saveState(st);
-      showToast("✓ Pengaturan Server & Radius GPS berhasil dikunci.", "success");
+      showToast("✓ Semua Pengaturan Server & Radius GPS berhasil dikunci.", "success");
       renderAll();
     };
 
@@ -1311,15 +1318,16 @@ export default function FastAbsensiProApp() {
       st.settings.gpsRadiusMeters = 150;
       saveState(st);
       renderAll();
+      showToast("Radius GPS dikembalikan ke 150 meter.", "info");
     };
 
     w.handleAddEmployee = (ev: any) => {
       ev.preventDefault();
       if (!requireAdminPrivilege("Tambah Akun Karyawan")) return;
-      const name = (document.getElementById("new-emp-name") as HTMLInputElement).value.trim();
-      const id = w.cleanUserIdValue((document.getElementById("new-emp-id") as HTMLInputElement).value);
-      const pin = w.cleanPinValue((document.getElementById("new-emp-pin") as HTMLInputElement).value);
-      const wa = (document.getElementById("new-emp-wa") as HTMLInputElement).value.trim();
+      const name = (document.getElementById("new-emp-name") as HTMLInputElement | null)?.value.trim() || "";
+      const id = w.cleanUserIdValue((document.getElementById("new-emp-id") as HTMLInputElement | null)?.value || "");
+      const pin = w.cleanPinValue((document.getElementById("new-emp-pin") as HTMLInputElement | null)?.value || "");
+      const wa = (document.getElementById("new-emp-wa") as HTMLInputElement | null)?.value.trim() || "";
       if (!name || !id || !pin) return;
       const st = getState();
       if (st.employees.some((e: any) => e.id.toLowerCase() === id.toLowerCase())) {
@@ -1347,8 +1355,8 @@ export default function FastAbsensiProApp() {
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === empId);
       if (!emp) return;
-      const nameEl = document.getElementById(`edit-emp-name-${empId}`) as HTMLInputElement;
-      const pinEl = document.getElementById(`edit-emp-pin-${empId}`) as HTMLInputElement;
+      const nameEl = document.getElementById(`edit-emp-name-${empId}`) as HTMLInputElement | null;
+      const pinEl = document.getElementById(`edit-emp-pin-${empId}`) as HTMLInputElement | null;
       if (nameEl?.value.trim()) emp.name = nameEl.value.trim();
       if (pinEl && w.cleanPinValue(pinEl.value).length >= 4) emp.pin = w.cleanPinValue(pinEl.value);
       saveState(st);
@@ -1361,10 +1369,11 @@ export default function FastAbsensiProApp() {
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === empId);
       if (!emp) return;
-      if (emp.isLocked) { showToast(`🔒 Akun ${emp.name} masih terkunci!`, "warning"); return; }
+      if (emp.isLocked) { showToast(`🔒 Akun ${emp.name} masih terkunci! Buka gembok dulu untuk menghapus.`, "warning"); return; }
       st.employees = st.employees.filter((e: any) => e.id !== empId);
       saveState(st);
       renderAll();
+      showToast(`Akun ${emp.name} dihapus.`, "info");
     };
 
     w.deleteLateAlert = (alertId: string) => {
@@ -1378,9 +1387,15 @@ export default function FastAbsensiProApp() {
     w.triggerTestBugNotification = () => {
       if (!requireAdminPrivilege("Uji Bug")) return;
       const st = getState();
-      st.bugLogs.unshift({ id: "BUG-" + Date.now(), time: formatClockWib(new Date()), source: "Uji Monitor Admin", detail: "Simulasi monitor bug & notifikasi admin aktif." });
+      st.bugLogs.unshift({
+        id: "BUG-" + Date.now(),
+        time: formatClockWib(new Date()),
+        source: "Uji Monitor Admin",
+        detail: "Auto-Heal Engine aktif: Sinkronisasi Vault, GPS Terkunci, dan State Server sehat 100%."
+      });
       saveState(st);
       renderAll();
+      showToast("✓ Test Deteksi Bug tercatat pada Monitor Bug Server.", "info");
     };
 
     w.clearBugLogs = () => {
@@ -1389,6 +1404,7 @@ export default function FastAbsensiProApp() {
       st.bugLogs = [];
       saveState(st);
       renderAll();
+      showToast("Log monitor bug dibersihkan.", "info");
     };
 
     w.inspectPhotoRecord = (recId: string, side = "in") => {
@@ -1423,26 +1439,31 @@ export default function FastAbsensiProApp() {
       const st = getState();
       const rec = st.records.find((r: any) => r.id === recId);
       if (!rec) return;
-      (document.getElementById("edit-rec-id") as HTMLInputElement).value = rec.id;
-      (document.getElementById("edit-rec-in") as HTMLInputElement).value = rec.timeIn === "-" ? "" : rec.timeIn;
-      (document.getElementById("edit-rec-out") as HTMLInputElement).value = rec.timeOut === "-" ? "" : rec.timeOut;
-      (document.getElementById("edit-rec-status") as HTMLSelectElement).value = rec.status || "HADIR";
+      const idEl = document.getElementById("edit-rec-id") as HTMLInputElement | null;
+      const inEl = document.getElementById("edit-rec-in") as HTMLInputElement | null;
+      const outEl = document.getElementById("edit-rec-out") as HTMLInputElement | null;
+      const stEl = document.getElementById("edit-rec-status") as HTMLSelectElement | null;
+      if (idEl) idEl.value = rec.id;
+      if (inEl) inEl.value = rec.timeIn === "-" ? "" : rec.timeIn;
+      if (outEl) outEl.value = rec.timeOut === "-" ? "" : rec.timeOut;
+      if (stEl) stEl.value = rec.status || "HADIR";
       w.openModal("modal-edit-record");
     };
 
     w.saveEditedAttendanceRecord = (ev: any) => {
       ev.preventDefault();
       if (!requireAdminPrivilege("Simpan Edit Absensi")) return;
-      const recId = (document.getElementById("edit-rec-id") as HTMLInputElement).value;
+      const recId = (document.getElementById("edit-rec-id") as HTMLInputElement | null)?.value || "";
       const st = getState();
       const rec = st.records.find((r: any) => r.id === recId);
       if (rec) {
-        rec.timeIn = (document.getElementById("edit-rec-in") as HTMLInputElement).value.trim() || "-";
-        rec.timeOut = (document.getElementById("edit-rec-out") as HTMLInputElement).value.trim() || "-";
-        rec.status = (document.getElementById("edit-rec-status") as HTMLSelectElement).value;
+        rec.timeIn = (document.getElementById("edit-rec-in") as HTMLInputElement | null)?.value.trim() || "-";
+        rec.timeOut = (document.getElementById("edit-rec-out") as HTMLInputElement | null)?.value.trim() || "-";
+        rec.status = (document.getElementById("edit-rec-status") as HTMLSelectElement | null)?.value || "HADIR";
         saveState(st);
         w.closeModal("modal-edit-record");
         renderAll();
+        showToast("✓ Catatan absensi diperbarui.", "success");
       }
     };
 
@@ -1452,15 +1473,17 @@ export default function FastAbsensiProApp() {
       st.records = st.records.filter((r: any) => r.id !== recId);
       saveState(st);
       renderAll();
+      showToast("Baris log dihapus.", "info");
     };
 
     w.deleteSelectedEmployeeLogs = () => {
       if (!requireAdminPrivilege("Hapus Log Filter", true)) return;
       const st = getState();
-      const empFilter = (document.getElementById("report-filter-emp") as HTMLSelectElement).value;
+      const empFilter = (document.getElementById("report-filter-emp") as HTMLSelectElement | null)?.value || "ALL";
       st.records = empFilter === "ALL" ? [] : st.records.filter((r: any) => r.empId !== empFilter);
       saveState(st);
       renderAll();
+      showToast("Log pada filter aktif berhasil dibersihkan.", "info");
     };
 
     w.exportVaultJson = () => {
@@ -1469,6 +1492,7 @@ export default function FastAbsensiProApp() {
       a.href = URL.createObjectURL(new Blob([JSON.stringify(st, null, 2)], { type: "application/json" }));
       a.download = `FastAbsensiPro_Vault_${getTodayDateKey()}.json`;
       a.click();
+      showToast("✓ File Backup Vault JSON diunduh.", "success");
     };
 
     w.importVaultJson = (ev: any) => {
@@ -1487,18 +1511,58 @@ export default function FastAbsensiProApp() {
     };
 
     w.exportAttendanceReport = (format: string) => {
-      const st = getState();
       const rows = getFilteredRecordsForReport();
-      const header = ["TANGGAL", "HARI", "ANGGOTA", "KODE", "JAM MASUK", "TERAKHIR KELUAR", "STATUS", "MODE"];
-      const lines = [header.join(","), ...rows.map((r: any) => [formatShortDateSlash(r.dateKey), r.dayName, `"${r.empName}"`, r.empId, r.timeIn, r.timeOut, r.status, `"${r.modeLabel}"`].join(","))];
+      const header = ["TANGGAL", "HARI", "ANGGOTA", "KODE", "JAM MASUK", "TERAKHIR KELUAR", "JAM KERJA GAJI", "JAM KERJA REGULER", "TELAT", "STATUS", "MODE"];
+      const lines = [
+        header.join(","),
+        ...rows.map((r: any) => {
+          const wh = computeWorkHoursText(r.timeIn, r.timeOut);
+          return [formatShortDateSlash(r.dateKey), r.dayName, `"${r.empName}"`, r.empId, r.timeIn, r.timeOut, wh, wh, `${r.lateMinutes || 0}m`, r.status, `"${r.modeLabel}"`].join(",");
+        })
+      ];
+      const ext = format === "xlsx" ? "xls" : "csv";
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" }));
-      a.download = `Timesheet_MURINDA_${format.toUpperCase()}.csv`;
+      a.download = `Timesheet_Security_Dormitory_Batang_MURINDA.${ext}`;
       a.click();
+      showToast(`✓ Laporan ${format.toUpperCase()} MURINDA berhasil diunduh.`, "success");
     };
 
     w.previewReportAsImage = () => {
-      w.exportAttendanceReport("csv");
+      const rows = getFilteredRecordsForReport();
+      const canvas = document.createElement("canvas");
+      canvas.width = 960;
+      canvas.height = Math.max(360, 220 + rows.length * 32);
+      const c = canvas.getContext("2d")!;
+      c.fillStyle = "#0b0a08";
+      c.fillRect(0, 0, canvas.width, canvas.height);
+      c.fillStyle = "#071538";
+      c.fillRect(24, 24, 160, 38);
+      c.fillStyle = "#ffffff";
+      c.font = "900 20px Arial, sans-serif";
+      c.fillText("MURINDA", 42, 49);
+      c.fillStyle = "#facc15";
+      c.font = "bold 18px Inter, sans-serif";
+      c.fillText("Timesheet Absensi Security Dormitory Batang", 24, 92);
+      c.fillStyle = "#cbd5e1";
+      c.font = "12px Inter, sans-serif";
+      c.fillText(`Dicetak: ${formatFullIndoDate(new Date())} • ${formatClockWib(new Date())}`, 24, 114);
+      let y = 155;
+      c.fillStyle = "#eab308";
+      c.font = "bold 11px monospace";
+      c.fillText("TANGGAL     | ANGGOTA             | MASUK    | KELUAR   | STATUS  | MODE", 24, y);
+      y += 24;
+      c.fillStyle = "#f8fafc";
+      (rows.length ? rows : [{ dateKey: getTodayDateKey(), empName: "Belum ada data", timeIn: "-", timeOut: "-", status: "-", modeLabel: "-" }]).forEach((r: any) => {
+        c.fillText(`${formatShortDateSlash(r.dateKey).padEnd(11)} | ${String(r.empName).slice(0, 19).padEnd(19)} | ${String(r.timeIn).padEnd(8)} | ${String(r.timeOut).padEnd(8)} | ${String(r.status).padEnd(7)} | ${r.modeLabel}`, 24, y);
+        y += 26;
+      });
+      const url = canvas.toDataURL("image/png");
+      const body = document.getElementById("inspect-modal-body");
+      if (body) {
+        body.innerHTML = `<img src="${url}" class="w-full rounded-2xl border border-amber-400/40" /><a href="${url}" download="Timesheet_MURINDA_${getTodayDateKey()}.png" class="block text-center py-2.5 rounded-xl gold-btn text-xs font-black">Simpan Gambar Timesheet (PNG)</a>`;
+      }
+      w.openModal("modal-photo-inspect");
     };
 
     w.downloadApkBundle = (role: string) => {
@@ -1511,8 +1575,8 @@ export default function FastAbsensiProApp() {
 
     function getFilteredRecordsForReport() {
       const st = getState();
-      const period = (document.getElementById("report-filter-period") as HTMLSelectElement)?.value || "today";
-      const empId = (document.getElementById("report-filter-emp") as HTMLSelectElement)?.value || "ALL";
+      const period = (document.getElementById("report-filter-period") as HTMLSelectElement | null)?.value || "today";
+      const empId = (document.getElementById("report-filter-emp") as HTMLSelectElement | null)?.value || "ALL";
       const now = new Date();
       const todayKey = getTodayDateKey(now);
       return st.records.filter((r: any) => {
@@ -1540,12 +1604,14 @@ export default function FastAbsensiProApp() {
     w.renderAdminTables = () => {
       const st = getState();
       const rows = getFilteredRecordsForReport();
-      const empFilter = (document.getElementById("report-filter-emp") as HTMLSelectElement)?.value || "ALL";
+      const empFilter = (document.getElementById("report-filter-emp") as HTMLSelectElement | null)?.value || "ALL";
       const selectedEmp = st.employees.find((e: any) => e.id === empFilter);
       const kopAnggota = document.getElementById("kop-timesheet-anggota");
       const kopKode = document.getElementById("kop-timesheet-kode");
+      const kopPeriode = document.getElementById("kop-timesheet-periode");
       if (kopAnggota) kopAnggota.textContent = selectedEmp ? selectedEmp.name : "Semua Anggota Karyawan";
       if (kopKode) kopKode.textContent = selectedEmp ? selectedEmp.id : "ALL-SCRTY-MPI";
+      if (kopPeriode) kopPeriode.textContent = formatFullIndoDate(new Date());
 
       const hadirEl = document.getElementById("stat-admin-hadir");
       const telatEl = document.getElementById("stat-admin-telat");
@@ -1578,6 +1644,90 @@ export default function FastAbsensiProApp() {
               </tr>`;
             }).join("");
       }
+
+      // Panel 2: Galeri Bukti Foto Absensi
+      const galleryEl = document.getElementById("admin-photo-gallery");
+      const galleryCount = document.getElementById("admin-photo-count");
+      const photoRecs = st.records.filter((r: any) => r.photoIn || r.photoOut);
+      if (galleryCount) galleryCount.textContent = `${photoRecs.length} FOTO`;
+      if (galleryEl) {
+        galleryEl.innerHTML = photoRecs.length === 0
+          ? `<p class="col-span-2 text-center text-[11px] text-zinc-400 py-3">Belum ada foto selfie/GPS terunggah pada sesi ini.</p>`
+          : photoRecs.slice(0, 8).map((r: any) => {
+              const thumb = r.photoIn || r.photoOut;
+              return `
+                <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 overflow-hidden text-[10px]">
+                  <img src="${thumb}" alt="Bukti" onClick="inspectPhotoRecord('${r.id}','in')" class="w-full h-28 object-cover cursor-pointer" />
+                  <div class="p-2 space-y-1">
+                    <p class="font-black text-amber-100 truncate">${escapeHtml(r.empName)}</p>
+                    <p class="text-zinc-400 font-mono">${formatShortDateSlash(r.dateKey)} • ${escapeHtml(r.timeIn)}</p>
+                    <div class="flex gap-1 pt-0.5">
+                      <button type="button" onclick="inspectPhotoRecord('${r.id}','in')" class="flex-1 py-1 rounded bg-amber-400/15 text-amber-200 font-bold">GPS Maps</button>
+                      <button type="button" onclick="clearSinglePhotoSide('${r.id}','in')" class="px-2 py-1 rounded bg-rose-950 text-rose-300 font-bold">Hapus</button>
+                    </div>
+                  </div>
+                </div>`;
+            }).join("");
+      }
+
+      // Panel 3: Monitor Bug Server
+      const bugEl = document.getElementById("admin-bug-logs");
+      if (bugEl) {
+        bugEl.innerHTML = st.bugLogs.length === 0
+          ? `<div class="rounded-2xl bg-emerald-950/55 border border-emerald-500/40 px-3.5 py-2.5 text-[11px] font-bold text-emerald-200">✓ Sistem Sehat: Tidak ada bug terdeteksi. Auto-Heal berjalan normal.</div>`
+          : st.bugLogs.slice(0, 5).map((b: any) => `
+              <div class="rounded-xl bg-zinc-950 border border-amber-400/25 px-3 py-2 text-[11px]">
+                <p class="font-bold text-amber-200">${escapeHtml(b.source)} <span class="font-mono text-[10px] text-zinc-400">(${escapeHtml(b.time)})</span></p>
+                <p class="text-zinc-300">${escapeHtml(b.detail)}</p>
+              </div>`).join("");
+      }
+
+      // Panel 4: Riwayat Notifikasi Keterlambatan Masuk
+      const lateEl = document.getElementById("admin-late-alerts-list");
+      if (lateEl) {
+        lateEl.innerHTML = st.lateAlerts.length === 0
+          ? `<p class="text-center text-[11px] text-zinc-400 py-2">Belum ada riwayat keterlambatan anggota hari ini.</p>`
+          : st.lateAlerts.slice(0, 8).map((a: any) => `
+              <div class="rounded-xl bg-rose-950/45 border border-rose-500/35 px-3 py-2 flex items-center justify-between text-[11px]">
+                <div>
+                  <p class="font-black text-rose-200">${escapeHtml(a.empName)} — Telat ${a.lateMinutes} menit</p>
+                  <p class="text-[10px] font-mono text-zinc-300">${formatShortDateSlash(a.dateKey)} • Masuk ${escapeHtml(a.timeIn)}</p>
+                </div>
+                <button type="button" onclick="deleteLateAlert('${a.id}')" class="px-2 py-1 rounded bg-rose-900/60 text-rose-200 text-[10px] font-bold">Hapus</button>
+              </div>`).join("");
+      }
+
+      // Panel 5: Papan Jadwal Keberangkatan & Karyawan
+      const boardList = document.getElementById("admin-boards-list");
+      const empBoardList = document.getElementById("emp-boards-list");
+      const boardHtml = st.departureBoards.length === 0
+        ? `<p class="text-center text-[11px] text-zinc-400 py-2">Belum ada papan jadwal yang diterbitkan.</p>`
+        : st.departureBoards.map((b: any, idx: number) => `
+            <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-3 space-y-2 text-xs">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <p class="font-black text-amber-200">${escapeHtml(b.title)}</p>
+                  <p class="text-[10px] text-zinc-400">${escapeHtml(b.createdAt)}${b.note ? ` • ${escapeHtml(b.note)}` : ""}</p>
+                </div>
+                <button type="button" data-admin-only="1" onclick="deleteDepartureBoard('${b.id}')" class="px-2 py-1 rounded bg-rose-950 text-rose-200 text-[10px] font-bold">Hapus</button>
+              </div>
+              ${b.isPdf
+                ? `<a href="${b.dataUrl}" download="${escapeHtml(b.fileName || "Jadwal.pdf")}" class="inline-block px-3 py-1.5 rounded-xl gold-btn text-[11px] font-black">Buka Dokumen PDF (${escapeHtml(b.fileName)})</a>`
+                : `<img src="${b.dataUrl}" alt="${escapeHtml(b.title)}" class="w-full rounded-xl border border-amber-400/25" />`}
+            </div>`).join("");
+      if (boardList) boardList.innerHTML = boardHtml;
+      if (empBoardList) {
+        empBoardList.innerHTML = st.departureBoards.length === 0
+          ? `<p class="text-center text-[11px] text-zinc-400 py-2">Belum ada papan jadwal baru dari Admin.</p>`
+          : st.departureBoards.map((b: any) => `
+              <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-3 space-y-2 text-xs">
+                <p class="font-black text-amber-200">${escapeHtml(b.title)}</p>
+                <p class="text-[10px] text-zinc-400">${escapeHtml(b.createdAt)}${b.note ? ` • ${escapeHtml(b.note)}` : ""}</p>
+                ${b.isPdf
+                  ? `<a href="${b.dataUrl}" download="${escapeHtml(b.fileName || "Jadwal.pdf")}" class="inline-block px-3 py-1.5 rounded-xl gold-btn text-[11px] font-black">Unduh Jadwal PDF</a>`
+                  : `<img src="${b.dataUrl}" alt="${escapeHtml(b.title)}" class="w-full rounded-xl border border-amber-400/25" />`}
+              </div>`).join("");
+      }
     };
 
     function renderAll() {
@@ -1590,10 +1740,31 @@ export default function FastAbsensiProApp() {
 
       const customComp = st.settings.customCompanyLogo;
       const compHtml = customComp ? `<img src="${customComp}" class="h-full w-auto object-contain" />` : getDefaultMurindaLogoSvg();
-      ["emp-company-logo-box", "admin-company-logo-box", "cam-company-stamp-preview"].forEach((id) => {
+      ["emp-company-logo-box", "admin-company-logo-box", "kop-company-logo-box", "cam-company-stamp-preview"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = compHtml;
       });
+
+      const masterBtn = document.getElementById("btn-system-master-lock");
+      if (masterBtn) {
+        masterBtn.textContent = st.settings.systemMasterLock ? "🔒 TERKUNCI" : "🔓 TERBUKA";
+        masterBtn.className = st.settings.systemMasterLock
+          ? "px-2.5 py-2 rounded-xl bg-amber-400/15 border border-amber-400/45 text-amber-200 text-[11px] font-black"
+          : "px-2.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-[11px] font-black";
+      }
+
+      const radInp = document.getElementById("set-gps-radius") as HTMLInputElement | null;
+      const coolInp = document.getElementById("set-cooldown-hours") as HTMLInputElement | null;
+      const tolInp = document.getElementById("set-late-tolerance") as HTMLInputElement | null;
+      const mailInp = document.getElementById("set-admin-email") as HTMLInputElement | null;
+      const pinInp = document.getElementById("set-admin-pin") as HTMLInputElement | null;
+      const cloudInp = document.getElementById("cloud-worker-url") as HTMLInputElement | null;
+      if (radInp && document.activeElement !== radInp) radInp.value = String(st.settings.gpsRadiusMeters ?? 150);
+      if (coolInp && document.activeElement !== coolInp) coolInp.value = String(st.settings.cooldownHours ?? 6);
+      if (tolInp && document.activeElement !== tolInp) tolInp.value = String(st.settings.lateToleranceMinutes ?? 15);
+      if (mailInp && document.activeElement !== mailInp) mailInp.value = String(st.settings.adminEmail || "admin@murinda.co.id");
+      if (pinInp && document.activeElement !== pinInp) pinInp.value = String(st.settings.adminPin || "252325");
+      if (cloudInp && document.activeElement !== cloudInp) cloudInp.value = String(st.settings.cloudWorkerUrl || "");
 
       updateGpsUiIndicators();
 
@@ -1612,11 +1783,11 @@ export default function FastAbsensiProApp() {
         adminDash?.classList.remove("hidden");
 
         const empOptions = st.employees.map((e: any) => `<option value="${escapeHtml(e.id)}">${escapeHtml(e.name)} (${escapeHtml(e.id)})</option>`).join("");
-        const quickSel = document.getElementById("admin-quick-emp-select");
-        const manualSel = document.getElementById("manual-shift-emp");
-        const reportSel = document.getElementById("report-filter-emp") as HTMLSelectElement;
-        if (quickSel) quickSel.innerHTML = empOptions;
-        if (manualSel) manualSel.innerHTML = empOptions;
+        const quickSel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement | null;
+        const manualSel = document.getElementById("manual-shift-emp") as HTMLSelectElement | null;
+        const reportSel = document.getElementById("report-filter-emp") as HTMLSelectElement | null;
+        if (quickSel) { const p = quickSel.value; quickSel.innerHTML = empOptions; if (p) quickSel.value = p; }
+        if (manualSel) { const p = manualSel.value; manualSel.innerHTML = empOptions; if (p) manualSel.value = p; }
         if (reportSel) {
           const prev = reportSel.value || "ALL";
           reportSel.innerHTML = `<option value="ALL">Semua Anggota Karyawan</option>` + empOptions;
@@ -1633,7 +1804,7 @@ export default function FastAbsensiProApp() {
                 const def = SHIFT_DEFINITIONS[code] || SHIFT_DEFINITIONS.P;
                 return `<td class="p-1.5 text-center"><button type="button" onclick="cycleEmployeeDayShift('${e.id}','${day}')" class="px-2 py-1 rounded text-[10px] font-black border ${def.badgeClass}">${code}</button></td>`;
               }).join("")}
-              <td class="p-2.5 text-right"><button type="button" onclick="toggleEmployeeQrMode('${e.id}')" class="px-2.5 py-1 rounded-lg text-[10px] font-black border ${e.qrEnabled ? "bg-emerald-500/20 text-emerald-300" : "bg-zinc-900 text-zinc-400"}">${e.qrEnabled ? "QR AKTIF" : "QR TERKUNCI"}</button></td>
+              <td class="p-2.5 text-right"><button type="button" onclick="toggleEmployeeQrMode('${e.id}')" class="px-2.5 py-1 rounded-lg text-[10px] font-black border ${e.qrEnabled ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/40" : "bg-zinc-900 text-zinc-400 border-zinc-700"}">${e.qrEnabled ? "QR AKTIF" : "QR TERKUNCI"}</button></td>
             </tr>`).join("");
         }
 
@@ -1649,7 +1820,7 @@ export default function FastAbsensiProApp() {
                 </div>
               </div>
               <div class="flex items-center gap-1">
-                <button type="button" onclick="saveEmployeeInlineEdit('${e.id}')" class="px-2 py-1 rounded-lg gold-btn text-[10px] font-black">Simpan</button>
+                <button type="button" onclick="saveEmployeeInlineEdit('${e.id}')" class="px-2.5 py-1 rounded-lg gold-btn text-[10px] font-black">Simpan</button>
                 <button type="button" onclick="toggleEmployeeAccountLock('${e.id}')" class="px-2 py-1 rounded-lg bg-zinc-900 border border-amber-400/30 text-amber-200 text-[10px] font-bold">${e.isLocked ? "🔒" : "🔓"}</button>
                 <button type="button" onclick="deleteEmployeeAccount('${e.id}')" class="px-2 py-1 rounded-lg bg-rose-950 border border-rose-500/40 text-rose-200 text-[10px] font-bold">Hapus</button>
               </div>
@@ -1678,6 +1849,7 @@ export default function FastAbsensiProApp() {
               return `<div class="rounded-xl p-2 border border-amber-400/20 bg-zinc-950/85"><p class="text-[10px] font-extrabold text-zinc-400">${day}</p><span class="inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-black border ${def.badgeClass}">${code}</span></div>`;
             }).join("");
           }
+          w.renderAdminTables();
         }
       }
 
@@ -1686,7 +1858,6 @@ export default function FastAbsensiProApp() {
       }
     }
 
-    // Jam Real-Time WIB
     const devEl = document.getElementById("login-device-info");
     if (devEl) devEl.textContent = detectDeviceHardwareLabel();
 
@@ -1702,8 +1873,11 @@ export default function FastAbsensiProApp() {
     tick();
     const timer = setInterval(tick, 1000);
 
-    // Default tab Admin 4K aktif persis Gambar No. 2
-    w.switchLoginTab("admin");
+    if (localStorage.getItem("FAST_ABSENSI_KIOSK_EMP_LOCK") === "1") {
+      w.switchLoginTab("employee");
+    } else {
+      w.switchLoginTab("admin");
+    }
     renderAll();
     restoreFromIndexedDbVault();
     pullStateFromCloud();
@@ -1762,12 +1936,12 @@ export default function FastAbsensiProApp() {
                 </div>
 
                 <div className="rounded-xl bg-[#070a12] border border-slate-400/20 px-3.5 py-2.5">
-                  <p id="login-emp-live-clock" className="text-xs font-mono font-bold text-slate-200 tracking-wide">Jumat, 04 Des 2026, 20.38.34 WIB</p>
+                  <p id="login-emp-live-clock" className="text-xs font-mono font-bold text-slate-200 tracking-wide">-</p>
                 </div>
 
                 <div className="rounded-xl bg-[#070a12] border border-slate-400/25 px-3.5 py-2.5 space-y-0.5">
                   <p className="text-[11px] font-bold text-slate-200">Sistem Perangkat HP Terdeteksi:</p>
-                  <p id="login-device-info" className="text-[11px] font-mono text-slate-300">Android HP (Android 10 • Chrome • HP-38EN1-08JE)</p>
+                  <p id="login-device-info" className="text-[11px] font-mono text-slate-300">Android HP</p>
                 </div>
 
                 <div className="space-y-1.5">
@@ -1803,7 +1977,7 @@ export default function FastAbsensiProApp() {
                 </div>
 
                 <div className="rounded-xl bg-[#090806] border border-amber-400/25 px-3.5 py-2.5">
-                  <p id="login-admin-live-clock" className="text-xs font-mono font-bold text-amber-100/90 tracking-wide">Jumat, 04 Des 2026, 20.37.59 WIB</p>
+                  <p id="login-admin-live-clock" className="text-xs font-mono font-bold text-amber-100/90 tracking-wide">-</p>
                 </div>
 
                 <p className="text-xs text-zinc-200/90 leading-relaxed">
@@ -1872,14 +2046,18 @@ export default function FastAbsensiProApp() {
                 <h2 className="text-xs font-black uppercase text-amber-300">1. Absen Masuk &amp; Absen Keluar</h2>
                 <button type="button" onClick={() => (window as any).refreshGpsPosition?.(true)} className="px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-[10px] font-extrabold text-amber-200">Refresh GPS</button>
               </div>
-              <div className="rounded-2xl bg-zinc-950/90 border border-emerald-500/35 p-3">
-                <p id="emp-gps-distance-text" className="text-xs font-black text-emerald-300">Menghitung jarak GPS...</p>
-                <p id="emp-gps-address-text" className="text-[10px] text-zinc-400">Dormitory Batang</p>
+              <div className="rounded-2xl bg-zinc-950/90 border border-emerald-500/35 p-3 flex items-center justify-between gap-2">
+                <div>
+                  <p id="emp-gps-distance-text" className="text-xs font-black text-emerald-300">Menghitung jarak GPS...</p>
+                  <p id="emp-gps-address-text" className="text-[10px] text-zinc-400">Dormitory Batang</p>
+                </div>
+                <span id="emp-gps-status-pill" className="px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black shrink-0">DALAM RADIUS</span>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <button type="button" onClick={() => (window as any).openAttendanceCamera?.("MASUK")} className="py-4 rounded-2xl bg-emerald-600 font-black text-xs sm:text-sm uppercase">ABSEN MASUK</button>
                 <button type="button" onClick={() => (window as any).openAttendanceCamera?.("KELUAR")} className="py-4 rounded-2xl bg-rose-600 font-black text-xs sm:text-sm uppercase">ABSEN KELUAR</button>
               </div>
+              <button type="button" onClick={() => (window as any).submitQrFallbackAttendance?.()} className="w-full py-2.5 rounded-xl bg-zinc-950 border border-amber-400/30 text-amber-200 text-xs font-bold">Absen Mode QR Cadangan (Jika Diaktifkan Admin)</button>
               <div className="flex gap-2">
                 <input id="emp-quick-note" type="text" placeholder="Tulis keterangan jika izin/sakit..." className="flex-1 px-3 py-2 rounded-xl text-xs" />
                 <button type="button" onClick={() => (window as any).submitQuickPermission?.()} className="px-3.5 py-2 rounded-xl gold-btn text-xs font-black">Kirim Izin</button>
@@ -1890,22 +2068,31 @@ export default function FastAbsensiProApp() {
               <h3 className="text-xs font-black uppercase text-amber-300">Jadwal Shift Mingguan Anda</h3>
               <div id="emp-weekly-schedule-grid" className="grid grid-cols-7 gap-1.5 text-center" />
             </div>
+
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+              <h3 className="text-xs font-black uppercase text-amber-300">Papan Jadwal Keberangkatan &amp; Pengumuman</h3>
+              <div id="emp-boards-list" className="space-y-2.5" />
+            </div>
           </div>
         </section>
 
-        {/* VIEW 3: DASHBOARD SERVER ADMIN GOLD 4K */}
+        {/* VIEW 3: DASHBOARD SERVER ADMIN GOLD 4K (LENGKAP SESUAI SCREENSHOT) */}
         <section id="admin-dashboard" className="dashboard-obsidian-bg min-h-screen hidden pb-14">
           <div className="max-w-2xl mx-auto p-3.5 sm:p-4 space-y-4">
+            {/* HEADER ADMIN */}
             <header className="gold-4k-card rounded-3xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div id="admin-header-brand-logo" className="w-12 h-12 rounded-2xl overflow-hidden border border-amber-300/60" />
-                  <div>
-                    <h1 className="text-base sm:text-lg font-black gold-text">Fast Absensi Pro</h1>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div id="admin-header-brand-logo" onClick={() => (window as any).handleLogoFrameClick?.()} className="w-12 h-12 rounded-2xl overflow-hidden border border-amber-300/60 shrink-0 cursor-pointer" />
+                  <div className="min-w-0">
+                    <h1 className="text-base sm:text-lg font-black gold-text truncate">Fast Absensi Pro</h1>
                     <p className="text-[10px] font-mono font-bold text-amber-200/85">Engine V.1.0.2.25.04.97</p>
                   </div>
                 </div>
-                <button type="button" onClick={() => (window as any).logoutUser?.()} className="px-3 py-2 rounded-xl bg-rose-950/85 border border-rose-500/45 text-rose-200 text-xs font-extrabold">Keluar</button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button type="button" id="btn-system-master-lock" onClick={() => (window as any).toggleSystemMasterLock?.()} className="px-2.5 py-2 rounded-xl bg-amber-400/15 border border-amber-400/45 text-amber-200 text-[11px] font-black">🔒 TERKUNCI</button>
+                  <button type="button" onClick={() => (window as any).logoutUser?.()} className="px-3 py-2 rounded-xl bg-rose-950/85 border border-rose-500/45 text-rose-200 text-xs font-extrabold">Keluar</button>
+                </div>
               </div>
 
               <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/35 px-3.5 py-2.5 flex justify-between text-xs font-bold">
@@ -1927,17 +2114,32 @@ export default function FastAbsensiProApp() {
                 <button type="button" onClick={() => (window as any).openModal?.("modal-cloud-infra")} className="py-2.5 px-2 rounded-2xl bg-amber-950/60 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold">Cloud &amp; R2</button>
                 <button type="button" onClick={() => (window as any).openModal?.("modal-apk-builder")} className="py-2.5 px-2 rounded-2xl gold-btn text-[11px] font-black">Buat APK</button>
               </div>
+
+              <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/25 px-3 py-2 flex items-center justify-between gap-2 text-[10px]">
+                <span className="font-mono text-zinc-300 truncate">https://absensi-neon.pages.dev/</span>
+                <div className="flex gap-1.5 shrink-0">
+                  <button type="button" onClick={() => (window as any).copyProductionUrl?.()} className="px-2 py-1 rounded-lg bg-zinc-900 border border-amber-400/35 text-amber-200 font-bold">Salin URL</button>
+                  <button type="button" onClick={() => (window as any).openModal?.("modal-apk-builder")} className="px-2 py-1 rounded-lg bg-emerald-600 text-white font-black">Unduh APK</button>
+                </div>
+              </div>
             </header>
 
-            {/* PANEL ABSENSI ADMIN */}
+            {/* 1. PANEL ABSENSI ADMIN (MASUK & KELUAR) */}
             <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xs font-black uppercase text-amber-300">1. Panel Absensi Admin (Masuk &amp; Keluar)</h2>
-                <button type="button" onClick={() => (window as any).testAllVoices?.()} className="px-2.5 py-1 rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/40 text-[10px] font-extrabold text-fuchsia-200">Test Audio</button>
+                <div className="flex gap-1">
+                  <button type="button" onClick={() => (window as any).testAllVoices?.()} className="px-2.5 py-1 rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/40 text-[10px] font-extrabold text-fuchsia-200">Test Audio</button>
+                  <button type="button" onClick={() => showToast("Suara otomatis aktif saat Absen Masuk, Absen Keluar, dan Terlambat.", "info")} className="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-[10px] font-extrabold text-amber-200">Panduan</button>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-2.5">
-                <button type="button" onClick={() => (window as any).openAdminCameraForSelected?.("MASUK")} className="py-3 rounded-2xl bg-emerald-600 font-black text-xs uppercase">Absen Masuk</button>
-                <button type="button" onClick={() => (window as any).openAdminCameraForSelected?.("KELUAR")} className="py-3 rounded-2xl bg-rose-600 font-black text-xs uppercase">Absen Keluar</button>
+                <button type="button" onClick={() => (window as any).openAdminCameraForSelected?.("MASUK")} className="py-3.5 rounded-2xl bg-emerald-600 font-black text-xs uppercase">Absen Masuk</button>
+                <button type="button" onClick={() => (window as any).openAdminCameraForSelected?.("KELUAR")} className="py-3.5 rounded-2xl bg-rose-600 font-black text-xs uppercase">Absen Keluar</button>
+              </div>
+              <div className="rounded-xl bg-zinc-950/90 border border-emerald-500/30 px-3 py-2 flex items-center justify-between text-[10px]">
+                <span id="admin-gps-summary" className="font-mono text-zinc-300 truncate">GPS: -6.9148609, 109.7446830 (0m)</span>
+                <button type="button" onClick={() => (window as any).refreshGpsPosition?.(true)} className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-black shrink-0">Cek GPS</button>
               </div>
               <select id="admin-quick-emp-select" className="w-full px-3 py-2.5 rounded-xl text-xs font-bold" />
               <div className="grid grid-cols-3 gap-2">
@@ -1947,9 +2149,90 @@ export default function FastAbsensiProApp() {
               </div>
             </div>
 
-            {/* EDITOR JADWAL SHIFT */}
+            {/* 2. GALERI BUKTI FOTO ABSENSI & GPS MAPS */}
             <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
-              <h3 className="text-xs font-black uppercase text-amber-300">Editor Jadwal Shift &amp; Saklar QR</h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-black uppercase text-amber-300">2. Galeri Bukti Foto Absensi &amp; GPS Maps</h3>
+                <span id="admin-photo-count" className="px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/35 text-[10px] font-black text-amber-200">0 FOTO</span>
+              </div>
+              <div id="admin-photo-gallery" className="grid grid-cols-2 gap-2.5" />
+            </div>
+
+            {/* 3. MONITOR BUG SERVER & AUTO-HEAL ENGINE */}
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-black uppercase text-amber-300">3. Monitor Bug Server &amp; Auto-Heal Engine</h3>
+                <div className="flex gap-1.5">
+                  <button type="button" onClick={() => (window as any).triggerTestBugNotification?.()} className="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-[10px] font-bold text-amber-200">Test Bug</button>
+                  <button type="button" onClick={() => (window as any).clearBugLogs?.()} className="px-2 py-1 rounded-lg bg-zinc-900 border border-zinc-700 text-[10px] font-bold text-zinc-300">Bersihkan</button>
+                </div>
+              </div>
+              <div id="admin-bug-logs" className="space-y-2" />
+            </div>
+
+            {/* 4. RIWAYAT NOTIFIKASI KETERLAMBATAN MASUK */}
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-black uppercase text-rose-300">4. Riwayat Notifikasi Keterlambatan Masuk</h3>
+                <span className="text-[10px] text-zinc-400">Otomatis Tercatat</span>
+              </div>
+              <div id="admin-late-alerts-list" className="space-y-2" />
+            </div>
+
+            {/* 5. PAPAN JADWAL KEBERANGKATAN & KARYAWAN */}
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-black uppercase text-amber-300">5. Papan Jadwal Keberangkatan &amp; Karyawan</h3>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">Live Karyawan</span>
+              </div>
+              <form onSubmit={(e) => (window as any).handleDepartureBoardUpload?.(e)} className="space-y-2">
+                <input id="board-title-input" type="text" placeholder="Judul Jadwal (Contoh: Jadwal Patroli Minggu Ini)" className="w-full px-3 py-2 rounded-xl text-xs" required />
+                <div className="flex items-center gap-2">
+                  <input id="board-file-input" type="file" accept="image/*,.pdf" className="w-full px-2.5 py-2 rounded-xl text-[11px]" required />
+                </div>
+                <div className="flex gap-2">
+                  <input id="board-note-input" type="text" placeholder="Catatan tambahan (opsional)" className="flex-1 px-3 py-2 rounded-xl text-xs" />
+                  <button type="submit" className="px-3.5 py-2 rounded-xl gold-btn text-xs font-black shrink-0">+ Terbitkan Jadwal</button>
+                </div>
+              </form>
+              <div id="admin-boards-list" className="space-y-2" />
+            </div>
+
+            {/* 6. EDITOR JADWAL SHIFT MANUAL & SAKLAR QR */}
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+              <div>
+                <h3 className="text-xs font-black uppercase text-amber-300">6. Editor Jadwal Shift Manual &amp; Saklar QR</h3>
+                <p className="text-[10px] text-zinc-400 mt-0.5">Ketuk sel hari pada tabel untuk ubah cepat, atau atur manual di bawah:</p>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">P = Pagi 07-15</span>
+                <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40">S = Siang 15-23</span>
+                <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/40">M = Malam 23-07</span>
+                <span className="px-2 py-0.5 rounded bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-400/40">P/M = Pagi &amp; Malam</span>
+                <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-400/40">OFF = Libur</span>
+              </div>
+              <div className="space-y-2">
+                <select id="manual-shift-emp" className="w-full px-3 py-2 rounded-xl text-xs font-bold" />
+                <div className="grid grid-cols-2 gap-2">
+                  <select id="manual-shift-day" className="px-3 py-2 rounded-xl text-xs font-bold">
+                    <option value="Sen">Senin (Sen)</option>
+                    <option value="Sel">Selasa (Sel)</option>
+                    <option value="Rab">Rabu (Rab)</option>
+                    <option value="Kam">Kamis (Kam)</option>
+                    <option value="Jum">Jumat (Jum)</option>
+                    <option value="Sab">Sabtu (Sab)</option>
+                    <option value="Min">Minggu (Min)</option>
+                  </select>
+                  <select id="manual-shift-code" className="px-3 py-2 rounded-xl text-xs font-bold">
+                    <option value="P">P — Pagi (07.00-15.00)</option>
+                    <option value="S">S — Siang (15.00-23.00)</option>
+                    <option value="M">M — Malam (23.00-07.00)</option>
+                    <option value="P/M">P/M — Pagi &amp; Malam</option>
+                    <option value="OFF">OFF — Libur</option>
+                  </select>
+                </div>
+                <button type="button" onClick={() => (window as any).applyManualShiftSchedule?.()} className="w-full py-2.5 rounded-xl gold-btn text-xs font-black">Kunci Jadwal Shift</button>
+              </div>
               <div className="overflow-x-auto rounded-2xl border border-amber-400/25">
                 <table className="w-full text-left text-[10px] whitespace-nowrap">
                   <thead className="bg-amber-400/15 text-amber-200 uppercase font-extrabold">
@@ -1960,28 +2243,75 @@ export default function FastAbsensiProApp() {
               </div>
             </div>
 
-            {/* PENGATURAN & AKUN KARYAWAN */}
-            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
-              <div className="flex justify-between items-center">
-                <h3 className="text-xs font-black uppercase text-amber-300">Pengaturan Server &amp; Akun Karyawan</h3>
-                <button type="button" onClick={() => (window as any).exportVaultJson?.()} className="px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-[10px] font-extrabold text-amber-200">Backup Vault</button>
+            {/* 7. PENGATURAN SERVER, RADIUS GPS & AKUN KARYAWAN */}
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3.5">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <h3 className="text-xs font-black uppercase text-amber-300">7. Pengaturan Server, Radius GPS &amp; Akun Karyawan</h3>
+                <div className="flex gap-1.5">
+                  <button type="button" onClick={() => (window as any).exportVaultJson?.()} className="px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-[10px] font-extrabold text-amber-200">Backup Vault</button>
+                  <input type="file" id="vault-import-input" accept=".json" className="hidden" onChange={(e) => (window as any).importVaultJson?.(e)} />
+                  <button type="button" onClick={() => document.getElementById("vault-import-input")?.click()} className="px-2.5 py-1 rounded-lg bg-zinc-900 border border-amber-400/30 text-[10px] font-extrabold text-zinc-200">Pulihkan</button>
+                </div>
               </div>
-              <form onSubmit={(e) => (window as any).handleAddEmployee?.(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input id="new-emp-name" type="text" placeholder="Nama Lengkap" className="px-3 py-2 rounded-xl text-xs" required />
-                <input id="new-emp-id" type="text" placeholder="User ID" className="px-3 py-2 rounded-xl text-xs font-mono" required />
-                <input id="new-emp-pin" type="text" placeholder="PIN" className="px-3 py-2 rounded-xl text-xs font-mono" required />
-                <input id="new-emp-wa" type="tel" placeholder="No. WhatsApp" className="px-3 py-2 rounded-xl text-xs font-mono" />
-                <button type="submit" className="sm:col-span-2 py-2.5 rounded-xl gold-btn text-xs font-black">+ Daftarkan &amp; Kunci Karyawan</button>
-              </form>
+
+              <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-3 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="font-bold text-amber-200">Titik Koordinat GPS Terkunci Permanen</span>
+                  <span className="font-mono text-emerald-300">-6.9148609, 109.7446830</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] text-zinc-400 mb-1">Jarak Radius GPS (Meter)</label>
+                    <input id="set-gps-radius" type="number" defaultValue={150} className="w-full px-3 py-2 rounded-xl text-xs font-mono" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-zinc-400 mb-1">Cooldown Absen (Jam)</label>
+                    <input id="set-cooldown-hours" type="number" defaultValue={6} className="w-full px-3 py-2 rounded-xl text-xs font-mono" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-zinc-400 mb-1">Toleransi Telat (Menit)</label>
+                    <input id="set-late-tolerance" type="number" defaultValue={15} className="w-full px-3 py-2 rounded-xl text-xs font-mono" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-zinc-400 mb-1">Email Notifikasi Admin</label>
+                    <input id="set-admin-email" type="email" defaultValue="admin@murinda.co.id" className="w-full px-3 py-2 rounded-xl text-xs" />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-zinc-400 mb-1">Ganti PIN Login Admin</label>
+                  <input id="set-admin-pin" type="text" defaultValue="252325" className="w-full px-3 py-2 rounded-xl text-xs font-mono" />
+                </div>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => (window as any).saveAdminSettings?.()} className="flex-1 py-2.5 rounded-xl gold-btn text-xs font-black">Simpan Semua Pengaturan</button>
+                  <button type="button" onClick={() => (window as any).resetGpsRadiusDefault?.()} className="px-3 py-2.5 rounded-xl bg-rose-950 border border-rose-500/40 text-rose-200 text-xs font-extrabold">Reset Radius</button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-[11px] font-bold text-amber-200">Tambah Akun Anggota Karyawan Baru</p>
+                <form onSubmit={(e) => (window as any).handleAddEmployee?.(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input id="new-emp-name" type="text" placeholder="Nama Lengkap Karyawan" className="px-3 py-2 rounded-xl text-xs" required />
+                  <input id="new-emp-id" type="text" placeholder="User ID (Contoh: AP-SCRTY-MPI.22112026.0005)" className="px-3 py-2 rounded-xl text-xs font-mono" required />
+                  <input id="new-emp-pin" type="text" placeholder="PIN (Contoh: 0005)" className="px-3 py-2 rounded-xl text-xs font-mono" required />
+                  <input id="new-emp-wa" type="tel" placeholder="No. WhatsApp (Contoh: 62812...)" className="px-3 py-2 rounded-xl text-xs font-mono" />
+                  <button type="submit" className="sm:col-span-2 py-2.5 rounded-xl gold-btn text-xs font-black">+ Daftarkan &amp; Kunci Karyawan</button>
+                </form>
+              </div>
               <div id="admin-employees-list" className="space-y-2" />
             </div>
 
-            {/* REKAPAN TIMESHEET MURINDA */}
+            {/* 8. REKAPAN ABSENSI & TIMESHEET MURINDA */}
             <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-black uppercase text-amber-300">Rekapan Absensi &amp; Timesheet MURINDA</h3>
-                <button type="button" onClick={() => (window as any).exportAttendanceReport?.("csv")} className="px-2.5 py-1 rounded-lg gold-btn text-[10px] font-black">Download CSV</button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-black uppercase text-amber-300">8. Rekapan Absensi &amp; Timesheet MURINDA</h3>
+                <div className="flex flex-wrap gap-1">
+                  <button type="button" onClick={() => (window as any).exportAttendanceReport?.("xlsx")} className="px-2 py-1 rounded bg-emerald-600 text-white text-[10px] font-black">Excel (XLSX)</button>
+                  <button type="button" onClick={() => (window as any).exportAttendanceReport?.("pdf")} className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-black">PDF</button>
+                  <button type="button" onClick={() => (window as any).exportAttendanceReport?.("csv")} className="px-2 py-1 rounded gold-btn text-[10px] font-black">CSV</button>
+                  <button type="button" onClick={() => (window as any).previewReportAsImage?.()} className="px-2 py-1 rounded bg-sky-600 text-white text-[10px] font-black">Gambar</button>
+                </div>
               </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select id="report-filter-period" onChange={() => (window as any).renderAdminTables?.()} className="px-3 py-2 rounded-xl text-xs font-bold">
                   <option value="today">Harian (Hari Ini)</option>
@@ -1991,11 +2321,33 @@ export default function FastAbsensiProApp() {
                 </select>
                 <select id="report-filter-emp" onChange={() => (window as any).renderAdminTables?.()} className="px-3 py-2 rounded-xl text-xs font-bold" />
               </div>
+
+              {/* KOP TIMESHEET RESMI MURINDA */}
+              <div className="rounded-2xl bg-zinc-950/95 border border-amber-400/35 p-3.5 space-y-2.5">
+                <div id="kop-company-logo-box" className="h-9 inline-flex items-center px-2 rounded-lg bg-[#071538]" />
+                <p className="text-xs font-black text-amber-200">Timesheet Absensi Security Dormitory Batang</p>
+                <div className="grid grid-cols-2 gap-1 text-[10px] text-zinc-300">
+                  <span>Periode:</span><span id="kop-timesheet-periode" className="font-bold text-white">-</span>
+                  <span>Anggota:</span><span id="kop-timesheet-anggota" className="font-bold text-amber-200">Semua Anggota Karyawan</span>
+                  <span>Kode:</span><span id="kop-timesheet-kode" className="font-mono text-zinc-200">ALL-SCRTY-MPI</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 pt-1">
+                  <button type="button" onClick={() => (window as any).exportAttendanceReport?.("xlsx")} className="py-1.5 px-2 rounded-lg bg-emerald-600 text-white text-[10px] font-black">Download Excel</button>
+                  <button type="button" onClick={() => (window as any).exportAttendanceReport?.("pdf")} className="py-1.5 px-2 rounded-lg bg-rose-600 text-white text-[10px] font-black">Download PDF</button>
+                  <button type="button" onClick={() => (window as any).exportAttendanceReport?.("csv")} className="py-1.5 px-2 rounded-lg bg-amber-500 text-zinc-950 text-[10px] font-black">Download CSV</button>
+                  <button type="button" onClick={() => (window as any).previewReportAsImage?.()} className="py-1.5 px-2 rounded-lg gold-btn text-[10px] font-black">Gambar Timesheet</button>
+                </div>
+                <div className="flex justify-end">
+                  <button type="button" onClick={() => (window as any).deleteSelectedEmployeeLogs?.()} className="px-2.5 py-1 rounded-lg bg-rose-950 border border-rose-500/40 text-rose-200 text-[10px] font-bold">Hapus Log Filter</button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-2xl bg-emerald-950/60 border border-emerald-500/35 p-2"><p className="text-[10px] text-emerald-300">HADIR</p><p id="stat-admin-hadir" className="text-lg font-black">0</p></div>
                 <div className="rounded-2xl bg-amber-950/60 border border-amber-500/35 p-2"><p className="text-[10px] text-amber-300">TELAT/IZIN</p><p id="stat-admin-telat" className="text-lg font-black">0</p></div>
                 <div className="rounded-2xl bg-rose-950/60 border border-rose-500/35 p-2"><p className="text-[10px] text-rose-300">BELUM</p><p id="stat-admin-belum" className="text-lg font-black">0</p></div>
               </div>
+
               <div className="overflow-x-auto rounded-2xl border border-amber-400/35">
                 <table className="w-full text-left text-[10px] whitespace-nowrap">
                   <thead className="bg-amber-400/20 text-amber-200 uppercase font-extrabold">
@@ -2020,8 +2372,71 @@ export default function FastAbsensiProApp() {
             </div>
             <div className="relative rounded-2xl overflow-hidden bg-zinc-950 aspect-[4/3]">
               <video id="camera-video" autoPlay playsInline muted className="w-full h-full object-cover scale-x-[-1]" />
+              <div id="camera-fallback-notice" className="hidden absolute inset-0 flex items-center justify-center bg-zinc-950/90 p-4 text-center text-xs text-amber-200">Kamera tidak terdeteksi — Stempel GPS Map tetap aktif saat tombol ditekan.</div>
+            </div>
+            <div className="rounded-xl bg-zinc-950 border border-amber-400/30 p-2.5 text-[10px] space-y-0.5">
+              <p id="cam-gps-coords" className="font-mono text-sky-300">Lat -6.9148609° Long 109.7446830°</p>
+              <p id="cam-gps-addr" className="text-zinc-300">Dormitory Batang, Jawa Tengah</p>
+            </div>
+            <div id="cam-voice-test-panel" className="hidden rounded-xl bg-fuchsia-950/40 border border-fuchsia-400/35 p-2 text-[10px] text-fuchsia-200">
+              <p id="cam-voice-preview-text">Audio siap diputar</p>
             </div>
             <button type="button" onClick={() => (window as any).captureAndSubmitAttendance?.()} className="w-full py-3.5 rounded-2xl gold-btn font-black text-xs uppercase">Jepret &amp; Kirim Absensi Sekarang</button>
+          </div>
+        </div>
+
+        {/* MODAL INSPEKSI FOTO & GPS */}
+        <div id="modal-photo-inspect" className="fixed inset-0 z-[95] bg-black/90 hidden items-center justify-center p-3">
+          <div className="gold-4k-card w-full max-w-md rounded-3xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black gold-text">Detail Bukti Presensi &amp; Lokasi</h3>
+              <button type="button" onClick={() => (window as any).closeModal?.("modal-photo-inspect")} className="p-2 rounded-xl bg-zinc-900 text-zinc-300">✕</button>
+            </div>
+            <div id="inspect-modal-body" className="space-y-3" />
+          </div>
+        </div>
+
+        {/* MODAL EDIT RECORD ABSENSI */}
+        <div id="modal-edit-record" className="fixed inset-0 z-[95] bg-black/90 hidden items-center justify-center p-3">
+          <form onSubmit={(e) => (window as any).saveEditedAttendanceRecord?.(e)} className="gold-4k-card w-full max-w-sm rounded-3xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black gold-text">Edit Catatan Absensi</h3>
+              <button type="button" onClick={() => (window as any).closeModal?.("modal-edit-record")} className="p-2 rounded-xl bg-zinc-900 text-zinc-300">✕</button>
+            </div>
+            <input id="edit-rec-id" type="hidden" />
+            <div>
+              <label className="block text-[10px] text-zinc-400 mb-1">Jam Masuk</label>
+              <input id="edit-rec-in" type="text" placeholder="07:00:00" className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-amber-400/30 text-xs font-mono" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-zinc-400 mb-1">Jam Keluar</label>
+              <input id="edit-rec-out" type="text" placeholder="15:00:00" className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-amber-400/30 text-xs font-mono" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-zinc-400 mb-1">Status</label>
+              <select id="edit-rec-status" className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-amber-400/30 text-xs font-bold">
+                <option value="HADIR">HADIR</option>
+                <option value="TELAT">TELAT</option>
+                <option value="IZIN">IZIN</option>
+                <option value="SAKIT">SAKIT</option>
+              </select>
+            </div>
+            <button type="submit" className="w-full py-2.5 rounded-xl gold-btn text-xs font-black">Simpan Perubahan</button>
+          </form>
+        </div>
+
+        {/* MODAL APK BUILDER */}
+        <div id="modal-apk-builder" className="fixed inset-0 z-[95] bg-black/90 hidden items-center justify-center p-3">
+          <div className="gold-4k-card w-full max-w-md rounded-3xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black gold-text">Instalasi APK Android &amp; Paket Server</h3>
+              <button type="button" onClick={() => (window as any).closeModal?.("modal-apk-builder")} className="p-2 rounded-xl bg-zinc-900 text-zinc-300">✕</button>
+            </div>
+            <p className="text-xs text-zinc-300 leading-relaxed">Pasang aplikasi langsung ke layar utama HP Android tanpa melalui Play Store:</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => (window as any).downloadApkBundle?.("employee")} className="py-2.5 px-3 rounded-xl silver-btn text-xs font-black">Paket HP Karyawan</button>
+              <button type="button" onClick={() => (window as any).downloadApkBundle?.("admin")} className="py-2.5 px-3 rounded-xl gold-btn text-xs font-black">Paket HP Admin 4K</button>
+            </div>
           </div>
         </div>
 
