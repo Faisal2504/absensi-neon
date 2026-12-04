@@ -1,4 +1,4 @@
-name: Fast Absensi Pro build check
+name: Fast Absensi Pro application build check
 
 on:
   pull_request:
@@ -25,5 +25,5 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Build Cloudflare Pages application
-        run: npm run pages:build
+      - name: Compile and validate Next.js application
+        run: npm run build
