@@ -1,15 +1,32 @@
 import { createClient, InValue } from '@libsql/client/web';
+import { getRequestContext } from '@cloudflare/next-on-pages';
 
 let client: ReturnType<typeof createClient> | null = null;
+
+function readRuntimeEnv(name: string): string | undefined {
+  // Cloudflare Pages runtime bindings must be read from the active request context.
+  try {
+    const env = getRequestContext().env as Record<string, unknown>;
+    const value = env[name];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  } catch {
+    // Outside a Cloudflare request context, fall back to process.env.
+  }
+
+  const fallback = process.env[name];
+  return typeof fallback === 'string' && fallback.trim()
+    ? fallback.trim()
+    : undefined;
+}
 
 export function getDb() {
   if (client) return client;
 
-  const url = process.env.TURSO_DATABASE_URL;
-  const authToken = process.env.TURSO_AUTH_TOKEN;
+  const url = readRuntimeEnv('TURSO_DATABASE_URL');
+  const authToken = readRuntimeEnv('TURSO_AUTH_TOKEN');
 
   if (!url || !authToken) {
-    throw new Error('TURSO_DATABASE_URL atau TURSO_AUTH_TOKEN belum terpasang.');
+    throw new Error('TURSO_DATABASE_URL atau TURSO_AUTH_TOKEN belum tersedia pada runtime Cloudflare.');
   }
 
   client = createClient({
