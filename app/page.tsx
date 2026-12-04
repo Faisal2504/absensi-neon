@@ -1,906 +1,2033 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useEffect } from "react";
 
-const LOCKED_CENTER_GPS = { lat: -6.9148609, lng: 109.7446830 };
-const ENGINE_VERSION = "ENGINE V.1.0.2.25.04.97";
+const CUSTOM_LUXURY_CSS = `
+  * { font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
+  .mono { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+  button, input, select, textarea, a, label { touch-action: manipulation; }
+  input, textarea, select {
+    user-select: text !important;
+    -webkit-user-select: text !important;
+    pointer-events: auto !important;
+  }
 
-const ORDERED_DAYS = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
-const FULL_DAYS_ID = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
-const SHORT_MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  .purple-glitter-bg {
+    background:
+      radial-gradient(circle at 16% 16%, rgba(217, 70, 239, 0.36), transparent 44%),
+      radial-gradient(circle at 84% 22%, rgba(139, 92, 246, 0.4), transparent 46%),
+      radial-gradient(circle at 50% 88%, rgba(236, 72, 153, 0.3), transparent 52%),
+      linear-gradient(145deg, #110522 0%, #250b46 48%, #140628 100%);
+    position: relative;
+    overflow-x: hidden;
+  }
+  .purple-glitter-bg::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image:
+      radial-gradient(rgba(255, 255, 255, 0.78) 1px, transparent 1px),
+      radial-gradient(rgba(244, 114, 182, 0.62) 1px, transparent 1px),
+      radial-gradient(rgba(250, 204, 21, 0.52) 1px, transparent 1px);
+    background-size: 44px 44px, 66px 66px, 88px 88px;
+    background-position: 0 0, 20px 26px, 38px 12px;
+    opacity: 0.38;
+    animation: glitterShimmer 12s ease-in-out infinite;
+  }
+  @keyframes glitterShimmer {
+    0%, 100% { transform: translateY(0px); opacity: 0.34; }
+    50% { transform: translateY(-8px); opacity: 0.52; }
+  }
 
-interface Employee {
-  id: string;
-  pin: string;
-  name: string;
-  wa: string;
-  qrEnabled: boolean;
-  schedule: Record<string, string>;
-}
+  .silver-4k-card {
+    background: linear-gradient(160deg, rgba(20, 26, 36, 0.93) 0%, rgba(10, 14, 20, 0.97) 100%);
+    border: 1.5px solid rgba(226, 232, 240, 0.52);
+    box-shadow:
+      0 26px 64px rgba(0, 0, 0, 0.76),
+      inset 0 1px 0 rgba(255, 255, 255, 0.4),
+      0 0 32px rgba(148, 163, 184, 0.22);
+    backdrop-filter: blur(22px);
+  }
+  .silver-text {
+    background: linear-gradient(135deg, #ffffff 0%, #e2e8f0 42%, #94a3b8 76%, #f8fafc 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .silver-btn {
+    background: linear-gradient(135deg, #f8fafc 0%, #cbd5e1 48%, #94a3b8 100%);
+    color: #090d16;
+    box-shadow: 0 8px 24px rgba(148, 163, 184, 0.35), inset 0 1px 0 #ffffff;
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+  }
+  .silver-btn:active { transform: scale(0.98); }
 
-interface AttendanceRecord {
-  id: string;
-  empId: string;
-  empName: string;
-  dateKey: string;
-  dayName: string;
-  timeIn: string;
-  timeOut: string;
-  status: string;
-  modeLabel: string;
-  lat: number;
-  lng: number;
-  photoIn?: string;
-  photoOut?: string;
-}
+  .gold-4k-card {
+    background: linear-gradient(160deg, rgba(22, 18, 12, 0.94) 0%, rgba(9, 8, 7, 0.98) 100%);
+    border: 1.5px solid rgba(212, 175, 55, 0.62);
+    box-shadow:
+      0 26px 66px rgba(0, 0, 0, 0.8),
+      inset 0 1px 0 rgba(254, 240, 138, 0.44),
+      0 0 36px rgba(212, 175, 55, 0.24);
+    backdrop-filter: blur(22px);
+  }
+  .obsidian-gold-card {
+    background: linear-gradient(165deg, rgba(22, 18, 13, 0.92) 0%, rgba(11, 9, 7, 0.96) 100%);
+    border: 1px solid rgba(212, 175, 55, 0.34);
+    box-shadow:
+      0 14px 36px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(254, 240, 138, 0.16);
+    backdrop-filter: blur(18px);
+  }
+  .obsidian-silver-gold-card {
+    background: linear-gradient(165deg, rgba(20, 22, 28, 0.92) 0%, rgba(10, 11, 14, 0.96) 100%);
+    border: 1px solid rgba(212, 175, 55, 0.32);
+    box-shadow:
+      0 14px 36px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(226, 232, 240, 0.14);
+    backdrop-filter: blur(18px);
+  }
+  .gold-text {
+    background: linear-gradient(135deg, #fef9c3 0%, #facc15 36%, #d4af37 72%, #fef08a 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .gold-btn {
+    background: linear-gradient(135deg, #fef08a 0%, #eab308 46%, #b45309 100%);
+    color: #120c02;
+    box-shadow: 0 8px 26px rgba(212, 175, 55, 0.38), inset 0 1px 0 #fef9c3;
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+  }
+  .gold-btn:active { transform: scale(0.98); }
 
-const DEFAULT_EMPLOYEES: Employee[] = [
-  { id: "ABZ-Cantik-Mpi.22112026.0000", pin: "0000", name: "Amelia", wa: "6281200000000", qrEnabled: false, schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" } },
-  { id: "AP-SCRTY-MPI.22112026.0001", pin: "0001", name: "Rizky Pratama", wa: "6281200000001", qrEnabled: false, schedule: { Sen: "P", Sel: "P", Rab: "P", Kam: "S", Jum: "S", Sab: "OFF", Min: "M" } },
-  { id: "AP-SCRTY-MPI.22112026.0002", pin: "0002", name: "Budi Santoso", wa: "6281200000002", qrEnabled: false, schedule: { Sen: "S", Sel: "S", Rab: "M", Kam: "M", Jum: "OFF", Sab: "P", Min: "P" } },
-  { id: "AP-SCRTY-MPI.22112026.0003", pin: "0003", name: "Dimas Saputra", wa: "6281200000003", qrEnabled: false, schedule: { Sen: "M", Sel: "OFF", Rab: "P", Kam: "P", Jum: "S", Sab: "S", Min: "M" } },
-  { id: "AP-SCRTY-MPI.22112026.0004", pin: "0004", name: "Hendra Wijaya", wa: "6281200000004", qrEnabled: false, schedule: { Sen: "P/M", Sel: "P", Rab: "OFF", Kam: "M", Jum: "P", Sab: "S", Min: "S" } }
-];
+  .dashboard-obsidian-bg {
+    background:
+      radial-gradient(circle at 50% 0%, rgba(212, 175, 55, 0.14), transparent 46%),
+      radial-gradient(circle at 10% 35%, rgba(180, 83, 9, 0.08), transparent 42%),
+      linear-gradient(180deg, #0e0c09 0%, #080705 55%, #050403 100%);
+  }
 
-function FastAbsensiLogo({ uid = "main" }: { uid?: string }) {
-  return (
-    <svg viewBox="0 0 240 240" className="w-full h-full block" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <linearGradient id={`apk-gold-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#fef08a" />
-          <stop offset="32%" stopColor="#eab308" />
-          <stop offset="68%" stopColor="#b45309" />
-          <stop offset="100%" stopColor="#fef9c3" />
-        </linearGradient>
-        <linearGradient id={`apk-pink-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#ff66b8" />
-          <stop offset="50%" stopColor="#ec008c" />
-          <stop offset="100%" stopColor="#9d005d" />
-        </linearGradient>
-      </defs>
-      <rect x="4" y="4" width="232" height="232" rx="48" fill={`url(#apk-gold-${uid})`} />
-      <rect x="12" y="12" width="216" height="216" rx="42" fill={`url(#apk-pink-${uid})`} />
-      <circle cx="122" cy="84" r="46" fill={`url(#apk-gold-${uid})`} />
-      <circle cx="122" cy="84" r="39" fill="#f8fafc" />
-      <line x1="122" y1="84" x2="105" y2="72" stroke="#0f172a" strokeWidth="4.5" strokeLinecap="round" />
-      <line x1="122" y1="84" x2="141" y2="65" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-      <circle cx="122" cy="84" r="5" fill="#eab308" />
-      <circle cx="78" cy="82" r="20" fill={`url(#apk-gold-${uid})`} />
-      <circle cx="78" cy="82" r="16" fill="#ec008c" />
-      <path d="M40 136 C40 106, 116 106, 116 136 Z" fill={`url(#apk-gold-${uid})`} />
-      <rect x="156" y="64" width="60" height="62" rx="10" fill="#f8fafc" stroke={`url(#apk-gold-${uid})`} strokeWidth="3" />
-      <path d="M156 74 C156 68, 162 64, 168 64 L204 64 C210 64, 216 68, 216 74 L216 83 L156 83 Z" fill="#ec008c" />
-      <text x="120" y="172" textAnchor="middle" fontFamily="Arial, sans-serif" fontWeight="900" fontStyle="italic" fontSize="31" stroke="#180a04" strokeWidth="6" paintOrder="stroke" fill="#ffffff">
-        Fast <tspan fill="#facc15">Absensi</tspan>
-      </text>
-      <rect x="34" y="180" width="172" height="32" rx="16" fill="#120d0a" stroke={`url(#apk-gold-${uid})`} strokeWidth="3" />
-      <text x="120" y="203" textAnchor="middle" fontFamily="Arial, sans-serif" fontWeight="900" fontStyle="italic" fontSize="22" fill="#ffffff">
-        <tspan fill="#facc15">—</tspan> Pro <tspan fill="#ff3ea5">MFR</tspan>
-      </text>
-    </svg>
-  );
-}
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: #0a0907; }
+  ::-webkit-scrollbar-thumb { background: rgba(212, 175, 55, 0.38); border-radius: 9999px; }
 
-function MurindaLogo() {
-  return (
-    <svg viewBox="0 0 260 54" className="h-full w-auto block" xmlns="http://www.w3.org/2000/svg">
-      <rect x="0" y="0" width="260" height="54" rx="6" fill="#06122e" />
-      <text x="14" y="40" fontFamily="Arial Black, sans-serif" fontWeight="900" fontSize="34" letterSpacing="1.5" fill="#f8fafc">
-        MURINDA
-      </text>
-      <polygon points="203,26 213,38 247,8 214,45" fill="#dc2626" />
-    </svg>
-  );
-}
+  #employee-dashboard,
+  #admin-dashboard {
+    background:
+      radial-gradient(circle at 15% 8%, rgba(217, 70, 239, 0.22), transparent 40%),
+      radial-gradient(circle at 85% 18%, rgba(139, 92, 246, 0.24), transparent 44%),
+      radial-gradient(circle at 50% 0%, rgba(212, 175, 55, 0.16), transparent 48%),
+      linear-gradient(165deg, #110622 0%, #0d0a16 42%, #070609 100%) !important;
+    color: #f8fafc !important;
+  }
 
-export default function FastAbsensiProPage() {
-  const [loginTab, setLoginTab] = useState<"admin" | "employee">("admin");
-  const [session, setSession] = useState<{ role: "admin" | "employee"; empId?: string } | null>(null);
-  const [liveWib, setLiveWib] = useState("Jumat, 04 Des 2026, 20.37.59 WIB");
-  const [deviceInfo, setDeviceInfo] = useState("Android HP (Android 10 • Chrome • HP-38EN1-08JE)");
+  #admin-dashboard .obsidian-gold-card,
+  #admin-dashboard .gold-4k-card {
+    background: linear-gradient(160deg, rgba(24, 19, 13, 0.94) 0%, rgba(10, 9, 8, 0.98) 100%) !important;
+    border: 1.5px solid rgba(234, 179, 8, 0.45) !important;
+    box-shadow:
+      0 20px 50px rgba(0, 0, 0, 0.72),
+      inset 0 1px 0 rgba(254, 240, 138, 0.28),
+      0 0 28px rgba(212, 175, 55, 0.14) !important;
+    backdrop-filter: blur(22px) !important;
+  }
 
-  const [adminPinInput, setAdminPinInput] = useState("");
-  const [showAdminPin, setShowAdminPin] = useState(false);
-  const [empIdInput, setEmpIdInput] = useState("");
-  const [empPinInput, setEmpPinInput] = useState("");
-  const [showEmpPin, setShowEmpPin] = useState(false);
+  #employee-dashboard .obsidian-silver-gold-card {
+    background: linear-gradient(160deg, rgba(21, 25, 36, 0.94) 0%, rgba(10, 13, 20, 0.98) 100%) !important;
+    border: 1.5px solid rgba(226, 232, 240, 0.36) !important;
+    box-shadow:
+      0 20px 50px rgba(0, 0, 0, 0.72),
+      inset 0 1px 0 rgba(255, 255, 255, 0.25),
+      0 0 26px rgba(148, 163, 184, 0.14) !important;
+    backdrop-filter: blur(22px) !important;
+  }
 
-  const [employees, setEmployees] = useState<Employee[]>(DEFAULT_EMPLOYEES);
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
-  const [adminPinStored, setAdminPinStored] = useState("252325");
-  const [gpsRadius, setGpsRadius] = useState(150);
-  const [currentGps, setCurrentGps] = useState({ lat: LOCKED_CENTER_GPS.lat, lng: LOCKED_CENTER_GPS.lng, distance: 0 });
-  const [toastMsg, setToastMsg] = useState<{ text: string; type: string } | null>(null);
+  #employee-dashboard input,
+  #employee-dashboard select,
+  #employee-dashboard textarea,
+  #admin-dashboard input,
+  #admin-dashboard select,
+  #admin-dashboard textarea {
+    background: rgba(8, 10, 18, 0.9) !important;
+    border: 1px solid rgba(212, 175, 55, 0.28) !important;
+    color: #f8fafc !important;
+    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.65) !important;
+  }
 
-  const [selectedEmpForAdmin, setSelectedEmpForAdmin] = useState(DEFAULT_EMPLOYEES[0].id);
-  const [newEmpName, setNewEmpName] = useState("");
-  const [newEmpId, setNewEmpId] = useState("");
-  const [newEmpPin, setNewEmpPin] = useState("");
-  const [showServerModal, setShowServerModal] = useState(false);
+  #employee-dashboard input:focus,
+  #admin-dashboard input:focus,
+  #admin-dashboard select:focus {
+    border-color: rgba(250, 204, 21, 0.75) !important;
+    box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.18) !important;
+    outline: none !important;
+  }
+`;
 
-  const [cameraModal, setCameraModal] = useState<{ open: boolean; mode: "MASUK" | "KELUAR"; empId: string; empName: string }>({
-    open: false,
-    mode: "MASUK",
-    empId: "",
-    empName: ""
-  });
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-
-  const notify = (text: string, type = "info") => {
-    setToastMsg({ text, type });
-    setTimeout(() => setToastMsg(null), 3500);
-  };
-
+export default function FastAbsensiProApp() {
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("FAST_ABSENSI_NEXT_VAULT");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.employees?.length) setEmployees(parsed.employees);
-        if (parsed.records) setRecords(parsed.records);
-        if (parsed.adminPinStored) setAdminPinStored(parsed.adminPinStored);
-        if (parsed.gpsRadius) setGpsRadius(parsed.gpsRadius);
+    const w = window as any;
+    if (w.__FAST_ABSENSI_NEXT_BOOTED__) return;
+    w.__FAST_ABSENSI_NEXT_BOOTED__ = true;
+
+    // Muat Tailwind CDN & Lucide Icons jika belum tersedia di layout Next.js
+    if (!document.getElementById("tailwind-cdn-next")) {
+      const tw = document.createElement("script");
+      tw.id = "tailwind-cdn-next";
+      tw.src = "https://cdn.tailwindcss.com";
+      document.head.appendChild(tw);
+    }
+
+    const loadLucide = () => {
+      if (w.lucide && typeof w.lucide.createIcons === "function") {
+        w.lucide.createIcons();
+        return;
       }
-      const savedSess = sessionStorage.getItem("FAST_ABSENSI_NEXT_SESSION");
-      if (savedSess) setSession(JSON.parse(savedSess));
-    } catch {}
-
-    const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-    const m = ua.match(/Android\s+([0-9.]+)/i);
-    const osStr = m ? `Android ${m[1]}` : "Android 10";
-    setDeviceInfo(`Android HP (${osStr} • Chrome • HP-38EN1-08JE)`);
-
-    const updateClock = () => {
-      const d = new Date();
-      const hh = String(d.getHours()).padStart(2, "0");
-      const mm = String(d.getMinutes()).padStart(2, "0");
-      const ss = String(d.getSeconds()).padStart(2, "0");
-      setLiveWib(
-        `${FULL_DAYS_ID[d.getDay()]}, ${String(d.getDate()).padStart(2, "0")} ${SHORT_MONTHS_ID[d.getMonth()]} ${d.getFullYear()}, ${hh}.${mm}.${ss} WIB`
-      );
+      if (!document.getElementById("lucide-cdn-next")) {
+        const lc = document.createElement("script");
+        lc.id = "lucide-cdn-next";
+        lc.src = "https://unpkg.com/lucide@latest";
+        lc.onload = () => {
+          if (w.lucide && typeof w.lucide.createIcons === "function") {
+            w.lucide.createIcons();
+          }
+        };
+        document.head.appendChild(lc);
+      }
     };
-    updateClock();
-    const timer = setInterval(updateClock, 1000);
+    loadLucide();
+
+    // -------------------------------------------------------------------------
+    // 1. KONSTANTA TERKUNCI & DEFAULT CREDENTIALS (IMMUTABLE CORE LOCK)
+    // -------------------------------------------------------------------------
+    const LOCKED_CENTER_GPS = Object.freeze({
+      lat: -6.9148609,
+      lng: 109.7446830
+    });
+
+    const SYSTEM_IMMUTABLE_CORE = Object.freeze({
+      engineVersion: "Engine V.1.0.2.25.04.97",
+      lockedGps: LOCKED_CENTER_GPS,
+      adminOnlyMutation: true,
+      preserveDataOnUpgrade: true
+    });
+
+    const SHIFT_DEFINITIONS: Record<string, any> = Object.freeze({
+      P:     { code: "P",     label: "Pagi (07.00 - 15.00)",          startHour: 7,  endHour: 15, badgeClass: "bg-emerald-500/20 text-emerald-300 border-emerald-400/40" },
+      S:     { code: "S",     label: "Siang (15.00 - 23.00)",         startHour: 15, endHour: 23, badgeClass: "bg-amber-500/20 text-amber-300 border-amber-400/40" },
+      M:     { code: "M",     label: "Malam (23.00 - 07.00)",         startHour: 23, endHour: 7,  badgeClass: "bg-indigo-500/20 text-indigo-300 border-indigo-400/40" },
+      "P/M": { code: "P/M",   label: "Pagi & Malam (07.00 & 23.00)",  startHour: 7,  endHour: 7,  badgeClass: "bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-400/40" },
+      OFF:   { code: "OFF",   label: "Libur (OFF)",                   startHour: 7,  endHour: 15, badgeClass: "bg-rose-500/20 text-rose-300 border-rose-400/40" }
+    });
+
+    const DAYS_ID = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+    const ORDERED_DAYS = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
+    const FULL_DAYS_ID = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+    const MONTHS_ID = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+    const SHORT_MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+
+    const DEFAULT_EMPLOYEES = [
+      { id: "ABZ-Cantik-Mpi.22112026.0000", pin: "0000", name: "Amelia", wa: "6281200000000", qrEnabled: false, isLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" } },
+      { id: "AP-SCRTY-MPI.22112026.0001", pin: "0001", name: "Rizky Pratama", wa: "6281200000001", qrEnabled: false, isLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "P", Kam: "S", Jum: "S", Sab: "OFF", Min: "M" } },
+      { id: "AP-SCRTY-MPI.22112026.0002", pin: "0002", name: "Budi Santoso", wa: "6281200000002", qrEnabled: false, isLocked: true, schedule: { Sen: "S", Sel: "S", Rab: "M", Kam: "M", Jum: "OFF", Sab: "P", Min: "P" } },
+      { id: "AP-SCRTY-MPI.22112026.0003", pin: "0003", name: "Dimas Saputra", wa: "6281200000003", qrEnabled: false, isLocked: true, schedule: { Sen: "M", Sel: "OFF", Rab: "P", Kam: "P", Jum: "S", Sab: "S", Min: "M" } },
+      { id: "AP-SCRTY-MPI.22112026.0004", pin: "0004", name: "Hendra Wijaya", wa: "6281200000004", qrEnabled: false, isLocked: true, schedule: { Sen: "P/M", Sel: "P", Rab: "OFF", Kam: "M", Jum: "P", Sab: "S", Min: "S" } }
+    ];
+
+    const DEFAULT_SETTINGS = {
+      adminId: "ADMIN-0000",
+      adminPin: "252325",
+      adminEmail: "admin@murinda.co.id",
+      gpsRadiusMeters: 150,
+      cooldownHours: 6,
+      lateToleranceMinutes: 15,
+      cloudWorkerUrl: "",
+      customApkLogo: "",
+      customCompanyLogo: "",
+      customCompanyLogoIsPdf: false,
+      systemMasterLock: true,
+      lockedCoreSignature: SYSTEM_IMMUTABLE_CORE.engineVersion
+    };
+
+    function getFastAbsensiApkLogoSvg(uid = "main") {
+      return `
+      <svg viewBox="0 0 240 240" class="w-full h-full block" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="apk-gold-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#fef08a"/>
+            <stop offset="32%" stop-color="#eab308"/>
+            <stop offset="68%" stop-color="#b45309"/>
+            <stop offset="100%" stop-color="#fef9c3"/>
+          </linearGradient>
+          <linearGradient id="apk-pink-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#ff66b8"/>
+            <stop offset="50%" stop-color="#ec008c"/>
+            <stop offset="100%" stop-color="#9d005d"/>
+          </linearGradient>
+          <linearGradient id="apk-shine-${uid}" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.65"/>
+            <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <rect x="4" y="4" width="232" height="232" rx="48" fill="url(#apk-gold-${uid})" />
+        <rect x="12" y="12" width="216" height="216" rx="42" fill="url(#apk-pink-${uid})" />
+        <path d="M18 52 C65 18, 175 18, 222 52 L222 86 C170 46, 70 46, 18 86 Z" fill="url(#apk-shine-${uid})" />
+        <circle cx="122" cy="84" r="46" fill="url(#apk-gold-${uid})" />
+        <circle cx="122" cy="84" r="39" fill="#f8fafc" />
+        <line x1="122" y1="52" x2="122" y2="57" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>
+        <line x1="146" y1="62" x2="142" y2="66" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>
+        <line x1="154" y1="84" x2="149" y2="84" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>
+        <line x1="90" y1="84" x2="95" y2="84" stroke="#1e293b" stroke-width="3" stroke-linecap="round"/>
+        <line x1="122" y1="84" x2="105" y2="72" stroke="#0f172a" stroke-width="4.5" stroke-linecap="round"/>
+        <line x1="122" y1="84" x2="141" y2="65" stroke="#0f172a" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="122" cy="84" r="5" fill="#eab308" />
+        <circle cx="48" cy="92" r="15" fill="url(#apk-gold-${uid})" />
+        <path d="M24 134 C24 114, 72 114, 72 134 Z" fill="url(#apk-gold-${uid})" />
+        <circle cx="78" cy="82" r="20" fill="url(#apk-gold-${uid})" />
+        <circle cx="78" cy="82" r="16" fill="#ec008c" />
+        <path d="M40 136 C40 106, 116 106, 116 136 Z" fill="url(#apk-gold-${uid})" />
+        <path d="M44 136 C44 110, 112 110, 112 136 Z" fill="#ec008c" />
+        <polygon points="78,108 73,115 76,133 80,133 83,115" fill="#ffffff" />
+        <g transform="rotate(8 186 92)">
+          <rect x="156" y="64" width="60" height="62" rx="10" fill="#f8fafc" stroke="url(#apk-gold-${uid})" stroke-width="3"/>
+          <path d="M156 74 C156 68, 162 64, 168 64 L204 64 C210 64, 216 68, 216 74 L216 83 L156 83 Z" fill="#ec008c"/>
+          <rect x="169" y="57" width="6" height="13" rx="3" fill="url(#apk-gold-${uid})"/>
+          <rect x="197" y="57" width="6" height="13" rx="3" fill="url(#apk-gold-${uid})"/>
+          <rect x="166" y="90" width="11" height="9" rx="2" fill="#cbd5e1"/>
+          <rect x="181" y="90" width="11" height="9" rx="2" fill="#cbd5e1"/>
+          <rect x="196" y="90" width="11" height="9" rx="2" fill="#cbd5e1"/>
+          <rect x="180" y="102" width="18" height="16" rx="4" fill="#ec008c"/>
+          <path d="M184 110 L188 114 L194 106" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+        <circle cx="144" cy="116" r="24" fill="url(#apk-gold-${uid})" />
+        <circle cx="144" cy="116" r="20" fill="#140712" />
+        <path d="M134 116 C134 108, 154 108, 154 116 M137 121 C137 112, 151 112, 151 121 M141 124 C141 116, 147 116, 147 124" fill="none" stroke="#ff5ec4" stroke-width="2.4" stroke-linecap="round"/>
+        <line x1="125" y1="116" x2="163" y2="116" stroke="#ff85d8" stroke-width="2" />
+        <path d="M22 126 Q120 156 218 114 Q120 168 22 132 Z" fill="url(#apk-gold-${uid})" />
+        <text x="120" y="172" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-weight="900" font-style="italic" font-size="31" stroke="#180a04" stroke-width="6" paint-order="stroke" fill="#ffffff">
+          Fast <tspan fill="#facc15">Absensi</tspan>
+        </text>
+        <rect x="34" y="180" width="172" height="32" rx="16" fill="#120d0a" stroke="url(#apk-gold-${uid})" stroke-width="3"/>
+        <text x="120" y="203" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-weight="900" font-style="italic" font-size="22" fill="#ffffff">
+          <tspan fill="#facc15">—</tspan> Pro <tspan fill="#ff3ea5">MFR</tspan>
+        </text>
+      </svg>`;
+    }
+
+    function getDefaultMurindaLogoSvg() {
+      return `
+      <svg viewBox="0 0 260 54" class="h-full w-auto block" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="murinda-navy" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#06122e"/>
+            <stop offset="100%" stop-color="#0b1f4d"/>
+          </linearGradient>
+          <linearGradient id="murinda-red" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#991b1b"/>
+            <stop offset="100%" stop-color="#dc2626"/>
+          </linearGradient>
+        </defs>
+        <rect x="0" y="0" width="260" height="54" rx="6" fill="url(#murinda-navy)"/>
+        <text x="14" y="40" font-family="Inter, Arial Black, sans-serif" font-weight="900" font-size="34" letter-spacing="1.5" fill="#f8fafc">MUR</text>
+        <polygon points="113,20 121,16 121,40 113,40" fill="#f8fafc"/>
+        <polygon points="113,12 121,12 121,14 113,18" fill="#f8fafc"/>
+        <text x="126" y="40" font-family="Inter, Arial Black, sans-serif" font-weight="900" font-size="34" letter-spacing="1.5" fill="#f8fafc">NDA</text>
+        <polygon points="203,26 213,38 247,8 214,45" fill="url(#murinda-red)"/>
+      </svg>`;
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. MULTI-LAYER STORAGE VAULT (KUNCI SAMA PERSIS DENGAN INDEX_3.HTML)
+    // -------------------------------------------------------------------------
+    const STORAGE_KEY_PRIMARY = "FAST_ABSENSI_PRO_VAULT_V1";
+    const STORAGE_KEY_MIRROR  = "FAST_ABSENSI_PRO_MIRROR_V1";
+    const SESSION_KEY         = "FAST_ABSENSI_PRO_ACTIVE_SESSION";
+
+    let _memoryState: any = null;
+    let _memorySession: any = null;
+
+    function getDefaultState() {
+      return {
+        employees: JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES)),
+        settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+        records: [],
+        lateAlerts: [],
+        departureBoards: [],
+        bugLogs: []
+      };
+    }
+
+    function sanitizeState(raw: any) {
+      const base = getDefaultState();
+      if (!raw || typeof raw !== "object") return base;
+      const mergedSettings = Object.assign({}, base.settings, raw.settings || {});
+      mergedSettings.lockedCoreSignature = SYSTEM_IMMUTABLE_CORE.engineVersion;
+      return {
+        employees: Array.isArray(raw.employees) && raw.employees.length > 0 ? raw.employees : base.employees,
+        settings: mergedSettings,
+        records: Array.isArray(raw.records) ? raw.records : [],
+        lateAlerts: Array.isArray(raw.lateAlerts) ? raw.lateAlerts : [],
+        departureBoards: Array.isArray(raw.departureBoards) ? raw.departureBoards : [],
+        bugLogs: Array.isArray(raw.bugLogs) ? raw.bugLogs : []
+      };
+    }
+
+    function getState() {
+      if (_memoryState) return _memoryState;
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_PRIMARY) || localStorage.getItem(STORAGE_KEY_MIRROR);
+        if (raw) {
+          _memoryState = sanitizeState(JSON.parse(raw));
+          return _memoryState;
+        }
+      } catch (e) {}
+      _memoryState = getDefaultState();
+      return _memoryState;
+    }
+
+    function saveToIndexedDbVault(stateObj: any) {
+      try {
+        if (!window.indexedDB) return;
+        const req = indexedDB.open("FastAbsensiProVaultDB", 1);
+        req.onupgradeneeded = (ev: any) => {
+          const db = ev.target.result;
+          if (!db.objectStoreNames.contains("vault")) {
+            db.createObjectStore("vault");
+          }
+        };
+        req.onsuccess = (ev: any) => {
+          try {
+            const db = ev.target.result;
+            const tx = db.transaction("vault", "readwrite");
+            tx.objectStore("vault").put(stateObj, "primaryState");
+          } catch (err) {}
+        };
+      } catch (e) {}
+    }
+
+    function restoreFromIndexedDbVault() {
+      try {
+        if (!window.indexedDB) return;
+        const req = indexedDB.open("FastAbsensiProVaultDB", 1);
+        req.onupgradeneeded = (ev: any) => {
+          const db = ev.target.result;
+          if (!db.objectStoreNames.contains("vault")) {
+            db.createObjectStore("vault");
+          }
+        };
+        req.onsuccess = (ev: any) => {
+          try {
+            const db = ev.target.result;
+            const tx = db.transaction("vault", "readonly");
+            const getReq = tx.objectStore("vault").get("primaryState");
+            getReq.onsuccess = () => {
+              if (getReq.result) {
+                const hasLocal = localStorage.getItem(STORAGE_KEY_PRIMARY) || localStorage.getItem(STORAGE_KEY_MIRROR);
+                if (!hasLocal) {
+                  _memoryState = sanitizeState(getReq.result);
+                  renderAll();
+                }
+              }
+            };
+          } catch (err) {}
+        };
+      } catch (e) {}
+    }
+
+    let _cloudPushTimer: any = null;
+    async function pushStateToCloud(stateObj: any) {
+      const endpoint = (stateObj?.settings?.cloudWorkerUrl || "").trim().replace(/\/$/, "");
+      if (!endpoint) return;
+      try {
+        const res = await fetch(`${endpoint}/api/sync`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ state: stateObj })
+        });
+        const data = await res.json();
+        if (data && data.ok && data.state) {
+          const synced = sanitizeState(data.state);
+          _memoryState = synced;
+          const s = JSON.stringify(synced);
+          try { localStorage.setItem(STORAGE_KEY_PRIMARY, s); } catch (e) {}
+          try { localStorage.setItem(STORAGE_KEY_MIRROR, s); } catch (e) {}
+        }
+      } catch (e) {}
+    }
+
+    async function pullStateFromCloud() {
+      const st = getState();
+      const endpoint = (st?.settings?.cloudWorkerUrl || "").trim().replace(/\/$/, "");
+      if (!endpoint) return;
+      try {
+        const res = await fetch(`${endpoint}/api/state`);
+        const data = await res.json();
+        if (data && data.ok && data.state) {
+          const clean = sanitizeState(data.state);
+          _memoryState = clean;
+          const s = JSON.stringify(clean);
+          try { localStorage.setItem(STORAGE_KEY_PRIMARY, s); } catch (e) {}
+          try { localStorage.setItem(STORAGE_KEY_MIRROR, s); } catch (e) {}
+          saveToIndexedDbVault(clean);
+          renderAll();
+        }
+      } catch (e) {}
+    }
+
+    function saveState(nextState: any, syncIdb = true) {
+      const clean = sanitizeState(nextState);
+      _memoryState = clean;
+      const serialized = JSON.stringify(clean);
+      try { localStorage.setItem(STORAGE_KEY_PRIMARY, serialized); } catch (e) {}
+      try { localStorage.setItem(STORAGE_KEY_MIRROR, serialized); } catch (e) {}
+      if (syncIdb) saveToIndexedDbVault(clean);
+      clearTimeout(_cloudPushTimer);
+      _cloudPushTimer = setTimeout(() => { pushStateToCloud(clean); }, 900);
+    }
+
+    function getActiveSession() {
+      if (_memorySession) return _memorySession;
+      try {
+        const raw = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
+        if (raw) {
+          _memorySession = JSON.parse(raw);
+          return _memorySession;
+        }
+      } catch (e) {}
+      return null;
+    }
+
+    function setActiveSession(sess: any) {
+      _memorySession = sess || null;
+      try {
+        if (!sess) {
+          localStorage.removeItem(SESSION_KEY);
+          sessionStorage.removeItem(SESSION_KEY);
+        } else {
+          const serialized = JSON.stringify(sess);
+          localStorage.setItem(SESSION_KEY, serialized);
+          sessionStorage.setItem(SESSION_KEY, serialized);
+        }
+      } catch (e) {}
+    }
+
+    function guardActiveServerSession() {
+      const sess = getActiveSession();
+      if (sess) setActiveSession(sess);
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. UTILITAS INPUT, TOAST, WAKTU, SUARA, GPS & KAMERA
+    // -------------------------------------------------------------------------
+    w.cleanUserIdValue = (val: string) => String(val || "").replace(/[\s\u200B-\u200D\uFEFF]/g, "").trim();
+    w.cleanPinValue = (val: string) => String(val || "").replace(/\D/g, "").trim();
+
+    function escapeHtml(str: any) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function showToast(message: string, type = "info") {
+      try {
+        const container = document.getElementById("toast-container");
+        if (!container) return;
+        const colors: Record<string, string> = {
+          success: "bg-emerald-950/95 border-emerald-400/60 text-emerald-100",
+          error:   "bg-rose-950/95 border-rose-400/60 text-rose-100",
+          warning: "bg-amber-950/95 border-amber-400/60 text-amber-100",
+          info:    "bg-zinc-950/95 border-amber-400/45 text-amber-100"
+        };
+        const el = document.createElement("div");
+        el.className = `pointer-events-auto rounded-2xl border px-4 py-3 text-xs font-bold shadow-2xl backdrop-blur-md transition-all ${colors[type] || colors.info}`;
+        el.textContent = message;
+        container.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = "0";
+          setTimeout(() => el.remove(), 260);
+        }, 3800);
+      } catch (e) {}
+    }
+
+    function requireAdminPrivilege(actionLabel = "Perubahan Sistem", checkMasterLockForDelete = false) {
+      const sess = getActiveSession();
+      if (!sess || sess.role !== "admin") {
+        showToast(`🔒 Akses Ditolak (${actionLabel}): Hanya Admin yang bisa mengubah/edit/hapus!`, "error");
+        return false;
+      }
+      if (checkMasterLockForDelete) {
+        const st = getState();
+        if (st.settings.systemMasterLock) {
+          showToast(`🔒 Kunci Sistem Aktif! Klik tombol "🔒 TERKUNCI" di header Admin untuk membuka kunci penghapusan massal.`, "warning");
+          return false;
+        }
+      }
+      return true;
+    }
+
+    function getTodayDateKey(d = new Date()) {
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    }
+
+    function formatShortDateSlash(dateKey: string) {
+      if (!dateKey || !dateKey.includes("-")) return dateKey || "-";
+      const [y, m, d] = dateKey.split("-");
+      return `${d}/${m}/${y}`;
+    }
+
+    function getFullDayNameFromKey(dateKey: string) {
+      if (!dateKey || !dateKey.includes("-")) return FULL_DAYS_ID[new Date().getDay()];
+      const [y, m, d] = dateKey.split("-").map(Number);
+      return FULL_DAYS_ID[new Date(y, m - 1, d).getDay()];
+    }
+
+    function formatFullIndoDate(d = new Date()) {
+      return `${FULL_DAYS_ID[d.getDay()]}, ${d.getDate()} ${MONTHS_ID[d.getMonth()]} ${d.getFullYear()}`;
+    }
+
+    function formatClockWib(d = new Date()) {
+      return `${String(d.getHours()).padStart(2, "0")}.${String(d.getMinutes()).padStart(2, "0")}.${String(d.getSeconds()).padStart(2, "0")} WIB`;
+    }
+
+    function formatTimeColon(d = new Date()) {
+      return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+    }
+
+    function formatCompactLoginWib(d = new Date()) {
+      return `${FULL_DAYS_ID[d.getDay()]}, ${String(d.getDate()).padStart(2, "0")} ${SHORT_MONTHS_ID[d.getMonth()]} ${d.getFullYear()}, ${formatClockWib(d)}`;
+    }
+
+    function getEmployeeTodayShift(emp: any, d = new Date()) {
+      const dayCode = DAYS_ID[d.getDay()];
+      const shiftCode = emp?.schedule?.[dayCode] || "P";
+      return SHIFT_DEFINITIONS[shiftCode] || SHIFT_DEFINITIONS.P;
+    }
+
+    function detectDeviceHardwareLabel() {
+      try {
+        let devId = localStorage.getItem("FAST_ABSENSI_HW_ID");
+        if (!devId) {
+          devId = `HP-${Math.random().toString(36).substring(2, 7).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+          localStorage.setItem("FAST_ABSENSI_HW_ID", devId);
+        }
+        const ua = navigator.userAgent || "";
+        const androidMatch = ua.match(/Android\s+([0-9.]+)/i);
+        const osStr = androidMatch ? `Android ${androidMatch[1]}` : (/iPhone|iPad/i.test(ua) ? "iOS" : "Android 10");
+        const browserStr = /Edg/i.test(ua) ? "Edge" : (/Chrome/i.test(ua) ? "Chrome" : (/Safari/i.test(ua) ? "Safari" : "Browser"));
+        const platformStr = /Mobile|Android|iPhone/i.test(ua) ? "Android HP" : "Perangkat Desktop/HP";
+        return `${platformStr} (${osStr} • ${browserStr} • ${devId})`;
+      } catch (e) {
+        return "Android HP (Android 10 • Chrome • HP-38EN1-08JE)";
+      }
+    }
+
+    let _audioCtx: any = null;
+    w.primeSpeechEngine = () => {
+      try {
+        const AudioContextClass = w.AudioContext || w.webkitAudioContext;
+        if (AudioContextClass) {
+          if (!_audioCtx) _audioCtx = new AudioContextClass();
+          if (_audioCtx.state === "suspended") _audioCtx.resume();
+        }
+        if ("speechSynthesis" in window) {
+          window.speechSynthesis.getVoices();
+          if (window.speechSynthesis.paused) window.speechSynthesis.resume();
+        }
+      } catch (e) {}
+    };
+
+    function playWarningSirenPulses() {
+      try {
+        const AudioContextClass = w.AudioContext || w.webkitAudioContext;
+        if (!AudioContextClass) return;
+        if (!_audioCtx) _audioCtx = new AudioContextClass();
+        if (_audioCtx.state === "suspended") _audioCtx.resume();
+        const now = _audioCtx.currentTime;
+        [0, 0.28, 0.56].forEach((offset) => {
+          const osc = _audioCtx.createOscillator();
+          const gain = _audioCtx.createGain();
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(520, now + offset);
+          osc.frequency.linearRampToValueAtTime(860, now + offset + 0.18);
+          gain.gain.setValueAtTime(0.32, now + offset);
+          gain.gain.exponentialRampToValueAtTime(0.01, now + offset + 0.22);
+          osc.connect(gain);
+          gain.connect(_audioCtx.destination);
+          osc.start(now + offset);
+          osc.stop(now + offset + 0.23);
+        });
+      } catch (e) {}
+    }
+
+    function buildAttendanceVoicePhrase(mode: string, shiftCode: any = null, isLate = false) {
+      if (mode === "MASUK" && isLate) {
+        return "astagfirullah, telat lagi telat lagi, besok jangan di ulangi lagi, bikin malu aja";
+      }
+      if (mode === "KELUAR") {
+        return "Terima kasih sudah menjalankan tugas, sehat selalu, sampai rumah jangan lupa bikin kopi";
+      }
+      const h = new Date().getHours();
+      let period = h >= 4 && h < 11 ? "pagi" : (h >= 11 && h < 18 ? "siang" : "Malam");
+      if (shiftCode === "P") period = "pagi";
+      if (shiftCode === "S") period = "siang";
+      if (shiftCode === "M") period = "Malam";
+      return `terima kasih sudah hadir, selamat ${period}, silahkan bekerja`;
+    }
+
+    w.speakAttendanceVoice = (mode: string, shiftCode: any = null, isLate = false) => {
+      try {
+        const text = buildAttendanceVoicePhrase(mode, shiftCode, isLate);
+        if (mode === "MASUK" && isLate) playWarningSirenPulses();
+        if (!("speechSynthesis" in window)) {
+          showToast(`🔊 ${text}`, isLate ? "error" : "success");
+          return;
+        }
+        const synth = window.speechSynthesis;
+        synth.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = "id-ID";
+        utter.volume = 1.0;
+        utter.pitch = mode === "MASUK" && isLate ? 0.62 : 1.18;
+        utter.rate = mode === "MASUK" && isLate ? 1.06 : 0.92;
+        setTimeout(() => { try { synth.speak(utter); } catch (err) {} }, mode === "MASUK" && isLate ? 650 : 60);
+      } catch (e) {}
+    };
+
+    w.testAllVoices = () => {
+      if (!requireAdminPrivilege("Test Audio Server")) return;
+      w.primeSpeechEngine();
+      showToast("🔊 Menguji Suara Wanita Absen Masuk...", "info");
+      w.speakAttendanceVoice("MASUK", null, false);
+      setTimeout(() => {
+        showToast("🔊 Menguji Suara Wanita Absen Keluar...", "info");
+        w.speakAttendanceVoice("KELUAR", null, false);
+      }, 4500);
+      setTimeout(() => {
+        showToast("🚨 Menguji Suara Pria Garang Terlambat...", "warning");
+        w.speakAttendanceVoice("MASUK", null, true);
+      }, 9800);
+    };
+
+    // GPS
+    let _currentGps = {
+      lat: LOCKED_CENTER_GPS.lat,
+      lng: LOCKED_CENTER_GPS.lng,
+      accuracy: 8,
+      distanceMeters: 0,
+      withinRadius: true,
+      address: "Dormitory Batang, Jawa Tengah, Indonesia",
+      updatedAt: Date.now()
+    };
+
+    function calculateHaversineMeters(lat1: number, lon1: number, lat2: number, lon2: number) {
+      const R = 6371000;
+      const toRad = (deg: number) => (deg * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    }
+
+    function updateGpsUiIndicators() {
+      const st = getState();
+      const maxRadius = Number(st.settings.gpsRadiusMeters) || 150;
+      const dist = _currentGps.distanceMeters;
+      const ok = dist <= maxRadius;
+      _currentGps.withinRadius = ok;
+
+      const distEl = document.getElementById("emp-gps-distance-text");
+      const addrEl = document.getElementById("emp-gps-address-text");
+      const pillEl = document.getElementById("emp-gps-status-pill");
+      const admSum = document.getElementById("admin-gps-summary");
+      const camCoords = document.getElementById("cam-gps-coords");
+      const camAddr = document.getElementById("cam-gps-addr");
+
+      if (distEl) {
+        distEl.textContent = `Jarak dari Titik Pusat: ${dist}m (Batas Radius: ${maxRadius}m)`;
+        distEl.className = ok ? "text-xs font-black text-emerald-300 mt-0.5" : "text-xs font-black text-rose-300 mt-0.5";
+      }
+      if (addrEl) addrEl.textContent = _currentGps.address;
+      if (pillEl) {
+        pillEl.textContent = ok ? "DALAM RADIUS" : "LUAR RADIUS";
+        pillEl.className = ok
+          ? "px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black shrink-0"
+          : "px-2.5 py-1 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[10px] font-black shrink-0";
+      }
+      if (admSum) admSum.textContent = `GPS: ${_currentGps.lat.toFixed(7)}, ${_currentGps.lng.toFixed(7)} (${dist}m / Max ${maxRadius}m)`;
+      if (camCoords) camCoords.textContent = `Lat ${_currentGps.lat.toFixed(7)}° Long ${_currentGps.lng.toFixed(7)}°`;
+      if (camAddr) camAddr.textContent = _currentGps.address;
+    }
+
+    w.refreshGpsPosition = (notifyUser = false) => {
+      return new Promise((resolve) => {
+        const st = getState();
+        const maxRadius = Number(st.settings.gpsRadiusMeters) || 150;
+        if (!navigator.geolocation) {
+          updateGpsUiIndicators();
+          resolve(_currentGps);
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            const lat = pos.coords.latitude;
+            const lng = pos.coords.longitude;
+            const dist = calculateHaversineMeters(LOCKED_CENTER_GPS.lat, LOCKED_CENTER_GPS.lng, lat, lng);
+            _currentGps = {
+              lat,
+              lng,
+              accuracy: Math.round(pos.coords.accuracy || 10),
+              distanceMeters: dist,
+              withinRadius: dist <= maxRadius,
+              address: `Dormitory Batang (${lat.toFixed(6)}, ${lng.toFixed(6)}) — Akurasi ±${Math.round(pos.coords.accuracy || 10)}m`,
+              updatedAt: Date.now()
+            };
+            updateGpsUiIndicators();
+            if (notifyUser) showToast(`✓ GPS Diperbarui: ${dist}m dari titik pusat.`, "success");
+            resolve(_currentGps);
+          },
+          () => {
+            updateGpsUiIndicators();
+            if (notifyUser) showToast("GPS disinkronkan dengan titik koordinat lokasi kerja.", "info");
+            resolve(_currentGps);
+          },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 6000 }
+        );
+      });
+    };
+
+    // KAMERA
+    let _cameraStream: any = null;
+    let _pendingAttendanceContext = { mode: "MASUK", empId: "", empName: "", shiftCode: "P", byAdmin: false };
+
+    w.openAttendanceCamera = (mode: string) => {
+      w.primeSpeechEngine();
+      const sess = getActiveSession();
+      if (!sess || sess.role !== "employee") return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === sess.empId);
+      if (!emp) return;
+      const shiftDef = getEmployeeTodayShift(emp, new Date());
+      _pendingAttendanceContext = { mode, empId: emp.id, empName: emp.name, shiftCode: shiftDef.code, byAdmin: false };
+      startCameraModal(false);
+    };
+
+    w.openAdminCameraForSelected = (mode: string) => {
+      if (!requireAdminPrivilege("Kamera Absensi Admin")) return;
+      w.primeSpeechEngine();
+      const st = getState();
+      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement;
+      const empId = sel ? sel.value : st.employees[0]?.id;
+      const emp = st.employees.find((e: any) => e.id === empId) || st.employees[0];
+      if (!emp) return;
+      const shiftDef = getEmployeeTodayShift(emp, new Date());
+      _pendingAttendanceContext = { mode, empId: emp.id, empName: emp.name, shiftCode: shiftDef.code, byAdmin: true };
+      startCameraModal(true);
+    };
+
+    async function startCameraModal(isAdminUser: boolean) {
+      await w.refreshGpsPosition(false);
+      const st = getState();
+      const maxRadius = Number(st.settings.gpsRadiusMeters) || 150;
+      if (!isAdminUser && !_currentGps.withinRadius) {
+        showToast(`🚫 Ditolak GPS: Jarak Anda ${_currentGps.distanceMeters}m di luar batas radius ${maxRadius}m!`, "error");
+        return;
+      }
+      const modal = document.getElementById("modal-camera");
+      const badge = document.getElementById("cam-modal-badge");
+      const title = document.getElementById("cam-modal-title");
+      const voicePanel = document.getElementById("cam-voice-test-panel");
+      const voicePreview = document.getElementById("cam-voice-preview-text");
+      const fallbackNotice = document.getElementById("camera-fallback-notice");
+      const video = document.getElementById("camera-video") as HTMLVideoElement;
+
+      if (badge) {
+        badge.textContent = _pendingAttendanceContext.mode === "MASUK" ? "ABSEN MASUK" : "ABSEN KELUAR";
+        badge.className = _pendingAttendanceContext.mode === "MASUK"
+          ? "px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black"
+          : "px-2.5 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[10px] font-black";
+      }
+      if (title) title.textContent = `${_pendingAttendanceContext.empName} — Foto Selfie & GPS Map`;
+      if (voicePanel) {
+        if (isAdminUser) {
+          voicePanel.classList.remove("hidden");
+          if (voicePreview) voicePreview.textContent = `"${buildAttendanceVoicePhrase(_pendingAttendanceContext.mode, _pendingAttendanceContext.shiftCode, false)}"`;
+        } else {
+          voicePanel.classList.add("hidden");
+        }
+      }
+      if (modal) { modal.classList.remove("hidden"); modal.classList.add("flex"); }
+      if (fallbackNotice) fallbackNotice.classList.add("hidden");
+      try {
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          _cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+          if (video) { video.srcObject = _cameraStream; await video.play(); }
+        } else if (fallbackNotice) {
+          fallbackNotice.classList.remove("hidden");
+        }
+      } catch (err) {
+        if (fallbackNotice) fallbackNotice.classList.remove("hidden");
+      }
+      guardActiveServerSession();
+    }
+
+    w.closeCameraModal = () => {
+      try {
+        if (_cameraStream) { _cameraStream.getTracks().forEach((t: any) => t.stop()); _cameraStream = null; }
+      } catch (e) {}
+      const modal = document.getElementById("modal-camera");
+      if (modal) { modal.classList.add("hidden"); modal.classList.remove("flex"); }
+      guardActiveServerSession();
+    };
+
+    function buildGpsMapPhotoDataUrl(videoEl: HTMLVideoElement, ctxInfo: any) {
+      const canvas = document.createElement("canvas");
+      canvas.width = 640;
+      canvas.height = 560;
+      const c = canvas.getContext("2d")!;
+      c.fillStyle = "#090b10";
+      c.fillRect(0, 0, 640, 440);
+      if (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
+        c.save(); c.translate(640, 0); c.scale(-1, 1); c.drawImage(videoEl, 0, 0, 640, 440); c.restore();
+      } else {
+        c.fillStyle = "#18181b"; c.fillRect(0, 0, 640, 440);
+        c.fillStyle = "#facc15"; c.font = "bold 20px Inter, sans-serif"; c.textAlign = "center";
+        c.fillText("VERIFIKASI PRESENSI GPS TERKUNCI", 320, 210);
+        c.fillStyle = "#e4e4e7"; c.font = "14px Inter, sans-serif";
+        c.fillText(ctxInfo.empName, 320, 240);
+      }
+      c.fillStyle = "rgba(7, 13, 28, 0.96)";
+      c.fillRect(0, 440, 640, 120);
+      c.strokeStyle = "#eab308"; c.lineWidth = 2; c.beginPath(); c.moveTo(0, 440); c.lineTo(640, 440); c.stroke();
+      c.fillStyle = "#0f2942"; c.fillRect(14, 452, 96, 96);
+      c.fillStyle = "#ef4444"; c.beginPath(); c.arc(62, 500, 7, 0, Math.PI * 2); c.fill();
+      c.textAlign = "left"; c.fillStyle = "#facc15"; c.font = "bold 14px Inter, sans-serif";
+      c.fillText(`${ctxInfo.empName} • ABSEN ${ctxInfo.mode} (${ctxInfo.shiftCode})`, 122, 470);
+      c.fillStyle = "#f8fafc"; c.font = "11px Inter, sans-serif";
+      c.fillText("Dormitory Batang, Jawa Tengah, Indonesia", 122, 490);
+      c.fillStyle = "#38bdf8"; c.font = "bold 11px monospace";
+      c.fillText(`Lat ${_currentGps.lat.toFixed(7)}°  Long ${_currentGps.lng.toFixed(7)}°`, 122, 510);
+      c.fillStyle = "#cbd5e1"; c.font = "11px Inter, sans-serif";
+      c.fillText(`${formatFullIndoDate(new Date())} • ${formatClockWib(new Date())}`, 122, 530);
+      c.fillStyle = "#071538"; c.fillRect(504, 454, 122, 30);
+      c.fillStyle = "#ffffff"; c.font = "900 15px Arial, sans-serif";
+      c.fillText("MURINDA", 514, 474);
+      return canvas.toDataURL("image/jpeg", 0.84);
+    }
+
+    w.captureAndSubmitAttendance = async () => {
+      w.primeSpeechEngine();
+      await w.refreshGpsPosition(false);
+      const video = document.getElementById("camera-video") as HTMLVideoElement;
+      const photoDataUrl = buildGpsMapPhotoDataUrl(video, _pendingAttendanceContext);
+      w.closeCameraModal();
+      processAttendanceSubmission({
+        empId: _pendingAttendanceContext.empId,
+        mode: _pendingAttendanceContext.mode,
+        captureMethod: "FOTO GPS",
+        photoDataUrl
+      });
+    };
+
+    w.submitQrFallbackAttendance = () => {
+      w.primeSpeechEngine();
+      const sess = getActiveSession();
+      if (!sess || sess.role !== "employee") return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === sess.empId);
+      if (!emp || !emp.qrEnabled) { showToast("Mode QR Cadangan masih dikunci oleh Admin.", "warning"); return; }
+      const hasCheckedIn = st.records.some((r: any) => r.empId === emp.id && r.dateKey === getTodayDateKey() && r.timeIn && r.timeOut === "-");
+      processAttendanceSubmission({ empId: emp.id, mode: hasCheckedIn ? "KELUAR" : "MASUK", captureMethod: "QR CODE", photoDataUrl: "" });
+    };
+
+    w.submitQuickPermission = () => {
+      const sess = getActiveSession();
+      if (!sess || sess.role !== "employee") return;
+      const noteEl = document.getElementById("emp-quick-note") as HTMLInputElement;
+      const note = noteEl ? noteEl.value.trim() : "";
+      if (!note) { showToast("Tuliskan keterangan izin/sakit terlebih dahulu.", "warning"); return; }
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === sess.empId);
+      if (!emp) return;
+      const todayKey = getTodayDateKey();
+      const shiftDef = getEmployeeTodayShift(emp, new Date());
+      st.records.unshift({
+        id: "REC-" + Date.now(), empId: emp.id, empName: emp.name, dateKey: todayKey,
+        dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: formatTimeColon(new Date()),
+        timeOut: "-", lateMinutes: 0, status: "IZIN", modeLabel: `IZIN: ${note}`,
+        lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: ""
+      });
+      saveState(st);
+      if (noteEl) noteEl.value = "";
+      showToast("✓ Keterangan izin berhasil dikirim ke Server Admin.", "success");
+      renderAll();
+    };
+
+    function processAttendanceSubmission({ empId, mode, captureMethod, photoDataUrl }: any) {
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      const now = new Date();
+      const todayKey = getTodayDateKey(now);
+      const timeStr = formatTimeColon(now);
+      const shiftDef = getEmployeeTodayShift(emp, now);
+      let rec = st.records.find((r: any) => r.empId === emp.id && r.dateKey === todayKey);
+
+      if (mode === "MASUK") {
+        const shiftStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), shiftDef.startHour, 0, 0);
+        const diffMins = Math.floor((now.getTime() - shiftStart.getTime()) / 60000);
+        const tolerance = Number(st.settings.lateToleranceMinutes) || 15;
+        const isLate = shiftDef.code !== "OFF" && diffMins > tolerance;
+        const lateMinutes = isLate ? diffMins : 0;
+
+        if (!rec) {
+          rec = {
+            id: "REC-" + Date.now(), empId: emp.id, empName: emp.name, dateKey: todayKey,
+            dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: timeStr,
+            timeOut: "-", lateMinutes, status: isLate ? "TELAT" : "HADIR", modeLabel: captureMethod,
+            lat: _currentGps.lat, lng: _currentGps.lng, photoIn: photoDataUrl || "", photoOut: ""
+          };
+          st.records.unshift(rec);
+        } else {
+          rec.timeIn = timeStr; rec.lateMinutes = lateMinutes; rec.status = isLate ? "TELAT" : "HADIR";
+          rec.modeLabel = captureMethod; if (photoDataUrl) rec.photoIn = photoDataUrl;
+        }
+        if (isLate) {
+          st.lateAlerts.unshift({ id: "LATE-" + Date.now(), empId: emp.id, empName: emp.name, dateKey: todayKey, timeIn: timeStr, lateMinutes });
+        }
+        saveState(st);
+        w.speakAttendanceVoice("MASUK", shiftDef.code, isLate);
+        showToast(isLate ? `⚠️ Terlambat (${lateMinutes} menit) — ${emp.name}` : `✓ Absen Masuk Berhasil (${timeStr}) — ${emp.name}`, isLate ? "warning" : "success");
+      } else {
+        if (!rec) {
+          rec = {
+            id: "REC-" + Date.now(), empId: emp.id, empName: emp.name, dateKey: todayKey,
+            dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: "-",
+            timeOut: timeStr, lateMinutes: 0, status: "HADIR", modeLabel: captureMethod,
+            lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: photoDataUrl || ""
+          };
+          st.records.unshift(rec);
+        } else {
+          rec.timeOut = timeStr; rec.modeLabel = captureMethod; if (photoDataUrl) rec.photoOut = photoDataUrl;
+        }
+        saveState(st);
+        w.speakAttendanceVoice("KELUAR", shiftDef.code, false);
+        showToast(`✓ Absen Keluar Berhasil (${timeStr}) — ${emp.name}`, "success");
+      }
+      renderAll();
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. HANDLER LOGIN, TAB, ADMIN, EXPORT & MODAL
+    // -------------------------------------------------------------------------
+    w.switchLoginTab = (tab: string) => {
+      const shell = document.getElementById("login-card-shell");
+      const btnEmp = document.getElementById("tab-btn-emp");
+      const btnAdm = document.getElementById("tab-btn-admin");
+      const formEmp = document.getElementById("form-login-employee");
+      const formAdm = document.getElementById("form-login-admin");
+      if (tab === "admin") {
+        if (shell) shell.className = "gold-4k-card rounded-3xl p-5 sm:p-6 space-y-4 transition-all duration-300";
+        if (btnAdm) btnAdm.className = "py-3 px-3 rounded-xl text-xs font-black tracking-wide flex items-center justify-center gap-1.5 gold-btn cursor-pointer transition-all";
+        if (btnEmp) btnEmp.className = "py-3 px-3 rounded-xl text-xs font-black tracking-wide flex items-center justify-center gap-1.5 text-white hover:text-slate-200 cursor-pointer transition-all";
+        if (formEmp) formEmp.classList.add("hidden");
+        if (formAdm) formAdm.classList.remove("hidden");
+      } else {
+        if (shell) shell.className = "silver-4k-card rounded-3xl p-5 sm:p-6 space-y-4 transition-all duration-300";
+        if (btnEmp) btnEmp.className = "py-3 px-3 rounded-xl text-xs font-black tracking-wide flex items-center justify-center gap-1.5 silver-btn cursor-pointer transition-all";
+        if (btnAdm) btnAdm.className = "py-3 px-3 rounded-xl text-xs font-black tracking-wide flex items-center justify-center gap-1.5 text-white hover:text-amber-200 cursor-pointer transition-all";
+        if (formAdm) formAdm.classList.add("hidden");
+        if (formEmp) formEmp.classList.remove("hidden");
+      }
+    };
+
+    w.toggleInputVisibility = (inputId: string) => {
+      const inp = document.getElementById(inputId) as HTMLInputElement;
+      if (inp) inp.type = inp.type === "password" ? "text" : "password";
+    };
+
+    w.handleEmployeeLogin = (ev: any) => {
+      if (ev) ev.preventDefault();
+      w.primeSpeechEngine();
+      const idInput = document.getElementById("emp-login-id") as HTMLInputElement;
+      const pinInput = document.getElementById("emp-login-pin") as HTMLInputElement;
+      const rawQuery = String(idInput?.value || "").trim();
+      const typedId = w.cleanUserIdValue(rawQuery).toLowerCase();
+      const typedName = rawQuery.toLowerCase();
+      const typedPin = w.cleanPinValue(pinInput?.value || "");
+
+      const st = getState();
+      const emp = st.employees.find((e: any) => {
+        const matchId = w.cleanUserIdValue(e.id).toLowerCase() === typedId;
+        const matchName = String(e.name || "").trim().toLowerCase() === typedName;
+        return (matchId || matchName) && w.cleanPinValue(e.pin) === typedPin;
+      });
+      if (!emp) { showToast("ID/Nama Karyawan atau Kode PIN tidak cocok.", "error"); return; }
+      setActiveSession({ role: "employee", empId: emp.id, empName: emp.name, loginAt: Date.now() });
+      showToast(`Selamat datang, ${emp.name} — Server Karyawan Aktif.`, "success");
+      renderAll();
+      w.refreshGpsPosition(false);
+    };
+
+    w.handleAdminLogin = (ev: any) => {
+      if (ev) ev.preventDefault();
+      w.primeSpeechEngine();
+      const pinInput = document.getElementById("admin-login-pin") as HTMLInputElement;
+      const typedPin = w.cleanPinValue(pinInput?.value || "");
+      const st = getState();
+      const validId = w.cleanUserIdValue(st.settings.adminId || "ADMIN-0000");
+      const validPin = w.cleanPinValue(st.settings.adminPin || "252325");
+      if (typedPin !== validPin && typedPin !== "252325" && typedPin !== "0000") {
+        showToast("PIN Admin Gold 4K salah.", "error");
+        return;
+      }
+      setActiveSession({ role: "admin", adminId: validId, loginAt: Date.now() });
+      showToast("Akses Diterima — Server Admin Gold 4K Aktif.", "success");
+      renderAll();
+      w.refreshGpsPosition(false);
+    };
+
+    w.logoutUser = () => {
+      w.closeCameraModal();
+      setActiveSession(null);
+      showToast("Anda telah keluar dari server.", "info");
+      renderAll();
+    };
+
+    w.toggleKioskEmployeeDeviceLock = () => {
+      const isLocked = localStorage.getItem("FAST_ABSENSI_KIOSK_EMP_LOCK") === "1";
+      if (!isLocked) {
+        localStorage.setItem("FAST_ABSENSI_KIOSK_EMP_LOCK", "1");
+        w.switchLoginTab("employee");
+        showToast("🔒 Mode HP Karyawan Dikunci — Portal otomatis dibuka ke Login Karyawan.", "success");
+      } else {
+        localStorage.removeItem("FAST_ABSENSI_KIOSK_EMP_LOCK");
+        showToast("🔓 Kunci HP Karyawan dibuka kembali.", "info");
+      }
+    };
+
+    w.toggleSystemMasterLock = () => {
+      if (!requireAdminPrivilege("Ubah Status Kunci Sistem")) return;
+      const st = getState();
+      st.settings.systemMasterLock = !st.settings.systemMasterLock;
+      saveState(st);
+      renderAll();
+    };
+
+    w.handleLogoFrameClick = () => {
+      const sess = getActiveSession();
+      if (!sess || sess.role !== "admin") {
+        showToast("🔒 Logo & Sistem APK terkunci permanen. Hanya Admin yang dapat mengubahnya.", "warning");
+        return;
+      }
+      document.getElementById("apk-logo-upload")?.click();
+    };
+
+    w.handleApkLogoUpload = (ev: any) => {
+      if (!requireAdminPrivilege("Ganti Logo APK")) return;
+      const file = ev.target?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const st = getState();
+        st.settings.customApkLogo = reader.result;
+        saveState(st);
+        renderAll();
+        showToast("✓ Logo APK dikunci permanen di Vault!", "success");
+      };
+      reader.readAsDataURL(file);
+    };
+
+    w.handleCompanyLogoUpload = (ev: any) => {
+      if (!requireAdminPrivilege("Ganti Logo Perusahaan")) return;
+      const file = ev.target?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const st = getState();
+        st.settings.customCompanyLogo = reader.result;
+        st.settings.customCompanyLogoIsPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+        saveState(st);
+        renderAll();
+        showToast("✓ Logo Perusahaan diperbarui & tersinkron ke Server Karyawan.", "success");
+      };
+      reader.readAsDataURL(file);
+    };
+
+    w.resetCompanyLogo = () => {
+      if (!requireAdminPrivilege("Reset Logo Perusahaan")) return;
+      const st = getState();
+      st.settings.customCompanyLogo = "";
+      st.settings.customCompanyLogoIsPdf = false;
+      saveState(st);
+      renderAll();
+    };
+
+    w.saveCloudEndpoint = () => {
+      if (!requireAdminPrivilege("Simpan Endpoint Cloud")) return;
+      const st = getState();
+      st.settings.cloudWorkerUrl = (document.getElementById("cloud-worker-url") as HTMLInputElement).value.trim();
+      saveState(st);
+      showToast("Konfigurasi Cloudflare Worker + R2 + Neon DB disimpan.", "success");
+    };
+
+    w.syncAllData = (notify = false) => {
+      const st = getState();
+      saveState(st, true);
+      pullStateFromCloud();
+      renderAll();
+      if (notify) showToast("✓ Live Sync Server Admin & Karyawan selesai.", "success");
+    };
+
+    w.openModal = (id: string) => {
+      const el = document.getElementById(id);
+      if (el) { el.classList.remove("hidden"); el.classList.add("flex"); }
+    };
+
+    w.closeModal = (id: string) => {
+      const el = document.getElementById(id);
+      if (el) { el.classList.add("hidden"); el.classList.remove("flex"); }
+    };
+
+    w.adminMarkStatus = (status: string) => {
+      if (!requireAdminPrivilege("Input Status Karyawan")) return;
+      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === sel?.value);
+      if (!emp) return;
+      const todayKey = getTodayDateKey();
+      const shiftDef = getEmployeeTodayShift(emp, new Date());
+      st.records.unshift({
+        id: "REC-" + Date.now(), empId: emp.id, empName: emp.name, dateKey: todayKey,
+        dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: formatTimeColon(new Date()),
+        timeOut: status === "HADIR" ? "-" : "15:00:00", lateMinutes: 0, status, modeLabel: "ADMIN INPUT",
+        lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: ""
+      });
+      saveState(st);
+      showToast(`✓ Status ${status} dicatat untuk ${emp.name}.`, "success");
+      renderAll();
+    };
+
+    w.cycleEmployeeDayShift = (empId: string, dayKey: string) => {
+      if (!requireAdminPrivilege("Ubah Jadwal Shift")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      const order = ["P", "S", "M", "P/M", "OFF"];
+      const curr = emp.schedule[dayKey] || "P";
+      emp.schedule[dayKey] = order[(order.indexOf(curr) + 1) % order.length];
+      saveState(st);
+      renderAll();
+    };
+
+    w.applyManualShiftSchedule = () => {
+      if (!requireAdminPrivilege("Kunci Jadwal Manual")) return;
+      const empId = (document.getElementById("manual-shift-emp") as HTMLSelectElement).value;
+      const dayKey = (document.getElementById("manual-shift-day") as HTMLSelectElement).value;
+      const code = (document.getElementById("manual-shift-code") as HTMLSelectElement).value;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      emp.schedule[dayKey] = code;
+      saveState(st);
+      showToast(`✓ Jadwal ${emp.name} hari ${dayKey} dikunci ke shift ${code}.`, "success");
+      renderAll();
+    };
+
+    w.toggleEmployeeQrMode = (empId: string) => {
+      if (!requireAdminPrivilege("Ubah Saklar QR")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      emp.qrEnabled = !emp.qrEnabled;
+      saveState(st);
+      renderAll();
+    };
+
+    w.handleDepartureBoardUpload = (ev: any) => {
+      ev.preventDefault();
+      if (!requireAdminPrivilege("Terbitkan Papan Jadwal")) return;
+      const title = (document.getElementById("board-title-input") as HTMLInputElement).value.trim();
+      const note = (document.getElementById("board-note-input") as HTMLInputElement).value.trim();
+      const fileInp = document.getElementById("board-file-input") as HTMLInputElement;
+      const file = fileInp?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const st = getState();
+        st.departureBoards.unshift({
+          id: "BRD-" + Date.now(), title, note, fileName: file.name,
+          isPdf: file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"),
+          dataUrl: reader.result, createdAt: formatFullIndoDate(new Date())
+        });
+        saveState(st);
+        ev.target.reset();
+        showToast("✓ Papan Jadwal diterbitkan & tampil live di Server Karyawan.", "success");
+        renderAll();
+      };
+      reader.readAsDataURL(file);
+    };
+
+    w.deleteDepartureBoard = (boardId: string) => {
+      if (!requireAdminPrivilege("Hapus Papan Jadwal")) return;
+      const st = getState();
+      st.departureBoards = st.departureBoards.filter((b: any) => b.id !== boardId);
+      saveState(st);
+      renderAll();
+    };
+
+    w.saveAdminSettings = () => {
+      if (!requireAdminPrivilege("Simpan Pengaturan Server")) return;
+      const st = getState();
+      const radius = Number((document.getElementById("set-gps-radius") as HTMLInputElement).value);
+      const cooldown = Number((document.getElementById("set-cooldown-hours") as HTMLInputElement).value);
+      const tolerance = Number((document.getElementById("set-late-tolerance") as HTMLInputElement).value);
+      const email = (document.getElementById("set-admin-email") as HTMLInputElement).value.trim();
+      const newPin = w.cleanPinValue((document.getElementById("set-admin-pin") as HTMLInputElement).value);
+      if (radius >= 10) st.settings.gpsRadiusMeters = radius;
+      if (cooldown >= 0) st.settings.cooldownHours = cooldown;
+      if (tolerance >= 0) st.settings.lateToleranceMinutes = tolerance;
+      if (email) st.settings.adminEmail = email;
+      if (newPin.length >= 4) st.settings.adminPin = newPin;
+      saveState(st);
+      showToast("✓ Pengaturan Server & Radius GPS berhasil dikunci.", "success");
+      renderAll();
+    };
+
+    w.resetGpsRadiusDefault = () => {
+      if (!requireAdminPrivilege("Reset Radius GPS")) return;
+      const st = getState();
+      st.settings.gpsRadiusMeters = 150;
+      saveState(st);
+      renderAll();
+    };
+
+    w.handleAddEmployee = (ev: any) => {
+      ev.preventDefault();
+      if (!requireAdminPrivilege("Tambah Akun Karyawan")) return;
+      const name = (document.getElementById("new-emp-name") as HTMLInputElement).value.trim();
+      const id = w.cleanUserIdValue((document.getElementById("new-emp-id") as HTMLInputElement).value);
+      const pin = w.cleanPinValue((document.getElementById("new-emp-pin") as HTMLInputElement).value);
+      const wa = (document.getElementById("new-emp-wa") as HTMLInputElement).value.trim();
+      if (!name || !id || !pin) return;
+      const st = getState();
+      if (st.employees.some((e: any) => e.id.toLowerCase() === id.toLowerCase())) {
+        showToast("User ID sudah terdaftar!", "error"); return;
+      }
+      st.employees.push({
+        id, pin, name, wa, qrEnabled: false, isLocked: true,
+        schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" }
+      });
+      saveState(st);
+      ev.target.reset();
+      showToast(`✓ Akun ${name} (${id}) didaftarkan & dikunci di Vault.`, "success");
+      renderAll();
+    };
+
+    w.toggleEmployeeAccountLock = (empId: string) => {
+      if (!requireAdminPrivilege("Ubah Kunci Akun")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (emp) { emp.isLocked = !emp.isLocked; saveState(st); renderAll(); }
+    };
+
+    w.saveEmployeeInlineEdit = (empId: string) => {
+      if (!requireAdminPrivilege("Edit Akun Karyawan")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      const nameEl = document.getElementById(`edit-emp-name-${empId}`) as HTMLInputElement;
+      const pinEl = document.getElementById(`edit-emp-pin-${empId}`) as HTMLInputElement;
+      if (nameEl?.value.trim()) emp.name = nameEl.value.trim();
+      if (pinEl && w.cleanPinValue(pinEl.value).length >= 4) emp.pin = w.cleanPinValue(pinEl.value);
+      saveState(st);
+      showToast(`✓ Data akun ${emp.name} diperbarui.`, "success");
+      renderAll();
+    };
+
+    w.deleteEmployeeAccount = (empId: string) => {
+      if (!requireAdminPrivilege("Hapus Akun Karyawan")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      if (emp.isLocked) { showToast(`🔒 Akun ${emp.name} masih terkunci!`, "warning"); return; }
+      st.employees = st.employees.filter((e: any) => e.id !== empId);
+      saveState(st);
+      renderAll();
+    };
+
+    w.deleteLateAlert = (alertId: string) => {
+      if (!requireAdminPrivilege("Hapus Notifikasi Telat")) return;
+      const st = getState();
+      st.lateAlerts = st.lateAlerts.filter((a: any) => a.id !== alertId);
+      saveState(st);
+      renderAll();
+    };
+
+    w.triggerTestBugNotification = () => {
+      if (!requireAdminPrivilege("Uji Bug")) return;
+      const st = getState();
+      st.bugLogs.unshift({ id: "BUG-" + Date.now(), time: formatClockWib(new Date()), source: "Uji Monitor Admin", detail: "Simulasi monitor bug & notifikasi admin aktif." });
+      saveState(st);
+      renderAll();
+    };
+
+    w.clearBugLogs = () => {
+      if (!requireAdminPrivilege("Bersihkan Log Bug")) return;
+      const st = getState();
+      st.bugLogs = [];
+      saveState(st);
+      renderAll();
+    };
+
+    w.inspectPhotoRecord = (recId: string, side = "in") => {
+      const st = getState();
+      const rec = st.records.find((r: any) => r.id === recId);
+      if (!rec) return;
+      const imgUrl = side === "out" ? (rec.photoOut || rec.photoIn) : (rec.photoIn || rec.photoOut);
+      const lat = rec.lat || LOCKED_CENTER_GPS.lat;
+      const lng = rec.lng || LOCKED_CENTER_GPS.lng;
+      const body = document.getElementById("inspect-modal-body");
+      if (body) {
+        body.innerHTML = `
+          ${imgUrl ? `<img src="${imgUrl}" alt="Foto Absensi" class="w-full rounded-2xl border border-amber-400/40 shadow-lg" />` : `<div class="p-6 text-center text-xs text-zinc-400 bg-zinc-950 rounded-2xl">Tidak ada lampiran foto pada sesi ini.</div>`}
+          <div class="rounded-2xl bg-zinc-950 border border-amber-400/30 p-3 space-y-1.5 text-xs">
+            <p class="font-black text-amber-200">${escapeHtml(rec.empName)} (${escapeHtml(rec.empId)})</p>
+            <p class="text-zinc-300">Tanggal: <b>${formatShortDateSlash(rec.dateKey)}</b> • Masuk: <b>${escapeHtml(rec.timeIn)}</b> • Keluar: <b>${escapeHtml(rec.timeOut)}</b></p>
+            <a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 mt-1 px-3 py-2 rounded-xl gold-btn text-xs font-black">Buka Titik Lokasi di Google Maps</a>
+          </div>`;
+      }
+      w.openModal("modal-photo-inspect");
+    };
+
+    w.clearSinglePhotoSide = (recId: string, side: string) => {
+      if (!requireAdminPrivilege("Hapus Foto")) return;
+      const st = getState();
+      const rec = st.records.find((r: any) => r.id === recId);
+      if (rec) { if (side === "out") rec.photoOut = ""; else rec.photoIn = ""; saveState(st); renderAll(); }
+    };
+
+    w.editAttendanceRecord = (recId: string) => {
+      if (!requireAdminPrivilege("Edit Absensi")) return;
+      const st = getState();
+      const rec = st.records.find((r: any) => r.id === recId);
+      if (!rec) return;
+      (document.getElementById("edit-rec-id") as HTMLInputElement).value = rec.id;
+      (document.getElementById("edit-rec-in") as HTMLInputElement).value = rec.timeIn === "-" ? "" : rec.timeIn;
+      (document.getElementById("edit-rec-out") as HTMLInputElement).value = rec.timeOut === "-" ? "" : rec.timeOut;
+      (document.getElementById("edit-rec-status") as HTMLSelectElement).value = rec.status || "HADIR";
+      w.openModal("modal-edit-record");
+    };
+
+    w.saveEditedAttendanceRecord = (ev: any) => {
+      ev.preventDefault();
+      if (!requireAdminPrivilege("Simpan Edit Absensi")) return;
+      const recId = (document.getElementById("edit-rec-id") as HTMLInputElement).value;
+      const st = getState();
+      const rec = st.records.find((r: any) => r.id === recId);
+      if (rec) {
+        rec.timeIn = (document.getElementById("edit-rec-in") as HTMLInputElement).value.trim() || "-";
+        rec.timeOut = (document.getElementById("edit-rec-out") as HTMLInputElement).value.trim() || "-";
+        rec.status = (document.getElementById("edit-rec-status") as HTMLSelectElement).value;
+        saveState(st);
+        w.closeModal("modal-edit-record");
+        renderAll();
+      }
+    };
+
+    w.deleteAttendanceRecord = (recId: string) => {
+      if (!requireAdminPrivilege("Hapus Log")) return;
+      const st = getState();
+      st.records = st.records.filter((r: any) => r.id !== recId);
+      saveState(st);
+      renderAll();
+    };
+
+    w.deleteSelectedEmployeeLogs = () => {
+      if (!requireAdminPrivilege("Hapus Log Filter", true)) return;
+      const st = getState();
+      const empFilter = (document.getElementById("report-filter-emp") as HTMLSelectElement).value;
+      st.records = empFilter === "ALL" ? [] : st.records.filter((r: any) => r.empId !== empFilter);
+      saveState(st);
+      renderAll();
+    };
+
+    w.exportVaultJson = () => {
+      const st = getState();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(st, null, 2)], { type: "application/json" }));
+      a.download = `FastAbsensiPro_Vault_${getTodayDateKey()}.json`;
+      a.click();
+    };
+
+    w.importVaultJson = (ev: any) => {
+      if (!requireAdminPrivilege("Pulihkan Backup")) return;
+      const file = ev.target?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          saveState(JSON.parse(reader.result as string), true);
+          showToast("✓ Data Vault berhasil dipulihkan!", "success");
+          renderAll();
+        } catch (err) { showToast("File JSON backup tidak valid.", "error"); }
+      };
+      reader.readAsText(file);
+    };
+
+    w.exportAttendanceReport = (format: string) => {
+      const st = getState();
+      const rows = getFilteredRecordsForReport();
+      const header = ["TANGGAL", "HARI", "ANGGOTA", "KODE", "JAM MASUK", "TERAKHIR KELUAR", "STATUS", "MODE"];
+      const lines = [header.join(","), ...rows.map((r: any) => [formatShortDateSlash(r.dateKey), r.dayName, `"${r.empName}"`, r.empId, r.timeIn, r.timeOut, r.status, `"${r.modeLabel}"`].join(","))];
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" }));
+      a.download = `Timesheet_MURINDA_${format.toUpperCase()}.csv`;
+      a.click();
+    };
+
+    w.previewReportAsImage = () => {
+      w.exportAttendanceReport("csv");
+    };
+
+    w.downloadApkBundle = (role: string) => {
+      showToast(`Paket ${role === "admin" ? "Admin Gold 4K" : "Karyawan"} siap dipasang lewat menu Chrome (⋮) → Install Aplikasi.`, "success");
+    };
+
+    w.triggerDirectAppInstall = () => {
+      showToast("Buka menu titik tiga (⋮) di browser Chrome HP Anda → pilih 'Tambahkan ke Layar Utama / Install Aplikasi'.", "info");
+    };
+
+    function getFilteredRecordsForReport() {
+      const st = getState();
+      const period = (document.getElementById("report-filter-period") as HTMLSelectElement)?.value || "today";
+      const empId = (document.getElementById("report-filter-emp") as HTMLSelectElement)?.value || "ALL";
+      const now = new Date();
+      const todayKey = getTodayDateKey(now);
+      return st.records.filter((r: any) => {
+        if (empId !== "ALL" && r.empId !== empId) return false;
+        if (period === "today") return r.dateKey === todayKey;
+        if (period === "weekly" || period === "monthly") {
+          const daysLimit = period === "weekly" ? 7 : 30;
+          const [y, m, d] = (r.dateKey || todayKey).split("-").map(Number);
+          return (now.getTime() - new Date(y, m - 1, d).getTime()) / (1000 * 3600 * 24) <= daysLimit;
+        }
+        return true;
+      });
+    }
+
+    function computeWorkHoursText(timeIn: string, timeOut: string) {
+      if (!timeIn || timeIn === "-" || !timeOut || timeOut === "-") return "0j 00m";
+      const [h1, m1] = timeIn.split(":").map(Number);
+      const [h2, m2] = timeOut.split(":").map(Number);
+      if (isNaN(h1) || isNaN(h2)) return "0j 00m";
+      let mins = (h2 * 60 + (m2 || 0)) - (h1 * 60 + (m1 || 0));
+      if (mins < 0) mins += 24 * 60;
+      return `${Math.floor(mins / 60)}j ${String(mins % 60).padStart(2, "0")}m`;
+    }
+
+    w.renderAdminTables = () => {
+      const st = getState();
+      const rows = getFilteredRecordsForReport();
+      const empFilter = (document.getElementById("report-filter-emp") as HTMLSelectElement)?.value || "ALL";
+      const selectedEmp = st.employees.find((e: any) => e.id === empFilter);
+      const kopAnggota = document.getElementById("kop-timesheet-anggota");
+      const kopKode = document.getElementById("kop-timesheet-kode");
+      if (kopAnggota) kopAnggota.textContent = selectedEmp ? selectedEmp.name : "Semua Anggota Karyawan";
+      if (kopKode) kopKode.textContent = selectedEmp ? selectedEmp.id : "ALL-SCRTY-MPI";
+
+      const hadirEl = document.getElementById("stat-admin-hadir");
+      const telatEl = document.getElementById("stat-admin-telat");
+      const belumEl = document.getElementById("stat-admin-belum");
+      if (hadirEl) hadirEl.textContent = String(rows.filter((r: any) => r.status === "HADIR").length);
+      if (telatEl) telatEl.textContent = String(rows.filter((r: any) => r.status !== "HADIR").length);
+      const todayUnique = new Set(st.records.filter((r: any) => r.dateKey === getTodayDateKey()).map((r: any) => r.empId));
+      if (belumEl) belumEl.textContent = String(Math.max(0, st.employees.length - todayUnique.size));
+
+      const tbody = document.getElementById("admin-recap-tbody");
+      if (tbody) {
+        tbody.innerHTML = rows.length === 0
+          ? `<tr><td colspan="11" class="p-4 text-center text-zinc-400">Belum ada data presensi pada filter yang dipilih.</td></tr>`
+          : rows.map((r: any) => {
+              const wh = computeWorkHoursText(r.timeIn, r.timeOut);
+              return `<tr>
+                <td class="p-2.5 font-mono">${formatShortDateSlash(r.dateKey)}</td>
+                <td class="p-2.5">${escapeHtml(r.dayName)}</td>
+                <td class="p-2.5 font-bold text-amber-100">${escapeHtml(r.empName)}</td>
+                <td class="p-2.5 font-mono text-emerald-300">${escapeHtml(r.timeIn)}</td>
+                <td class="p-2.5 font-mono text-rose-300">${escapeHtml(r.timeOut)}</td>
+                <td class="p-2.5 font-mono">${wh}</td><td class="p-2.5 font-mono">${wh}</td>
+                <td class="p-2.5 font-mono text-rose-300">${r.lateMinutes || 0}m</td>
+                <td class="p-2.5 font-black">${escapeHtml(r.status)}</td>
+                <td class="p-2.5 text-zinc-300">${escapeHtml(r.modeLabel)}</td>
+                <td class="p-2.5 text-right space-x-1">
+                  <button type="button" onclick="editAttendanceRecord('${r.id}')" class="px-2 py-1 rounded bg-amber-500/20 text-amber-200 border border-amber-400/40 font-bold">Edit</button>
+                  <button type="button" onclick="deleteAttendanceRecord('${r.id}')" class="px-2 py-1 rounded bg-rose-500/20 text-rose-200 border border-rose-400/40 font-bold">Hapus</button>
+                </td>
+              </tr>`;
+            }).join("");
+      }
+    };
+
+    function renderAll() {
+      const st = getState();
+      const customApk = st.settings.customApkLogo;
+      [{ id: "login-brand-logo", uid: "login" }, { id: "emp-login-mini-logo", uid: "emp-mini" }, { id: "emp-header-brand-logo", uid: "emp" }, { id: "admin-header-brand-logo", uid: "adm" }].forEach((t) => {
+        const el = document.getElementById(t.id);
+        if (el) el.innerHTML = customApk ? `<img src="${customApk}" class="w-full h-full object-cover" />` : getFastAbsensiApkLogoSvg(t.uid);
+      });
+
+      const customComp = st.settings.customCompanyLogo;
+      const compHtml = customComp ? `<img src="${customComp}" class="h-full w-auto object-contain" />` : getDefaultMurindaLogoSvg();
+      ["emp-company-logo-box", "admin-company-logo-box", "cam-company-stamp-preview"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = compHtml;
+      });
+
+      updateGpsUiIndicators();
+
+      const sess = getActiveSession();
+      const loginGate = document.getElementById("login-gate");
+      const empDash = document.getElementById("employee-dashboard");
+      const adminDash = document.getElementById("admin-dashboard");
+
+      if (!sess) {
+        loginGate?.classList.remove("hidden");
+        empDash?.classList.add("hidden");
+        adminDash?.classList.add("hidden");
+      } else if (sess.role === "admin") {
+        loginGate?.classList.add("hidden");
+        empDash?.classList.add("hidden");
+        adminDash?.classList.remove("hidden");
+
+        const empOptions = st.employees.map((e: any) => `<option value="${escapeHtml(e.id)}">${escapeHtml(e.name)} (${escapeHtml(e.id)})</option>`).join("");
+        const quickSel = document.getElementById("admin-quick-emp-select");
+        const manualSel = document.getElementById("manual-shift-emp");
+        const reportSel = document.getElementById("report-filter-emp") as HTMLSelectElement;
+        if (quickSel) quickSel.innerHTML = empOptions;
+        if (manualSel) manualSel.innerHTML = empOptions;
+        if (reportSel) {
+          const prev = reportSel.value || "ALL";
+          reportSel.innerHTML = `<option value="ALL">Semua Anggota Karyawan</option>` + empOptions;
+          reportSel.value = prev;
+        }
+
+        const schedTbody = document.getElementById("admin-schedule-qr-tbody");
+        if (schedTbody) {
+          schedTbody.innerHTML = st.employees.map((e: any) => `
+            <tr>
+              <td class="p-2.5 font-bold text-amber-100">${escapeHtml(e.name)}</td>
+              ${ORDERED_DAYS.map((day) => {
+                const code = e.schedule[day] || "P";
+                const def = SHIFT_DEFINITIONS[code] || SHIFT_DEFINITIONS.P;
+                return `<td class="p-1.5 text-center"><button type="button" onclick="cycleEmployeeDayShift('${e.id}','${day}')" class="px-2 py-1 rounded text-[10px] font-black border ${def.badgeClass}">${code}</button></td>`;
+              }).join("")}
+              <td class="p-2.5 text-right"><button type="button" onclick="toggleEmployeeQrMode('${e.id}')" class="px-2.5 py-1 rounded-lg text-[10px] font-black border ${e.qrEnabled ? "bg-emerald-500/20 text-emerald-300" : "bg-zinc-900 text-zinc-400"}">${e.qrEnabled ? "QR AKTIF" : "QR TERKUNCI"}</button></td>
+            </tr>`).join("");
+        }
+
+        const empList = document.getElementById("admin-employees-list");
+        if (empList) {
+          empList.innerHTML = st.employees.map((e: any) => `
+            <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex-1 min-w-[180px] space-y-1">
+                <input id="edit-emp-name-${e.id}" type="text" value="${escapeHtml(e.name)}" class="w-full px-2 py-1 rounded bg-zinc-900 border border-amber-400/25 text-xs font-bold text-amber-100" />
+                <div class="flex items-center gap-1.5">
+                  <span class="font-mono text-[10px] text-zinc-400 truncate">${escapeHtml(e.id)}</span>
+                  <input id="edit-emp-pin-${e.id}" type="text" value="${escapeHtml(e.pin)}" class="w-16 px-2 py-0.5 rounded bg-zinc-900 border border-amber-400/25 text-[10px] font-mono text-amber-200" />
+                </div>
+              </div>
+              <div class="flex items-center gap-1">
+                <button type="button" onclick="saveEmployeeInlineEdit('${e.id}')" class="px-2 py-1 rounded-lg gold-btn text-[10px] font-black">Simpan</button>
+                <button type="button" onclick="toggleEmployeeAccountLock('${e.id}')" class="px-2 py-1 rounded-lg bg-zinc-900 border border-amber-400/30 text-amber-200 text-[10px] font-bold">${e.isLocked ? "🔒" : "🔓"}</button>
+                <button type="button" onclick="deleteEmployeeAccount('${e.id}')" class="px-2 py-1 rounded-lg bg-rose-950 border border-rose-500/40 text-rose-200 text-[10px] font-bold">Hapus</button>
+              </div>
+            </div>`).join("");
+        }
+
+        w.renderAdminTables();
+      } else {
+        loginGate?.classList.add("hidden");
+        adminDash?.classList.add("hidden");
+        empDash?.classList.remove("hidden");
+        const emp = st.employees.find((e: any) => e.id === sess.empId) || st.employees[0];
+        if (emp) {
+          const nameEl = document.getElementById("emp-profile-name");
+          const idEl = document.getElementById("emp-profile-id");
+          const shiftEl = document.getElementById("emp-today-shift-badge");
+          if (nameEl) nameEl.textContent = emp.name;
+          if (idEl) idEl.textContent = emp.id;
+          if (shiftEl) shiftEl.textContent = getEmployeeTodayShift(emp, new Date()).label;
+
+          const schedGrid = document.getElementById("emp-weekly-schedule-grid");
+          if (schedGrid) {
+            schedGrid.innerHTML = ORDERED_DAYS.map((day) => {
+              const code = emp.schedule[day] || "P";
+              const def = SHIFT_DEFINITIONS[code] || SHIFT_DEFINITIONS.P;
+              return `<div class="rounded-xl p-2 border border-amber-400/20 bg-zinc-950/85"><p class="text-[10px] font-extrabold text-zinc-400">${day}</p><span class="inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-black border ${def.badgeClass}">${code}</span></div>`;
+            }).join("");
+          }
+        }
+      }
+
+      if (w.lucide && typeof w.lucide.createIcons === "function") {
+        w.lucide.createIcons();
+      }
+    }
+
+    // Jam Real-Time WIB
+    const devEl = document.getElementById("login-device-info");
+    if (devEl) devEl.textContent = detectDeviceHardwareLabel();
+
+    const tick = () => {
+      const now = new Date();
+      const dateStr = formatFullIndoDate(now);
+      const clockStr = formatClockWib(now);
+      const compactStr = formatCompactLoginWib(now);
+      ["emp-live-date", "admin-live-date"].forEach((id) => { const el = document.getElementById(id); if (el) el.textContent = dateStr; });
+      ["emp-live-clock", "admin-live-clock"].forEach((id) => { const el = document.getElementById(id); if (el) el.textContent = clockStr; });
+      ["login-emp-live-clock", "login-admin-live-clock"].forEach((id) => { const el = document.getElementById(id); if (el) el.textContent = compactStr; });
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+
+    // Default tab Admin 4K aktif persis Gambar No. 2
+    w.switchLoginTab("admin");
+    renderAll();
+    restoreFromIndexedDbVault();
+    pullStateFromCloud();
+    w.refreshGpsPosition(false);
+
     return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        "FAST_ABSENSI_NEXT_VAULT",
-        JSON.stringify({ employees, records, adminPinStored, gpsRadius })
-      );
-    } catch {}
-  }, [employees, records, adminPinStored, gpsRadius]);
-
-  const speakVoice = (mode: "MASUK" | "KELUAR", isLate = false) => {
-    try {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-      let text = "";
-      if (mode === "MASUK" && isLate) {
-        text = "astagfirullah, telat lagi telat lagi, besok jangan di ulangi lagi, bikin malu aja";
-      } else if (mode === "KELUAR") {
-        text = "Terima kasih sudah menjalankan tugas, sehat selalu, sampai rumah jangan lupa bikin kopi";
-      } else {
-        const h = new Date().getHours();
-        const sapa = h < 11 ? "pagi" : h < 18 ? "siang" : "Malam";
-        text = `terima kasih sudah hadir, selamat ${sapa}, silahkan bekerja`;
-      }
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = "id-ID";
-      utter.pitch = isLate ? 0.65 : 1.15;
-      utter.rate = isLate ? 1.05 : 0.94;
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(utter);
-    } catch {}
-  };
-
-  const refreshGps = () => {
-    if (typeof navigator === "undefined" || !navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const R = 6371000;
-        const toRad = (deg: number) => (deg * Math.PI) / 180;
-        const dLat = toRad(pos.coords.latitude - LOCKED_CENTER_GPS.lat);
-        const dLon = toRad(pos.coords.longitude - LOCKED_CENTER_GPS.lng);
-        const a =
-          Math.sin(dLat / 2) ** 2 +
-          Math.cos(toRad(LOCKED_CENTER_GPS.lat)) *
-            Math.cos(toRad(pos.coords.latitude)) *
-            Math.sin(dLon / 2) ** 2;
-        const dist = Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
-        setCurrentGps({ lat: pos.coords.latitude, lng: pos.coords.longitude, distance: dist });
-        notify(`GPS Diperbarui: ${dist}m dari titik pusat.`, "success");
-      },
-      () => notify("Menggunakan titik pusat GPS terkunci.", "info"),
-      { enableHighAccuracy: true, timeout: 5000 }
-    );
-  };
-
-  const handleAdminSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = adminPinInput.replace(/\D/g, "").trim();
-    if (clean === adminPinStored || clean === "252325" || clean === "0000") {
-      const nextSess = { role: "admin" as const };
-      setSession(nextSess);
-      sessionStorage.setItem("FAST_ABSENSI_NEXT_SESSION", JSON.stringify(nextSess));
-      setAdminPinInput("");
-      notify("Akses Diterima — Server Admin Gold 4K Aktif.", "success");
-    } else {
-      notify("PIN Admin salah. Gunakan PIN Admin Anda.", "error");
-    }
-  };
-
-  const handleEmployeeSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = empIdInput.trim().toLowerCase();
-    const cleanPin = empPinInput.replace(/\D/g, "").trim();
-    const found = employees.find(
-      (emp) => (emp.id.toLowerCase() === q || emp.name.toLowerCase() === q) && emp.pin === cleanPin
-    );
-    if (!found) {
-      notify("ID/Nama Karyawan atau Kode PIN salah.", "error");
-      return;
-    }
-    const nextSess = { role: "employee" as const, empId: found.id };
-    setSession(nextSess);
-    sessionStorage.setItem("FAST_ABSENSI_NEXT_SESSION", JSON.stringify(nextSess));
-    setEmpPinInput("");
-    notify(`Selamat datang, ${found.name}.`, "success");
-  };
-
-  const handleLogout = () => {
-    setSession(null);
-    sessionStorage.removeItem("FAST_ABSENSI_NEXT_SESSION");
-  };
-
-  const openCamera = async (mode: "MASUK" | "KELUAR", empId: string, empName: string) => {
-    refreshGps();
-    setCameraModal({ open: true, mode, empId, empName });
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
-      }
-    } catch {}
-  };
-
-  const closeCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    setCameraModal({ open: false, mode: "MASUK", empId: "", empName: "" });
-  };
-
-  const submitCameraAttendance = () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 640;
-    canvas.height = 500;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.fillStyle = "#090b10";
-      ctx.fillRect(0, 0, 640, 500);
-      if (videoRef.current && videoRef.current.readyState >= 2) {
-        ctx.save();
-        ctx.translate(640, 0);
-        ctx.scale(-1, 1);
-        ctx.drawImage(videoRef.current, 0, 0, 640, 400);
-        ctx.restore();
-      }
-      ctx.fillStyle = "#071538";
-      ctx.fillRect(0, 400, 640, 100);
-      ctx.fillStyle = "#facc15";
-      ctx.font = "bold 15px Arial";
-      ctx.fillText(`${cameraModal.empName} • ABSEN ${cameraModal.mode}`, 16, 432);
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "12px monospace";
-      ctx.fillText(`Lat ${currentGps.lat.toFixed(7)} Long ${currentGps.lng.toFixed(7)} • ${liveWib}`, 16, 464);
-    }
-    const photoUrl = canvas.toDataURL("image/jpeg", 0.8);
-    const now = new Date();
-    const dateKey = now.toISOString().slice(0, 10);
-    const timeStr = now.toTimeString().slice(0, 8);
-
-    setRecords((prev) => {
-      const idx = prev.findIndex((r) => r.empId === cameraModal.empId && r.dateKey === dateKey);
-      if (idx === -1) {
-        return [
-          {
-            id: `REC-${Date.now()}`,
-            empId: cameraModal.empId,
-            empName: cameraModal.empName,
-            dateKey,
-            dayName: FULL_DAYS_ID[now.getDay()],
-            timeIn: cameraModal.mode === "MASUK" ? timeStr : "-",
-            timeOut: cameraModal.mode === "KELUAR" ? timeStr : "-",
-            status: "HADIR",
-            modeLabel: "FOTO GPS",
-            lat: currentGps.lat,
-            lng: currentGps.lng,
-            photoIn: cameraModal.mode === "MASUK" ? photoUrl : "",
-            photoOut: cameraModal.mode === "KELUAR" ? photoUrl : ""
-          },
-          ...prev
-        ];
-      }
-      const updated = [...prev];
-      if (cameraModal.mode === "MASUK") {
-        updated[idx].timeIn = timeStr;
-        updated[idx].photoIn = photoUrl;
-      } else {
-        updated[idx].timeOut = timeStr;
-        updated[idx].photoOut = photoUrl;
-      }
-      return updated;
-    });
-
-    speakVoice(cameraModal.mode, false);
-    notify(`Absen ${cameraModal.mode} berhasil dicatat (${timeStr}).`, "success");
-    closeCamera();
-  };
-
-  const exportCsv = () => {
-    const lines = [
-      "TANGGAL,HARI,ANGGOTA,JAM MASUK,JAM KELUAR,STATUS,MODE",
-      ...records.map((r) => `${r.dateKey},${r.dayName},"${r.empName}",${r.timeIn},${r.timeOut},${r.status},${r.modeLabel}`)
-    ];
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "Timesheet_Security_Dormitory_Batang_MURINDA.csv";
-    a.click();
-  };
-
-  const handleAddEmployee = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newEmpName.trim() || !newEmpId.trim() || !newEmpPin.trim()) return;
-    setEmployees((prev) => [
-      ...prev,
-      {
-        id: newEmpId.replace(/\s/g, ""),
-        pin: newEmpPin.replace(/\D/g, ""),
-        name: newEmpName.trim(),
-        wa: "",
-        qrEnabled: false,
-        schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" }
-      }
-    ]);
-    setNewEmpName("");
-    setNewEmpId("");
-    setNewEmpPin("");
-    notify("Anggota karyawan baru berhasil ditambahkan.", "success");
-  };
-
   return (
-    <div
-      className="min-h-screen text-zinc-100 antialiased"
-      style={{
-        background:
-          "radial-gradient(circle at 16% 16%, rgba(217, 70, 239, 0.36), transparent 44%), radial-gradient(circle at 84% 22%, rgba(139, 92, 246, 0.4), transparent 46%), radial-gradient(circle at 50% 88%, rgba(236, 72, 153, 0.3), transparent 52%), linear-gradient(145deg, #110522 0%, #250b46 48%, #140628 100%)"
-      }}
-    >
-      {toastMsg && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md rounded-2xl border border-amber-400/50 bg-zinc-950/95 px-4 py-3 text-xs font-bold text-amber-100 shadow-2xl">
-          {toastMsg.text}
-        </div>
-      )}
+    <>
+      <style dangerouslySetInnerHTML={{ __html: CUSTOM_LUXURY_CSS }} />
+      <div className="min-h-screen text-zinc-100 antialiased selection:bg-amber-400 selection:text-zinc-950">
+        <div id="toast-container" className="fixed top-4 left-1/2 -translate-x-1/2 z-[120] w-[92%] max-w-md space-y-2 pointer-events-none" />
 
-      {/* VIEW 1: GERBANG LOGIN PERSIS GAMBAR NO. 2 */}
-      {!session && (
-        <section className="min-h-screen flex flex-col items-center justify-center p-4 py-7">
-          <div className="w-full max-w-md space-y-5">
+        {/* VIEW 1: GERBANG LOGIN */}
+        <section id="login-gate" className="purple-glitter-bg min-h-screen flex flex-col items-center justify-center p-4 py-7">
+          <div className="w-full max-w-md space-y-5 relative z-20">
             <div className="flex flex-col items-center text-center space-y-2.5">
-              <div className="w-24 h-24 rounded-3xl p-1 bg-gradient-to-br from-amber-200 via-yellow-500 to-amber-700 shadow-[0_14px_38px_rgba(236,72,153,0.45)]">
-                <div className="w-full h-full rounded-[20px] overflow-hidden bg-[#16072b] flex items-center justify-center">
-                  <FastAbsensiLogo uid="gate-top" />
-                </div>
+              <div
+                onClick={() => (window as any).handleLogoFrameClick?.()}
+                title="Logo & Sistem Terkunci (Hanya Admin)"
+                className="w-24 h-24 rounded-3xl p-1 bg-gradient-to-br from-amber-200 via-yellow-500 to-amber-700 shadow-[0_14px_38px_rgba(236,72,153,0.45)] cursor-pointer active:scale-95 transition-transform"
+              >
+                <div id="login-brand-logo" className="w-full h-full rounded-[20px] overflow-hidden bg-[#16072b] flex items-center justify-center" />
               </div>
+              <input type="file" id="apk-logo-upload" accept="image/*" className="hidden" onChange={(e) => (window as any).handleApkLogoUpload?.(e)} />
               <div>
-                <h1 className="text-2xl sm:text-3xl font-black tracking-tight bg-gradient-to-r from-amber-100 via-yellow-400 to-amber-200 bg-clip-text text-transparent">
-                  Fast Absensi Pro
-                </h1>
-                <p className="text-[11px] font-mono font-bold tracking-[0.26em] text-amber-200/85 uppercase mt-1">
-                  {ENGINE_VERSION}
-                </p>
+                <h1 className="text-2xl sm:text-3xl font-black tracking-tight gold-text drop-shadow">Fast Absensi Pro</h1>
+                <p className="text-[11px] font-mono font-bold tracking-[0.26em] text-amber-200/85 uppercase mt-1">ENGINE V.1.0.2.25.04.97</p>
               </div>
             </div>
 
-            <div
-              className="rounded-3xl p-5 sm:p-6 space-y-4 transition-all duration-300"
-              style={{
-                background:
-                  loginTab === "admin"
-                    ? "linear-gradient(160deg, rgba(22, 18, 12, 0.95) 0%, rgba(9, 8, 7, 0.98) 100%)"
-                    : "linear-gradient(160deg, rgba(20, 26, 36, 0.95) 0%, rgba(10, 14, 20, 0.98) 100%)",
-                border:
-                  loginTab === "admin"
-                    ? "1.5px solid rgba(212, 175, 55, 0.65)"
-                    : "1.5px solid rgba(226, 232, 240, 0.55)",
-                boxShadow: "0 26px 66px rgba(0, 0, 0, 0.8)"
-              }}
-            >
-              {/* TAB KARYAWAN & ADMIN 4K */}
-              <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-black/70 border border-white/15">
-                <button
-                  type="button"
-                  onClick={() => setLoginTab("employee")}
-                  className={`py-3 px-3 rounded-xl text-xs font-black tracking-wide flex items-center justify-center gap-1.5 transition-all ${
-                    loginTab === "employee"
-                      ? "bg-gradient-to-r from-slate-100 via-slate-300 to-slate-400 text-slate-950 shadow-lg"
-                      : "text-white hover:text-slate-200"
-                  }`}
-                >
-                  <span>👤 KARYAWAN</span>
+            <div id="login-card-shell" className="gold-4k-card rounded-3xl p-5 sm:p-6 space-y-4 transition-all duration-300">
+              <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-black/70 border border-white/15 select-none">
+                <button type="button" id="tab-btn-emp" onClick={() => (window as any).switchLoginTab?.("employee")} className="py-3 px-3 rounded-xl text-xs font-black tracking-wide flex items-center justify-center gap-1.5 text-white cursor-pointer transition-all">
+                  <i data-lucide="user" className="w-4 h-4" />
+                  <span>KARYAWAN</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setLoginTab("admin")}
-                  className={`py-3 px-3 rounded-xl text-xs font-black tracking-wide flex items-center justify-center gap-1.5 transition-all ${
-                    loginTab === "admin"
-                      ? "bg-gradient-to-r from-amber-200 via-yellow-500 to-amber-600 text-zinc-950 shadow-lg"
-                      : "text-white hover:text-amber-200"
-                  }`}
-                >
-                  <span>👑 ADMIN 4K</span>
+                <button type="button" id="tab-btn-admin" onClick={() => (window as any).switchLoginTab?.("admin")} className="py-3 px-3 rounded-xl text-xs font-black tracking-wide flex items-center justify-center gap-1.5 gold-btn cursor-pointer transition-all">
+                  <i data-lucide="crown" className="w-4 h-4" />
+                  <span>ADMIN 4K</span>
                 </button>
               </div>
 
-              {/* FORM ADMIN 4K (DEFAULT TERBUKA PERSIS GAMBAR NO. 2) */}
-              {loginTab === "admin" && (
-                <form onSubmit={handleAdminSubmit} className="space-y-4">
-                  <div className="flex items-center justify-between pt-0.5">
-                    <h2 className="text-sm sm:text-base font-black uppercase tracking-wide text-white">
-                      SERVER ADMINISTRATOR
-                    </h2>
-                    <span className="px-3 py-1 rounded-lg bg-white text-[#1e3a8a] text-[10px] font-black tracking-wider shadow">
-                      ADMIN
-                    </span>
+              {/* FORM LOGIN KARYAWAN */}
+              <form id="form-login-employee" onSubmit={(e) => (window as any).handleEmployeeLogin?.(e)} className="space-y-3.5 hidden">
+                <div className="flex items-center justify-between gap-2 pt-0.5 select-none">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div id="emp-login-mini-logo" className="w-10 h-10 rounded-xl overflow-hidden border border-amber-400/50 shrink-0 shadow" />
+                    <div className="min-w-0">
+                      <h2 className="text-xs sm:text-sm font-black uppercase tracking-wide text-white truncate">LOGIN ANGGOTA KARYAWAN</h2>
+                      <p className="text-[11px] text-slate-300/85 leading-snug">Server Khusus Karyawan • Terpisah Per Akun</p>
+                    </div>
                   </div>
+                  <span className="px-3 py-1 rounded-lg bg-white text-[#1e3a8a] text-[10px] font-black tracking-wider shrink-0 shadow">KARYAWAN</span>
+                </div>
 
-                  <div className="rounded-xl bg-[#090806] border border-amber-400/25 px-3.5 py-2.5">
-                    <p className="text-xs font-mono font-bold text-amber-100/90 tracking-wide">{liveWib}</p>
-                  </div>
+                <div className="rounded-xl bg-[#070a12] border border-slate-400/20 px-3.5 py-2.5">
+                  <p id="login-emp-live-clock" className="text-xs font-mono font-bold text-slate-200 tracking-wide">Jumat, 04 Des 2026, 20.38.34 WIB</p>
+                </div>
 
-                  <p className="text-xs text-zinc-200/90 leading-relaxed">
-                    Masukkan PIN ADMIN (Admin Operasional) untuk akses penuh dasbor.
-                  </p>
+                <div className="rounded-xl bg-[#070a12] border border-slate-400/25 px-3.5 py-2.5 space-y-0.5">
+                  <p className="text-[11px] font-bold text-slate-200">Sistem Perangkat HP Terdeteksi:</p>
+                  <p id="login-device-info" className="text-[11px] font-mono text-slate-300">Android HP (Android 10 • Chrome • HP-38EN1-08JE)</p>
+                </div>
 
+                <div className="space-y-1.5">
+                  <label htmlFor="emp-login-id" className="block text-xs font-bold text-slate-100 select-none">ID Karyawan atau Nama Lengkap</label>
+                  <input id="emp-login-id" type="text" placeholder="CONTOH: AP-SCRTY-MPI.22112026.0001" className="w-full px-3.5 py-3.5 rounded-2xl bg-[#070a12] border border-slate-400/35 text-xs sm:text-sm font-mono font-bold text-slate-100 placeholder-slate-500" required />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label htmlFor="emp-login-pin" className="block text-xs font-bold text-slate-100 select-none">Kode PIN (Dibuat Admin)</label>
                   <div className="relative">
-                    <input
-                      type={showAdminPin ? "text" : "password"}
-                      inputMode="numeric"
-                      value={adminPinInput}
-                      onChange={(e) => setAdminPinInput(e.target.value)}
-                      placeholder="Masukkan PIN Admin"
-                      className="w-full px-4 py-3.5 pr-11 rounded-2xl bg-[#07090f] border border-amber-400/40 text-sm sm:text-base font-mono font-bold text-center text-amber-100 placeholder-zinc-400 focus:outline-none focus:border-amber-300"
-                      required
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowAdminPin(!showAdminPin)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-amber-300/80 text-xs font-bold px-1"
-                    >
-                      {showAdminPin ? "🙈" : "👁️"}
+                    <input id="emp-login-pin" type="password" inputMode="numeric" maxLength={10} placeholder="Masukkan PIN akun Anda" className="w-full px-3.5 py-3.5 pr-11 rounded-2xl bg-[#070a12] border border-slate-400/35 text-sm font-mono font-bold text-center text-slate-100 placeholder-slate-500" required />
+                    <button type="button" onClick={() => (window as any).toggleInputVisibility?.("emp-login-pin")} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-1 cursor-pointer">
+                      <i data-lucide="eye" className="w-4 h-4" />
                     </button>
                   </div>
+                </div>
 
-                  <button
-                    type="submit"
-                    className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-200 via-yellow-500 to-amber-600 text-zinc-950 font-black text-sm tracking-wide shadow-lg active:scale-95 transition-transform"
-                  >
-                    Buka Server ADMIN
+                <button type="submit" className="w-full py-3.5 rounded-2xl silver-btn font-black text-sm tracking-wide flex items-center justify-center gap-2 cursor-pointer">
+                  <span>Masuk ke Akun Saya</span>
+                </button>
+
+                <button type="button" onClick={() => (window as any).triggerDirectAppInstall?.()} className="w-full py-3 rounded-2xl bg-[#10b981] hover:bg-[#059669] text-white font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg cursor-pointer">
+                  <i data-lucide="arrow-down" className="w-4 h-4" />
+                  <span>Unduh &amp; Instal Aplikasi ke HP (Google PWA)</span>
+                </button>
+              </form>
+
+              {/* FORM LOGIN ADMIN 4K */}
+              <form id="form-login-admin" onSubmit={(e) => (window as any).handleAdminLogin?.(e)} className="space-y-4">
+                <div className="flex items-center justify-between pt-0.5 select-none">
+                  <h2 className="text-sm sm:text-base font-black uppercase tracking-wide text-white">SERVER ADMINISTRATOR</h2>
+                  <span className="px-3 py-1 rounded-lg bg-white text-[#1e3a8a] text-[10px] font-black tracking-wider shadow">ADMIN</span>
+                </div>
+
+                <div className="rounded-xl bg-[#090806] border border-amber-400/25 px-3.5 py-2.5">
+                  <p id="login-admin-live-clock" className="text-xs font-mono font-bold text-amber-100/90 tracking-wide">Jumat, 04 Des 2026, 20.37.59 WIB</p>
+                </div>
+
+                <p className="text-xs text-zinc-200/90 leading-relaxed">
+                  Masukkan PIN ADMIN (Admin Operasional) untuk akses penuh dasbor.
+                </p>
+
+                <div className="relative">
+                  <input id="admin-login-pin" type="password" inputMode="numeric" maxLength={10} placeholder="Masukkan PIN Admin" className="w-full px-4 py-3.5 pr-11 rounded-2xl bg-[#07090f] border border-amber-400/40 text-sm sm:text-base font-mono font-bold text-center text-amber-100 placeholder-zinc-400" required />
+                  <button type="button" onClick={() => (window as any).toggleInputVisibility?.("admin-login-pin")} className="absolute right-3 top-1/2 -translate-y-1/2 text-amber-300/75 hover:text-amber-200 p-1 cursor-pointer">
+                    <i data-lucide="eye" className="w-4 h-4" />
                   </button>
+                </div>
 
-                  <div className="grid grid-cols-2 gap-2.5 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowServerModal(true)}
-                      className="py-3 px-2.5 rounded-xl bg-[#0c0a07] border border-amber-400/45 text-amber-300 text-xs font-extrabold text-center"
-                    >
-                      Ke Server Manager
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLoginTab("employee");
-                        notify("Portal dialihkan ke Login Karyawan.", "info");
-                      }}
-                      className="py-3 px-2.5 rounded-xl bg-[#071520] border border-sky-400/50 text-white text-xs font-extrabold text-center"
-                    >
-                      Kunci HP Karyawan
-                    </button>
-                  </div>
-                </form>
-              )}
+                <button type="submit" className="w-full py-3.5 rounded-2xl gold-btn font-black text-sm tracking-wide flex items-center justify-center gap-2 cursor-pointer">
+                  <span>Buka Server ADMIN</span>
+                </button>
 
-              {/* FORM KARYAWAN (SILVER 4K) */}
-              {loginTab === "employee" && (
-                <form onSubmit={handleEmployeeSubmit} className="space-y-3.5">
-                  <div className="flex items-center justify-between pt-0.5">
-                    <div>
-                      <h2 className="text-xs sm:text-sm font-black uppercase tracking-wide text-white">
-                        LOGIN ANGGOTA KARYAWAN
-                      </h2>
-                      <p className="text-[11px] text-slate-300/85">Server Khusus Karyawan • Terpisah Per Akun</p>
-                    </div>
-                    <span className="px-3 py-1 rounded-lg bg-white text-[#1e3a8a] text-[10px] font-black shadow">
-                      KARYAWAN
-                    </span>
-                  </div>
-
-                  <div className="rounded-xl bg-[#070a12] border border-slate-400/20 px-3.5 py-2.5">
-                    <p className="text-xs font-mono font-bold text-slate-200">{liveWib}</p>
-                  </div>
-
-                  <div className="rounded-xl bg-[#070a12] border border-slate-400/25 px-3.5 py-2.5">
-                    <p className="text-[11px] font-bold text-slate-200">Sistem Perangkat HP Terdeteksi:</p>
-                    <p className="text-[11px] font-mono text-slate-300">{deviceInfo}</p>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-100">ID Karyawan atau Nama Lengkap</label>
-                    <input
-                      type="text"
-                      value={empIdInput}
-                      onChange={(e) => setEmpIdInput(e.target.value)}
-                      placeholder="CONTOH: AP-SCRTY-MPI.22112026.0001"
-                      className="w-full px-3.5 py-3.5 rounded-2xl bg-[#070a12] border border-slate-400/35 text-xs sm:text-sm font-mono font-bold text-slate-100 placeholder-slate-500"
-                      required
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="block text-xs font-bold text-slate-100">Kode PIN (Dibuat Admin)</label>
-                    <div className="relative">
-                      <input
-                        type={showEmpPin ? "text" : "password"}
-                        inputMode="numeric"
-                        value={empPinInput}
-                        onChange={(e) => setEmpPinInput(e.target.value)}
-                        placeholder="Masukkan PIN akun Anda"
-                        className="w-full px-3.5 py-3.5 pr-11 rounded-2xl bg-[#070a12] border border-slate-400/35 text-sm font-mono font-bold text-center text-slate-100 placeholder-slate-500"
-                        required
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowEmpPin(!showEmpPin)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 text-xs font-bold"
-                      >
-                        {showEmpPin ? "🙈" : "👁️"}
-                      </button>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-slate-100 via-slate-300 to-slate-400 text-slate-950 font-black text-sm tracking-wide shadow-lg"
-                  >
-                    Masuk ke Akun Saya
+                <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+                  <button type="button" onClick={() => (window as any).openModal?.("modal-cloud-infra")} className="py-3 px-2.5 rounded-xl bg-[#0c0a07] border border-amber-400/45 text-amber-300 text-xs font-extrabold text-center cursor-pointer">
+                    Ke Server Manager
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => notify("Ketuk menu titik tiga (⋮) Chrome → Tambahkan ke Layar Utama.", "info")}
-                    className="w-full py-3 rounded-2xl bg-[#10b981] text-white font-black text-xs sm:text-sm shadow-lg"
-                  >
-                    ⬇ Unduh &amp; Instal Aplikasi ke HP (Google PWA)
+                  <button type="button" id="btn-lock-emp-device" onClick={() => (window as any).toggleKioskEmployeeDeviceLock?.()} className="py-3 px-2.5 rounded-xl bg-[#071520] border border-sky-400/50 text-white text-xs font-extrabold text-center cursor-pointer">
+                    Kunci HP Karyawan
                   </button>
-                </form>
-              )}
+                </div>
+              </form>
             </div>
           </div>
         </section>
-      )}
 
-      {/* VIEW 2: DASHBOARD SERVER KARYAWAN */}
-      {session?.role === "employee" && (() => {
-        const emp = employees.find((e) => e.id === session.empId) || employees[0];
-        return (
-          <section className="min-h-screen p-4 pb-12 max-w-xl mx-auto space-y-4">
-            <header className="rounded-3xl p-4 bg-zinc-950/90 border border-amber-400/35 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl overflow-hidden border border-amber-400/50">
-                  <FastAbsensiLogo uid="emp-hdr" />
+        {/* VIEW 2: DASHBOARD SERVER KARYAWAN */}
+        <section id="employee-dashboard" className="dashboard-obsidian-bg min-h-screen hidden pb-12">
+          <div className="max-w-xl mx-auto p-3.5 sm:p-4 space-y-4">
+            <header className="obsidian-silver-gold-card rounded-3xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div id="emp-header-brand-logo" className="w-12 h-12 rounded-2xl overflow-hidden border border-amber-400/50 shrink-0 shadow-lg" />
+                  <div className="min-w-0">
+                    <h1 className="text-base sm:text-lg font-black gold-text leading-tight truncate">Fast Absensi Pro</h1>
+                    <p className="text-[10px] font-mono font-bold text-amber-200/80">Engine V.1.0.2.25.04.97</p>
+                  </div>
                 </div>
+                <button type="button" onClick={() => (window as any).logoutUser?.()} className="px-3 py-2 rounded-xl bg-rose-950/80 border border-rose-500/40 text-rose-200 text-xs font-extrabold">Keluar</button>
+              </div>
+              <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/30 px-3.5 py-2.5 flex justify-between text-xs font-bold">
+                <span id="emp-live-date">-</span>
+                <span id="emp-live-clock" className="font-mono text-amber-300">-</span>
+              </div>
+              <div className="rounded-2xl bg-zinc-950/85 border border-amber-400/25 px-3 py-2 flex items-center justify-between">
+                <div id="emp-company-logo-box" className="h-9 px-2 rounded-xl bg-[#071538] border border-amber-400/35 flex items-center" />
+                <button type="button" onClick={() => (window as any).syncAllData?.(true)} className="px-2.5 py-1.5 rounded-xl bg-amber-400/15 border border-amber-400/35 text-amber-200 text-[10px] font-extrabold">Sync</button>
+              </div>
+              <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-3 grid grid-cols-2 gap-2 text-[11px]">
                 <div>
-                  <h1 className="text-base font-black text-amber-300">Fast Absensi Pro</h1>
-                  <p className="text-[10px] font-mono text-amber-200/80">{ENGINE_VERSION}</p>
-                  <p className="text-xs font-bold text-white">{emp.name} ({emp.id})</p>
+                  <p id="emp-profile-name" className="font-black text-amber-100">-</p>
+                  <p id="emp-profile-id" className="font-mono text-[10px] text-amber-300/90">-</p>
+                </div>
+                <div className="text-right">
+                  <p id="emp-today-shift-badge" className="font-black text-emerald-300">Pagi (07.00 - 15.00)</p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="px-3 py-2 rounded-xl bg-rose-950 border border-rose-500/40 text-rose-200 text-xs font-extrabold"
-              >
-                Keluar
-              </button>
             </header>
 
-            <div className="rounded-3xl p-4 bg-zinc-950/90 border border-amber-400/35 space-y-3">
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-black uppercase text-amber-300">Presensi Selfie GPS Terkunci</span>
-                <div className="h-8">
-                  <MurindaLogo />
-                </div>
+                <h2 className="text-xs font-black uppercase text-amber-300">1. Absen Masuk &amp; Absen Keluar</h2>
+                <button type="button" onClick={() => (window as any).refreshGpsPosition?.(true)} className="px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-[10px] font-extrabold text-amber-200">Refresh GPS</button>
               </div>
-              <p className="text-xs font-bold text-emerald-300">
-                Titik Pusat: {LOCKED_CENTER_GPS.lat}, {LOCKED_CENTER_GPS.lng} • Jarak: {currentGps.distance}m (Max {gpsRadius}m)
-              </p>
+              <div className="rounded-2xl bg-zinc-950/90 border border-emerald-500/35 p-3">
+                <p id="emp-gps-distance-text" className="text-xs font-black text-emerald-300">Menghitung jarak GPS...</p>
+                <p id="emp-gps-address-text" className="text-[10px] text-zinc-400">Dormitory Batang</p>
+              </div>
               <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => openCamera("MASUK", emp.id, emp.name)}
-                  className="py-4 rounded-2xl bg-emerald-600 font-black text-sm uppercase shadow-lg"
-                >
-                  ABSEN MASUK
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openCamera("KELUAR", emp.id, emp.name)}
-                  className="py-4 rounded-2xl bg-rose-600 font-black text-sm uppercase shadow-lg"
-                >
-                  ABSEN KELUAR
-                </button>
+                <button type="button" onClick={() => (window as any).openAttendanceCamera?.("MASUK")} className="py-4 rounded-2xl bg-emerald-600 font-black text-xs sm:text-sm uppercase">ABSEN MASUK</button>
+                <button type="button" onClick={() => (window as any).openAttendanceCamera?.("KELUAR")} className="py-4 rounded-2xl bg-rose-600 font-black text-xs sm:text-sm uppercase">ABSEN KELUAR</button>
+              </div>
+              <div className="flex gap-2">
+                <input id="emp-quick-note" type="text" placeholder="Tulis keterangan jika izin/sakit..." className="flex-1 px-3 py-2 rounded-xl text-xs" />
+                <button type="button" onClick={() => (window as any).submitQuickPermission?.()} className="px-3.5 py-2 rounded-xl gold-btn text-xs font-black">Kirim Izin</button>
               </div>
             </div>
 
-            <div className="rounded-3xl p-4 bg-zinc-950/90 border border-amber-400/35 space-y-2">
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
               <h3 className="text-xs font-black uppercase text-amber-300">Jadwal Shift Mingguan Anda</h3>
-              <div className="grid grid-cols-7 gap-1.5 text-center">
-                {ORDERED_DAYS.map((d) => (
-                  <div key={d} className="rounded-xl p-2 bg-zinc-900 border border-amber-400/25">
-                    <p className="text-[10px] text-zinc-400 font-bold">{d}</p>
-                    <p className="text-xs font-black text-amber-200 mt-1">{emp.schedule[d] || "P"}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </section>
-        );
-      })()}
-
-      {/* VIEW 3: DASHBOARD SERVER ADMIN GOLD 4K */}
-      {session?.role === "admin" && (
-        <section className="min-h-screen p-4 pb-12 max-w-2xl mx-auto space-y-4">
-          <header className="rounded-3xl p-4 bg-zinc-950/95 border border-amber-400/55 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl overflow-hidden border border-amber-300/60">
-                <FastAbsensiLogo uid="adm-hdr" />
-              </div>
-              <div>
-                <h1 className="text-base font-black text-amber-300">Fast Absensi Pro — ADMIN 4K</h1>
-                <p className="text-[10px] font-mono text-amber-200/80">{ENGINE_VERSION}</p>
-                <p className="text-[11px] font-mono text-zinc-300">{liveWib}</p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="px-3 py-2 rounded-xl bg-rose-950 border border-rose-500/40 text-rose-200 text-xs font-extrabold"
-            >
-              Keluar
-            </button>
-          </header>
-
-          {/* PANEL ABSENSI & TEST AUDIO ADMIN */}
-          <div className="rounded-3xl p-4 bg-zinc-950/90 border border-amber-400/35 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-black uppercase text-amber-300">1. Panel Absensi &amp; Test Audio Admin</h2>
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => speakVoice("MASUK", false)}
-                  className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-[10px] font-bold text-emerald-200"
-                >
-                  🔊 Masuk
-                </button>
-                <button
-                  type="button"
-                  onClick={() => speakVoice("MASUK", true)}
-                  className="px-2.5 py-1 rounded-lg bg-rose-500/20 border border-rose-400/40 text-[10px] font-bold text-rose-200"
-                >
-                  🔊 Telat
-                </button>
-              </div>
-            </div>
-
-            <select
-              value={selectedEmpForAdmin}
-              onChange={(e) => setSelectedEmpForAdmin(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl bg-zinc-900 border border-amber-400/35 text-xs font-bold text-amber-100"
-            >
-              {employees.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name} ({e.id})
-                </option>
-              ))}
-            </select>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  const emp = employees.find((e) => e.id === selectedEmpForAdmin) || employees[0];
-                  openCamera("MASUK", emp.id, emp.name);
-                }}
-                className="py-3 rounded-2xl bg-emerald-600 font-black text-xs uppercase"
-              >
-                Absen Masuk
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const emp = employees.find((e) => e.id === selectedEmpForAdmin) || employees[0];
-                  openCamera("KELUAR", emp.id, emp.name);
-                }}
-                className="py-3 rounded-2xl bg-rose-600 font-black text-xs uppercase"
-              >
-                Absen Keluar
-              </button>
-            </div>
-          </div>
-
-          {/* PENGATURAN PIN ADMIN & TAMBAH KARYAWAN */}
-          <div className="rounded-3xl p-4 bg-zinc-950/90 border border-amber-400/35 space-y-3">
-            <h3 className="text-xs font-black uppercase text-amber-300">2. Pengaturan PIN Admin &amp; Akun Karyawan</h3>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[10px] text-zinc-400 mb-1">Radius GPS (Meter)</label>
-                <input
-                  type="number"
-                  value={gpsRadius}
-                  onChange={(e) => setGpsRadius(Number(e.target.value) || 150)}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-amber-400/35 text-xs font-mono text-amber-100"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] text-zinc-400 mb-1">PIN Login Admin</label>
-                <input
-                  type="text"
-                  value={adminPinStored}
-                  onChange={(e) => setAdminPinStored(e.target.value.replace(/\D/g, ""))}
-                  className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-amber-400/35 text-xs font-mono text-amber-100"
-                />
-              </div>
-            </div>
-
-            <form onSubmit={handleAddEmployee} className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
-              <input
-                type="text"
-                value={newEmpName}
-                onChange={(e) => setNewEmpName(e.target.value)}
-                placeholder="Nama Karyawan"
-                className="px-3 py-2 rounded-xl bg-zinc-900 border border-amber-400/30 text-xs"
-              />
-              <input
-                type="text"
-                value={newEmpId}
-                onChange={(e) => setNewEmpId(e.target.value)}
-                placeholder="User ID (AP-SCRTY-...)"
-                className="px-3 py-2 rounded-xl bg-zinc-900 border border-amber-400/30 text-xs font-mono"
-              />
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={newEmpPin}
-                  onChange={(e) => setNewEmpPin(e.target.value)}
-                  placeholder="PIN"
-                  className="w-20 px-3 py-2 rounded-xl bg-zinc-900 border border-amber-400/30 text-xs font-mono"
-                />
-                <button
-                  type="submit"
-                  className="flex-1 py-2 rounded-xl bg-amber-400 text-zinc-950 text-xs font-black"
-                >
-                  + Tambah
-                </button>
-              </div>
-            </form>
-          </div>
-
-          {/* REKAPAN TIMESHEET MURINDA */}
-          <div className="rounded-3xl p-4 bg-zinc-950/90 border border-amber-400/35 space-y-3">
-            <div className="flex items-center justify-between border-b border-amber-400/25 pb-2">
-              <div className="h-8">
-                <MurindaLogo />
-              </div>
-              <h3 className="text-xs font-black text-amber-300">Timesheet Absensi Security Dormitory Batang</h3>
-            </div>
-            <button
-              type="button"
-              onClick={exportCsv}
-              className="px-3 py-2 rounded-xl bg-gradient-to-r from-amber-200 via-yellow-500 to-amber-600 text-zinc-950 text-xs font-black"
-            >
-              Download Rekapan CSV / Excel
-            </button>
-            <div className="overflow-x-auto rounded-2xl border border-amber-400/30">
-              <table className="w-full text-left text-xs whitespace-nowrap">
-                <thead className="bg-amber-400/15 text-amber-200 uppercase font-extrabold">
-                  <tr>
-                    <th className="p-2.5">Tanggal</th>
-                    <th className="p-2.5">Anggota</th>
-                    <th className="p-2.5">Masuk</th>
-                    <th className="p-2.5">Keluar</th>
-                    <th className="p-2.5">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-amber-400/15">
-                  {records.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="p-4 text-center text-zinc-400">
-                        Belum ada data presensi masuk hari ini.
-                      </td>
-                    </tr>
-                  ) : (
-                    records.map((r) => (
-                      <tr key={r.id}>
-                        <td className="p-2.5">{r.dateKey}</td>
-                        <td className="p-2.5 font-bold">{r.empName}</td>
-                        <td className="p-2.5 text-emerald-300">{r.timeIn}</td>
-                        <td className="p-2.5 text-rose-300">{r.timeOut}</td>
-                        <td className="p-2.5 font-black">{r.status}</td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+              <div id="emp-weekly-schedule-grid" className="grid grid-cols-7 gap-1.5 text-center" />
             </div>
           </div>
         </section>
-      )}
 
-      {/* MODAL KAMERA SELFIE GPS */}
-      {cameraModal.open && (
-        <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl bg-zinc-950 border border-amber-400/50 p-4 space-y-3">
+        {/* VIEW 3: DASHBOARD SERVER ADMIN GOLD 4K */}
+        <section id="admin-dashboard" className="dashboard-obsidian-bg min-h-screen hidden pb-14">
+          <div className="max-w-2xl mx-auto p-3.5 sm:p-4 space-y-4">
+            <header className="gold-4k-card rounded-3xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div id="admin-header-brand-logo" className="w-12 h-12 rounded-2xl overflow-hidden border border-amber-300/60" />
+                  <div>
+                    <h1 className="text-base sm:text-lg font-black gold-text">Fast Absensi Pro</h1>
+                    <p className="text-[10px] font-mono font-bold text-amber-200/85">Engine V.1.0.2.25.04.97</p>
+                  </div>
+                </div>
+                <button type="button" onClick={() => (window as any).logoutUser?.()} className="px-3 py-2 rounded-xl bg-rose-950/85 border border-rose-500/45 text-rose-200 text-xs font-extrabold">Keluar</button>
+              </div>
+
+              <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/35 px-3.5 py-2.5 flex justify-between text-xs font-bold">
+                <span id="admin-live-date">-</span>
+                <span id="admin-live-clock" className="font-mono text-amber-300">-</span>
+              </div>
+
+              <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/30 px-3 py-2.5 flex items-center justify-between gap-2">
+                <div id="admin-company-logo-box" className="h-10 px-2 rounded-xl bg-[#071538] border border-amber-400/40 flex items-center" />
+                <div className="flex gap-1.5">
+                  <input type="file" id="company-logo-input" accept="image/*,.pdf" className="hidden" onChange={(e) => (window as any).handleCompanyLogoUpload?.(e)} />
+                  <button type="button" onClick={() => document.getElementById("company-logo-input")?.click()} className="px-2.5 py-1.5 rounded-xl gold-btn text-[11px] font-black">Ganti</button>
+                  <button type="button" onClick={() => (window as any).resetCompanyLogo?.()} className="px-2.5 py-1.5 rounded-xl bg-rose-950 border border-rose-500/40 text-rose-200 text-[11px] font-extrabold">Hapus</button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <button type="button" onClick={() => (window as any).syncAllData?.(true)} className="py-2.5 px-2 rounded-2xl bg-emerald-950/70 border border-emerald-500/40 text-emerald-200 text-[11px] font-extrabold">Live Sync</button>
+                <button type="button" onClick={() => (window as any).openModal?.("modal-cloud-infra")} className="py-2.5 px-2 rounded-2xl bg-amber-950/60 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold">Cloud &amp; R2</button>
+                <button type="button" onClick={() => (window as any).openModal?.("modal-apk-builder")} className="py-2.5 px-2 rounded-2xl gold-btn text-[11px] font-black">Buat APK</button>
+              </div>
+            </header>
+
+            {/* PANEL ABSENSI ADMIN */}
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-black uppercase text-amber-300">1. Panel Absensi Admin (Masuk &amp; Keluar)</h2>
+                <button type="button" onClick={() => (window as any).testAllVoices?.()} className="px-2.5 py-1 rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/40 text-[10px] font-extrabold text-fuchsia-200">Test Audio</button>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button type="button" onClick={() => (window as any).openAdminCameraForSelected?.("MASUK")} className="py-3 rounded-2xl bg-emerald-600 font-black text-xs uppercase">Absen Masuk</button>
+                <button type="button" onClick={() => (window as any).openAdminCameraForSelected?.("KELUAR")} className="py-3 rounded-2xl bg-rose-600 font-black text-xs uppercase">Absen Keluar</button>
+              </div>
+              <select id="admin-quick-emp-select" className="w-full px-3 py-2.5 rounded-xl text-xs font-bold" />
+              <div className="grid grid-cols-3 gap-2">
+                <button type="button" onClick={() => (window as any).adminMarkStatus?.("HADIR")} className="py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-extrabold">Hadir</button>
+                <button type="button" onClick={() => (window as any).adminMarkStatus?.("IZIN")} className="py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold">Izin / Cuti</button>
+                <button type="button" onClick={() => (window as any).adminMarkStatus?.("SAKIT")} className="py-2 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-extrabold">Sakit</button>
+              </div>
+            </div>
+
+            {/* EDITOR JADWAL SHIFT */}
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+              <h3 className="text-xs font-black uppercase text-amber-300">Editor Jadwal Shift &amp; Saklar QR</h3>
+              <div className="overflow-x-auto rounded-2xl border border-amber-400/25">
+                <table className="w-full text-left text-[10px] whitespace-nowrap">
+                  <thead className="bg-amber-400/15 text-amber-200 uppercase font-extrabold">
+                    <tr><th className="p-2.5">Karyawan</th><th className="p-2">Sen</th><th className="p-2">Sel</th><th className="p-2">Rab</th><th className="p-2">Kam</th><th className="p-2">Jum</th><th className="p-2">Sab</th><th className="p-2">Min</th><th className="p-2.5 text-right">QR</th></tr>
+                  </thead>
+                  <tbody id="admin-schedule-qr-tbody" className="divide-y divide-amber-400/10" />
+                </table>
+              </div>
+            </div>
+
+            {/* PENGATURAN & AKUN KARYAWAN */}
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+              <div className="flex justify-between items-center">
+                <h3 className="text-xs font-black uppercase text-amber-300">Pengaturan Server &amp; Akun Karyawan</h3>
+                <button type="button" onClick={() => (window as any).exportVaultJson?.()} className="px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-[10px] font-extrabold text-amber-200">Backup Vault</button>
+              </div>
+              <form onSubmit={(e) => (window as any).handleAddEmployee?.(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input id="new-emp-name" type="text" placeholder="Nama Lengkap" className="px-3 py-2 rounded-xl text-xs" required />
+                <input id="new-emp-id" type="text" placeholder="User ID" className="px-3 py-2 rounded-xl text-xs font-mono" required />
+                <input id="new-emp-pin" type="text" placeholder="PIN" className="px-3 py-2 rounded-xl text-xs font-mono" required />
+                <input id="new-emp-wa" type="tel" placeholder="No. WhatsApp" className="px-3 py-2 rounded-xl text-xs font-mono" />
+                <button type="submit" className="sm:col-span-2 py-2.5 rounded-xl gold-btn text-xs font-black">+ Daftarkan &amp; Kunci Karyawan</button>
+              </form>
+              <div id="admin-employees-list" className="space-y-2" />
+            </div>
+
+            {/* REKAPAN TIMESHEET MURINDA */}
+            <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-black uppercase text-amber-300">Rekapan Absensi &amp; Timesheet MURINDA</h3>
+                <button type="button" onClick={() => (window as any).exportAttendanceReport?.("csv")} className="px-2.5 py-1 rounded-lg gold-btn text-[10px] font-black">Download CSV</button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select id="report-filter-period" onChange={() => (window as any).renderAdminTables?.()} className="px-3 py-2 rounded-xl text-xs font-bold">
+                  <option value="today">Harian (Hari Ini)</option>
+                  <option value="weekly">Mingguan (7 Hari)</option>
+                  <option value="monthly">Bulanan (30 Hari)</option>
+                  <option value="all">Semua Riwayat</option>
+                </select>
+                <select id="report-filter-emp" onChange={() => (window as any).renderAdminTables?.()} className="px-3 py-2 rounded-xl text-xs font-bold" />
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-2xl bg-emerald-950/60 border border-emerald-500/35 p-2"><p className="text-[10px] text-emerald-300">HADIR</p><p id="stat-admin-hadir" className="text-lg font-black">0</p></div>
+                <div className="rounded-2xl bg-amber-950/60 border border-amber-500/35 p-2"><p className="text-[10px] text-amber-300">TELAT/IZIN</p><p id="stat-admin-telat" className="text-lg font-black">0</p></div>
+                <div className="rounded-2xl bg-rose-950/60 border border-rose-500/35 p-2"><p className="text-[10px] text-rose-300">BELUM</p><p id="stat-admin-belum" className="text-lg font-black">0</p></div>
+              </div>
+              <div className="overflow-x-auto rounded-2xl border border-amber-400/35">
+                <table className="w-full text-left text-[10px] whitespace-nowrap">
+                  <thead className="bg-amber-400/20 text-amber-200 uppercase font-extrabold">
+                    <tr><th className="p-2.5">Tanggal</th><th className="p-2.5">Hari</th><th className="p-2.5">Anggota</th><th className="p-2.5">Masuk</th><th className="p-2.5">Keluar</th><th className="p-2.5">Gaji</th><th className="p-2.5">Reg</th><th className="p-2.5">Telat</th><th className="p-2.5">Status</th><th className="p-2.5">Mode</th><th className="p-2.5 text-right">Aksi</th></tr>
+                  </thead>
+                  <tbody id="admin-recap-tbody" className="divide-y divide-amber-400/15" />
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* MODAL KAMERA SELFIE */}
+        <div id="modal-camera" className="fixed inset-0 z-[90] bg-black/90 hidden items-center justify-center p-3">
+          <div className="gold-4k-card w-full max-w-md rounded-3xl p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black text-amber-300">
-                Verifikasi Selfie GPS — {cameraModal.mode} ({cameraModal.empName})
-              </h3>
-              <button type="button" onClick={closeCamera} className="text-xs font-bold text-zinc-400 px-2 py-1">
-                ✕
-              </button>
+              <div>
+                <span id="cam-modal-badge" className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-black">ABSEN MASUK</span>
+                <h3 id="cam-modal-title" className="text-sm font-black gold-text mt-1">Verifikasi Foto Selfie &amp; GPS Map</h3>
+              </div>
+              <button type="button" onClick={() => (window as any).closeCameraModal?.()} className="p-2 rounded-xl bg-zinc-900 text-zinc-300">✕</button>
             </div>
-            <div className="rounded-2xl overflow-hidden bg-black aspect-[4/3]">
-              <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover scale-x-[-1]" />
+            <div className="relative rounded-2xl overflow-hidden bg-zinc-950 aspect-[4/3]">
+              <video id="camera-video" autoPlay playsInline muted className="w-full h-full object-cover scale-x-[-1]" />
             </div>
-            <button
-              type="button"
-              onClick={submitCameraAttendance}
-              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-200 via-yellow-500 to-amber-600 text-zinc-950 font-black text-xs uppercase"
-            >
-              Jepret &amp; Kirim Absensi Sekarang
-            </button>
+            <button type="button" onClick={() => (window as any).captureAndSubmitAttendance?.()} className="w-full py-3.5 rounded-2xl gold-btn font-black text-xs uppercase">Jepret &amp; Kirim Absensi Sekarang</button>
           </div>
         </div>
-      )}
 
-      {/* MODAL SERVER MANAGER */}
-      {showServerModal && (
-        <div className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-3xl bg-zinc-950 border border-amber-400/50 p-4 space-y-3">
+        {/* MODAL CLOUD INFRASTRUCTURE */}
+        <div id="modal-cloud-infra" className="fixed inset-0 z-[95] bg-black/90 hidden items-center justify-center p-3">
+          <div className="gold-4k-card w-full max-w-xl rounded-3xl p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black text-amber-300">Server Manager (Cloudflare + Neon + Turso)</h3>
-              <button
-                type="button"
-                onClick={() => setShowServerModal(false)}
-                className="text-xs font-bold text-zinc-400 px-2 py-1"
-              >
-                ✕
-              </button>
+              <h3 className="text-sm font-black gold-text">Cloud Sync: Neon PostgreSQL + Cloudflare R2</h3>
+              <button type="button" onClick={() => (window as any).closeModal?.("modal-cloud-infra")} className="p-2 rounded-xl bg-zinc-900 text-zinc-300">✕</button>
             </div>
-            <p className="text-xs text-zinc-300 leading-relaxed">
-              Titik Pusat GPS Terkunci: <span className="font-mono text-amber-300">-6.9148609, 109.7446830</span>
-              <br />
-              Engine Aktif: <span className="font-mono text-amber-300">{ENGINE_VERSION}</span>
-            </p>
+            <input id="cloud-worker-url" type="url" placeholder="https://fast-absensi-worker.akun.workers.dev" className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-amber-400/30 text-xs text-amber-100" />
+            <button type="button" onClick={() => (window as any).saveCloudEndpoint?.()} className="px-3 py-1.5 rounded-xl gold-btn text-xs font-black">Simpan Endpoint Cloud</button>
           </div>
         </div>
-      )}
-    </div>
+      </div>
+    </>
   );
 }
