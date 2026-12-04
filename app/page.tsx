@@ -1825,15 +1825,9 @@ function getInitialBoot() {
     const isExplicitPrivilegedRoute =
       qServer === "admin" || qServer === "manager";
 
-    if (
-      qServer === "karyawan" ||
-      qServer === "staff" ||
-      (localStorage.getItem(DEVICE_LOCK_KEY) === "1" &&
-        !isExplicitPrivilegedRoute)
-    ) {
-      localStorage.setItem(DEVICE_LOCK_KEY, "1");
-      localStorage.removeItem(AUTH_SERVER_KEY);
-      isDeviceLockedKaryawan = true;
+    if (qServer === "karyawan" || qServer === "staff") {
+      // Mode karyawan adalah pilihan login, bukan kunci permanen perangkat.
+      isDeviceLockedKaryawan = false;
       serverMode = "KARYAWAN";
       isAuthenticatedPrivileged = false;
     } else if (qServer === "manager") {
@@ -6546,10 +6540,10 @@ export default function AbsensiMultiServerPage() {
           className="max-w-sm w-full bg-white rounded-2xl p-5 shadow space-y-3.5 border border-slate-200"
         >
           <div className="fast-login-tabs">
-            <button type="button" onClick={() => { window.location.href = "/?server=karyawan"; }}>♙ KARYAWAN</button>
+            <button type="button" onClick={() => { setIsDeviceLockedKaryawan(false); setServerMode("KARYAWAN"); setPinEntry(""); window.history.replaceState({}, "", "/?server=karyawan"); }}>♙ KARYAWAN</button>
             <button type="button" className="active">♛ ADMIN 4K</button>
           </div>
-          <div className="fast-login-section-tag">♛ EXCLUSIVE 24K GOLD LUXURY</div>
+          <div className="fast-login-brand"><img src={APP_LOGO_SRC} alt="Fast Absensi Pro" /><h1>Fast Absensi Pro</h1><p>ENGINE V.1.0.2.25.04.97</p></div>\n          <div className="fast-login-section-tag">♛ EXCLUSIVE 24K GOLD LUXURY</div>
           <h2 className="fast-login-heading">Gerbang Utama Admin</h2>
 \n          <div className="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg">
             {indonesiaClockWIB}
@@ -6586,7 +6580,7 @@ export default function AbsensiMultiServerPage() {
             Buka Server {serverMode}
           </button>
 
-          <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-100">
+          <div className="grid grid-cols-1 gap-1.5 pt-2 border-t border-slate-100">
             <button
               type="button"
               onClick={() => {
@@ -6597,13 +6591,6 @@ export default function AbsensiMultiServerPage() {
             >
               {isManagerServer ? "Ke Server Admin" : "Ke Server Manager"}
             </button>
-            <button
-              type="button"
-              onClick={lockDeviceToKaryawan}
-              className="py-1.5 rounded-lg bg-sky-100 text-sky-800 text-[11px] font-bold"
-            >
-              Kunci HP Karyawan
-            </button>
           </div>
         </form>
       </div>
@@ -6612,16 +6599,16 @@ export default function AbsensiMultiServerPage() {
 
   if (isKaryawanMode && !isStaffLoggedIn) {
     return (
-      <div className="fast-login-screen fast-login-employee min-h-screen flex items-center justify-center p-4">
+      <div className="fast-login-screen fast-login-admin min-h-screen flex items-center justify-center p-4">
         <form
           onSubmit={handleStaffMemberLogin}
           className="max-w-sm w-full bg-white rounded-2xl p-5 shadow space-y-3.5 border border-slate-200"
         >
           <div className="fast-login-tabs">
             <button type="button" className="active">♙ KARYAWAN</button>
-            <button type="button" onClick={() => { window.location.href = "/?server=admin"; }}>♛ ADMIN 4K</button>
+            <button type="button" onClick={() => { setIsDeviceLockedKaryawan(false); setServerMode("ADMIN"); setStaffLoginCode(""); setStaffLoginPin(""); window.history.replaceState({}, "", "/?server=admin"); }}>♛ ADMIN 4K</button>
           </div>
-          <div className="fast-login-section-tag">◇ SILVER PLATINUM 4K</div>
+          <div className="fast-login-brand"><img src={APP_LOGO_SRC} alt="Fast Absensi Pro" /><h1>Fast Absensi Pro</h1><p>ENGINE V.1.0.2.25.04.97</p></div>\n          <div className="fast-login-section-tag">♛ EXCLUSIVE 24K GOLD LUXURY</div>
           <h2 className="fast-login-heading">Portal Masuk Karyawan</h2>
 \n          <div className="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg">
             {indonesiaClockWIB}
