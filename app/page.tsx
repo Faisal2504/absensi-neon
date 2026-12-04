@@ -545,6 +545,7 @@ export default function FastAbsensiProApp() {
         }, 3800);
       } catch (e) {}
     }
+    w.showToast = showToast;
 
     function requireAdminPrivilege(actionLabel = "Perubahan Sistem", checkMasterLockForDelete = false) {
       const sess = getActiveSession();
@@ -705,7 +706,7 @@ export default function FastAbsensiProApp() {
       }, 9800);
     };
 
-    // GPS
+    // GPS (TIPE EXPLICIT NUMBER AGAR LOLOS NEXT.JS BUILD)
     let _currentGps: {
       lat: number;
       lng: number;
@@ -1702,7 +1703,7 @@ export default function FastAbsensiProApp() {
       const empBoardList = document.getElementById("emp-boards-list");
       const boardHtml = st.departureBoards.length === 0
         ? `<p class="text-center text-[11px] text-zinc-400 py-2">Belum ada papan jadwal yang diterbitkan.</p>`
-        : st.departureBoards.map((b: any, idx: number) => `
+        : st.departureBoards.map((b: any) => `
             <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-3 space-y-2 text-xs">
               <div class="flex items-start justify-between gap-2">
                 <div>
@@ -2076,7 +2077,7 @@ export default function FastAbsensiProApp() {
           </div>
         </section>
 
-        {/* VIEW 3: DASHBOARD SERVER ADMIN GOLD 4K (LENGKAP SESUAI SCREENSHOT) */}
+        {/* VIEW 3: DASHBOARD SERVER ADMIN GOLD 4K */}
         <section id="admin-dashboard" className="dashboard-obsidian-bg min-h-screen hidden pb-14">
           <div className="max-w-2xl mx-auto p-3.5 sm:p-4 space-y-4">
             {/* HEADER ADMIN */}
@@ -2130,7 +2131,7 @@ export default function FastAbsensiProApp() {
                 <h2 className="text-xs font-black uppercase text-amber-300">1. Panel Absensi Admin (Masuk &amp; Keluar)</h2>
                 <div className="flex gap-1">
                   <button type="button" onClick={() => (window as any).testAllVoices?.()} className="px-2.5 py-1 rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/40 text-[10px] font-extrabold text-fuchsia-200">Test Audio</button>
-                  <button type="button" onClick={() => showToast("Suara otomatis aktif saat Absen Masuk, Absen Keluar, dan Terlambat.", "info")} className="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-[10px] font-extrabold text-amber-200">Panduan</button>
+                  <button type="button" onClick={() => (window as any).showToast?.("Suara otomatis aktif saat Absen Masuk, Absen Keluar, dan Terlambat.", "info")} className="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-[10px] font-extrabold text-amber-200">Panduan</button>
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2.5">
