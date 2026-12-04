@@ -7,7 +7,7 @@ on:
     - cron: '30 19 1 * *' # Backup bulanan tanggal 2 pukul 02.30 WIB (WIB)
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: turso-production-backup
@@ -59,3 +59,14 @@ jobs:
           path: backup/*.sql.enc
           if-no-files-found: error
           retention-days: ${{ github.event.schedule == '30 19 1 * *' && 90 || 30 }}
+
+      - name: Save monthly encrypted backup as a GitHub Release
+        if: github.event_name == 'schedule' && github.event.schedule == '30 19 1 * *'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="turso-backup-$(date -u +%Y%m)-${GITHUB_RUN_ID}"
+          gh release create "$tag" backup/*.sql.enc \
+            --title "Encrypted Turso backup $(date -u +%Y-%m)" \
+            --notes "Automated monthly encrypted backup of the production Turso database. Restore requires the private BACKUP_ENCRYPTION_KEY secret."
