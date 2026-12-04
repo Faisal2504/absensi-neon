@@ -1,3 +1,119 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* FAST ABSENSI PRO — Luxury metallic visual themes */
+.fast-login-screen {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 100svh;
+}
+.fast-login-screen::before,
+.fast-login-screen::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.fast-login-admin {
+  background:
+    radial-gradient(ellipse at 18% 12%, rgba(216,180,254,.28), transparent 36%),
+    radial-gradient(ellipse at 84% 82%, rgba(168,85,247,.24), transparent 38%),
+    linear-gradient(135deg, #12091f 0%, #29123f 48%, #10091c 100%) !important;
+}
+.fast-login-admin::before {
+  opacity: .48;
+  background-image:
+    radial-gradient(2px 2px at 12% 24%, #fff 45%, transparent 70%),
+    radial-gradient(1.5px 1.5px at 76% 18%, #f5d0fe 45%, transparent 70%),
+    radial-gradient(2px 2px at 88% 62%, #fff 45%, transparent 70%),
+    radial-gradient(1px 1px at 34% 78%, #e9d5ff 45%, transparent 70%),
+    radial-gradient(1.5px 1.5px at 58% 43%, #fff 45%, transparent 70%);
+  background-size: 230px 210px, 280px 250px, 310px 290px, 260px 240px, 190px 180px;
+}
+.fast-login-admin form {
+  color: #fbf7ff;
+  background: linear-gradient(145deg, rgba(53,29,78,.97), rgba(28,15,45,.98) 58%, rgba(75,39,104,.96)) !important;
+  border: 1px solid rgba(233,213,255,.72) !important;
+  box-shadow: 0 22px 70px rgba(0,0,0,.52), inset 0 1px 0 rgba(255,255,255,.24), 0 0 32px rgba(192,132,252,.18) !important;
+}
+.fast-login-admin form .text-slate-900,
+.fast-login-admin form .text-slate-800,
+.fast-login-admin form .text-slate-700,
+.fast-login-admin form .text-slate-600,
+.fast-login-admin form .text-slate-500 {
+  color: #f3e8ff !important;
+}
+.fast-login-admin form input {
+  color: #241333 !important;
+  background: linear-gradient(180deg,#fff,#f3e8ff) !important;
+  border-color: #c4a1e8 !important;
+}
+.fast-login-admin form button[type="submit"] {
+  color: #fff !important;
+  background: linear-gradient(110deg,#6b21a8,#a855f7 48%,#6b21a8) !important;
+  border: 1px solid #e9d5ff !important;
+  box-shadow: 0 5px 18px rgba(168,85,247,.32) !important;
+}
+.fast-login-employee {
+  background:
+    radial-gradient(ellipse at 16% 12%, rgba(255,255,255,.95), transparent 38%),
+    radial-gradient(ellipse at 88% 80%, rgba(148,163,184,.32), transparent 40%),
+    linear-gradient(135deg,#e5e7eb 0%,#f8fafc 42%,#cbd5e1 100%) !important;
+}
+.fast-login-employee::before {
+  opacity: .42;
+  background: repeating-linear-gradient(115deg,rgba(255,255,255,.0) 0 18px,rgba(255,255,255,.42) 19px 20px,rgba(148,163,184,.12) 21px 22px);
+}
+.fast-login-employee form {
+  background: linear-gradient(145deg,rgba(255,255,255,.98),rgba(226,232,240,.98) 52%,rgba(248,250,252,.98)) !important;
+  border: 1px solid #94a3b8 !important;
+  box-shadow: 0 22px 55px rgba(15,23,42,.22), inset 0 1px 0 #fff, inset 0 -2px 8px rgba(100,116,139,.12) !important;
+}
+.fast-login-employee form button[type="submit"] {
+  background: linear-gradient(110deg,#475569,#cbd5e1 48%,#64748b) !important;
+  color: #111827 !important;
+  border: 1px solid #64748b !important;
+  box-shadow: 0 4px 14px rgba(71,85,105,.22) !important;
+}
+.fast-dashboard-screen {
+  background:
+    radial-gradient(ellipse at 12% 0%,rgba(250,204,21,.16),transparent 34%),
+    radial-gradient(ellipse at 92% 90%,rgba(180,131,37,.13),transparent 36%),
+    linear-gradient(135deg,#fffdf5 0%,#f6edd5 48%,#fffaf0 100%) !important;
+}
+.fast-dashboard-screen header {
+  background: linear-gradient(145deg,#fffef9 0%,#fff8e7 55%,#f3e4bd 100%) !important;
+  border-color: #c6a75b !important;
+  box-shadow: 0 8px 24px rgba(120,91,35,.12), inset 0 1px 0 #fff !important;
+}
+.fast-dashboard-screen h1,
+.fast-dashboard-screen h2,
+.fast-dashboard-screen h3 {
+  text-shadow: 0 1px 0 rgba(255,255,255,.75);
+}
+.fast-dashboard-screen [class*="bg-white"] {
+  background-color: #fffdf7;
+}
+.fast-dashboard-screen [class*="border-slate-200"] {
+  border-color: rgba(180,145,70,.42) !important;
+}
+.fast-dashboard-screen button[class*="bg-blue-600"],
+.fast-dashboard-screen button[class*="bg-indigo-600"] {
+  background-image: linear-gradient(110deg,#8a641e,#d6b45e 48%,#9b7429) !important;
+  border: 1px solid #b28a39 !important;
+  color: #fff !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fast-login-admin form,
+  .fast-login-employee form {
+    animation: fast-metallic-enter .55s ease-out both;
+  }
+}
+@keyframes fast-metallic-enter {
+  from { opacity: 0; transform: translateY(10px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
