@@ -20,6 +20,9 @@ jobs:
     timeout-minutes: 20
     environment: production
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Install Turso CLI
         run: |
           curl -sSfL https://get.tur.so/install.sh | bash
