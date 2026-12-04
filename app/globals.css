@@ -50,6 +50,8 @@ input, textarea, select { user-select: text !important; -webkit-user-select: tex
   position:relative; z-index:1; width:min(100%,460px); display:flex; flex-direction:column; gap:16px !important;
   border-radius:30px !important; padding:clamp(20px,4vw,28px) !important; backdrop-filter:blur(22px);
 }
+/* Avoid combining flex gap with Tailwind space-y margins on the login form. */
+.fast-login-card > :not([hidden]) ~ :not([hidden]) { margin-top:0 !important; }
 .fast-login-card-admin {
   color:#fef3c7; background:linear-gradient(160deg,rgba(22,18,12,.96),rgba(9,8,7,.98)) !important;
   border:1.5px solid rgba(212,175,55,.72) !important;
