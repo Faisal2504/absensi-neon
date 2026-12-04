@@ -2,6 +2,8 @@ name: Encrypted Turso production backup
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 19 * * *' # Setiap hari pukul 02.00 WIB
 
 permissions:
   contents: read
