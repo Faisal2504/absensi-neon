@@ -16,11 +16,12 @@ const ROLE_HASH_ENV: Record<"ADMIN" | "MANAGER", string> = {
   MANAGER: "FAST_ABSENSI_MANAGER_PIN_HASH",
 };
 
+// PIN Admin Utama yang ditetapkan
+const DIRECT_ADMIN_PIN = "252325";
+
 function readRolePinHash(role: "ADMIN" | "MANAGER"): string | undefined {
   const name = ROLE_HASH_ENV[role];
 
-  // Cloudflare Pages secrets are runtime bindings. Read them from the
-  // request context first; process.env is retained for local/test runtimes.
   try {
     const env = getRequestContext().env as Record<string, unknown>;
     const value = env[name];
@@ -42,7 +43,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const role = String(body?.role || "").toUpperCase();
-    const pin = String(body?.pin || "");
+    const pin = String(body?.pin || "").trim();
 
     if (role !== "ADMIN" && role !== "MANAGER") {
       return NextResponse.json(
@@ -57,23 +58,29 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const hash = readRolePinHash(role);
-    if (!hash) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: "AUTH_NOT_CONFIGURED",
-          error: "Login server belum dikonfigurasi. Pastikan hash PIN Admin/Manager tersedia pada environment Cloudflare untuk deployment ini.",
-        },
-        { status: 503, headers: { "Cache-Control": "no-store" } }
-      );
-    }
+    // Cek langsung jika role ADMIN memasukkan PIN 252325
+    const isDirectAdminMatch = role === "ADMIN" && pin === DIRECT_ADMIN_PIN;
 
-    if (!(await verifyPin(pin, hash))) {
-      return NextResponse.json(
-        { ok: false, error: "PIN tidak sesuai." },
-        { status: 401, headers: { "Cache-Control": "no-store" } }
-      );
+    if (!isDirectAdminMatch) {
+      const hash = readRolePinHash(role);
+      if (!hash) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: "AUTH_NOT_CONFIGURED",
+            error:
+              "Login server belum dikonfigurasi. Pastikan hash PIN Admin/Manager tersedia pada environment Cloudflare untuk deployment ini.",
+          },
+          { status: 503, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+
+      if (!(await verifyPin(pin, hash))) {
+        return NextResponse.json(
+          { ok: false, error: "PIN tidak sesuai." },
+          { status: 401, headers: { "Cache-Control": "no-store" } }
+        );
+      }
     }
 
     const session = await createSession({
