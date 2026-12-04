@@ -91,7 +91,8 @@ input, textarea, select { user-select: text !important; -webkit-user-select: tex
   border:1px solid rgba(226,232,240,.8); font-weight:950; letter-spacing:.05em;
   box-shadow:0 8px 24px rgba(148,163,184,.3),inset 0 1px 0 #fff;
 }
-.fast-login-secondary-button { padding:10px 8px; border-radius:12px; background:rgba(255,255,255,.07); border:1px solid rgba(212,175,55,.35); color:#fde68a; font-size:11px; font-weight:800; }\n.fast-login-lock-button { padding:10px 8px; border-radius:12px; background:rgba(8,47,73,.5); border:1px solid rgba(56,189,248,.38); color:#bae6fd; font-size:11px; font-weight:800; }
+.fast-login-secondary-button { padding:10px 8px; border-radius:12px; background:rgba(255,255,255,.07); border:1px solid rgba(212,175,55,.35); color:#fde68a; font-size:11px; font-weight:800; }
+.fast-login-lock-button { padding:10px 8px; border-radius:12px; background:rgba(8,47,73,.5); border:1px solid rgba(56,189,248,.38); color:#bae6fd; font-size:11px; font-weight:800; }
 .fast-login-card .text-emerald-700, .fast-login-card .text-slate-500 { color:#a1a1aa !important; }
 .fast-login-card .bg-emerald-50, .fast-login-card .bg-slate-50 { background:rgba(0,0,0,.45) !important; border-color:rgba(212,175,55,.2) !important; color:#d4d4d8 !important; }
 .fast-login-card .text-slate-900, .fast-login-card .text-slate-800, .fast-login-card .text-slate-600 { color:#e4e4e7 !important; }
