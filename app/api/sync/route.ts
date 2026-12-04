@@ -2,8 +2,24 @@ import { NextResponse } from "next/server";
 
 export const runtime = "edge";
 
+// Ubah versi & nama paket ini setiap kali Anda memperbarui kodingan di GitHub
+export const SERVER_APP_PACKAGE = {
+  version: "V.1.0.2.25.04.98",
+  packageName: "Fast Absensi Pro - Turbo Real-Time & Auto-Patch",
+  releaseNotes: "Sinkronisasi kilat sub-detik Turso+Neon+D1, hapus banner instan, & pembersih cache otomatis."
+};
+
 let memoryVaultState: any = null;
 let lastKnownVersion: number = 0;
+let lastChangeMeta: {
+  title: string;
+  updatedBy: string;
+  timestamp: number;
+} = {
+  title: "Server Real-Time Aktif",
+  updatedBy: "Server",
+  timestamp: Date.now()
+};
 
 function mergeById(existingList: any[], incomingList: any[]) {
   const map = new Map<string, any>();
@@ -23,12 +39,17 @@ function smartMergeStates(serverState: any, clientState: any, forceAdminReplace 
   if (!serverState) return clientState;
   if (!clientState) return serverState;
 
-  // JIKA ADMIN MERUBAH / MENGHAPUS APAPUN (BANNER, GAMBAR, JADWAL, DATA KARYAWAN):
-  // Timpa langsung seluruh konfigurasi & master data agar penghapusan gambar/banner langsung bersih 100%
+  // JIKA ADMIN MERUBAH / MENGHAPUS DATA (BANNER, GAMBAR, JADWAL, DATA KARYAWAN):
+  // Timpa langsung 100% agar penghapusan gambar/banner langsung hilang seketika di semua HP
   if (forceAdminReplace) {
     return {
       ...clientState,
-      // Tetap pertahankan rekaman absensi masuk terbaru jika ada yang masuk di milidetik bersamaan
+      settings: {
+        ...(clientState.settings || {}),
+        bannerImage: clientState.settings?.bannerImage ?? "",
+        customAppLogo: clientState.settings?.customAppLogo ?? "",
+        customCompanyLogo: clientState.settings?.customCompanyLogo ?? ""
+      },
       records: Array.isArray(clientState.records) ? clientState.records : (serverState.records || []),
       lateAlerts: Array.isArray(clientState.lateAlerts) ? clientState.lateAlerts : (serverState.lateAlerts || []),
       departureBoards: Array.isArray(clientState.departureBoards) ? clientState.departureBoards : (serverState.departureBoards || []),
@@ -37,7 +58,7 @@ function smartMergeStates(serverState: any, clientState: any, forceAdminReplace 
   }
 
   // JIKA KARYAWAN MENGIRIM ABSEN / FOTO / STATUS:
-  // Master data (settings, banner, jadwal, daftar karyawan) WAJIB mengikuti server (Admin) agar tidak menimpa editan Admin
+  // Master data (settings, banner, jadwal, daftar karyawan) tetap mengikuti server Admin
   return {
     employees: Array.isArray(serverState.employees) && serverState.employees.length > 0
       ? serverState.employees
@@ -57,67 +78,123 @@ function getD1Binding() {
   return g?.DB || g?.process?.env?.DB || (process.env as any)?.DB || null;
 }
 
-async function runNeonSql(query: string, params: any[] = []) {
-  const dbUrl = process.env.DATABASE_URL || process.env.NEON_DATABASE_URL;
-  if (!dbUrl) return null;
-  const parsed = new URL(dbUrl);
-  const res = await fetch(`https://${parsed.hostname}/sql`, {
+async function runTursoPipeline(statements: { sql: string; args?: any[] }[]) {
+  const rawUrl = process.env.TURSO_DATABASE_URL;
+  const authToken = process.env.TURSO_AUTH_TOKEN;
+  if (!rawUrl || !authToken) return null;
+
+  const httpUrl = rawUrl.replace(/^libsql:\/\//, "https://") + "/v2/pipeline";
+  const requests = statements.map((st) => ({
+    type: "execute",
+    stmt: {
+      sql: st.sql,
+      args: (st.args || []).map((val) =>
+        typeof val === "number"
+          ? { type: "integer", value: String(Math.floor(val)) }
+          : { type: "text", value: String(val) }
+      )
+    }
+  }));
+  requests.push({ type: "close" } as any);
+
+  const res = await fetch(httpUrl, {
     method: "POST",
     headers: {
-      "Content-Type": "application/json",
-      "Neon-Connection-String": dbUrl
+      Authorization: `Bearer ${authToken}`,
+      "Content-Type": "application/json"
     },
-    body: JSON.stringify({ query, params })
+    body: JSON.stringify({ requests })
   });
   if (!res.ok) return null;
   return await res.json();
 }
 
-async function readVaultState() {
-  // Baca langsung dari database utama agar semua edge node Cloudflare selalu 100% identik tanpa delay
-  const d1 = getD1Binding();
-  if (d1 && typeof d1.prepare === "function") {
-    try {
-      const row = await d1
-        .prepare("SELECT state_json, updated_at FROM fast_absensi_vault WHERE id = 'primary' LIMIT 1;")
-        .first();
-      if (row && row.state_json) {
-        memoryVaultState = typeof row.state_json === "string" ? JSON.parse(row.state_json) : row.state_json;
-        lastKnownVersion = Number(row.updated_at || Date.now());
-        return memoryVaultState;
-      }
-    } catch (e) {}
-  }
-
-  const dbUrl = process.env.DATABASE_URL || process.env.NEON_DATABASE_URL;
-  if (dbUrl) {
-    try {
-      const data = await runNeonSql(
-        "SELECT state_json, FLOOR(EXTRACT(EPOCH FROM updated_at) * 1000) AS ts FROM fast_absensi_vault WHERE id = 'primary' LIMIT 1;"
-      );
-      const raw = data?.rows?.[0]?.state_json;
-      if (raw) {
-        memoryVaultState = typeof raw === "string" ? JSON.parse(raw) : raw;
-        lastKnownVersion = Number(data?.rows?.[0]?.ts || Date.now());
-        return memoryVaultState;
-      }
-    } catch (e) {}
-  }
-
-  return memoryVaultState;
+async function readFromTurso() {
+  const data = await runTursoPipeline([
+    { sql: "SELECT state_json, updated_at FROM fast_absensi_vault WHERE id = 'primary' LIMIT 1;" }
+  ]);
+  const row = data?.results?.[0]?.response?.result?.rows?.[0];
+  if (!row || !row[0]?.value) throw new Error("Empty Turso");
+  const parsed = JSON.parse(row[0].value);
+  const ts = Number(row[1]?.value || Date.now());
+  return { state: parsed, version: ts, source: "turso" };
 }
 
-async function writeVaultState(stateObj: any) {
+async function readFromD1() {
+  const d1 = getD1Binding();
+  if (!d1 || typeof d1.prepare !== "function") throw new Error("No D1");
+  const row = await d1
+    .prepare("SELECT state_json, updated_at FROM fast_absensi_vault WHERE id = 'primary' LIMIT 1;")
+    .first();
+  if (!row || !row.state_json) throw new Error("Empty D1");
+  const parsed = typeof row.state_json === "string" ? JSON.parse(row.state_json) : row.state_json;
+  return { state: parsed, version: Number(row.updated_at || Date.now()), source: "d1" };
+}
+
+async function readFromNeon() {
+  const dbUrl = process.env.DATABASE_URL || process.env.NEON_DATABASE_URL;
+  if (!dbUrl) throw new Error("No Neon");
+  const parsedUrl = new URL(dbUrl);
+  const res = await fetch(`https://${parsedUrl.hostname}/sql`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Neon-Connection-String": dbUrl },
+    body: JSON.stringify({
+      query: "SELECT state_json, FLOOR(EXTRACT(EPOCH FROM updated_at) * 1000) AS ts FROM fast_absensi_vault WHERE id = 'primary' LIMIT 1;"
+    })
+  });
+  if (!res.ok) throw new Error("Neon fail");
+  const data = await res.json();
+  const raw = data?.rows?.[0]?.state_json;
+  if (!raw) throw new Error("Empty Neon");
+  const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+  return { state: parsed, version: Number(data?.rows?.[0]?.ts || Date.now()), source: "neon" };
+}
+
+async function readVaultFastest() {
+  const readers: Promise<{ state: any; version: number; source: string }>[] = [];
+  if (process.env.TURSO_DATABASE_URL && process.env.TURSO_AUTH_TOKEN) readers.push(readFromTurso());
+  if (getD1Binding()) readers.push(readFromD1());
+  if (process.env.DATABASE_URL || process.env.NEON_DATABASE_URL) readers.push(readFromNeon());
+
+  if (readers.length > 0) {
+    try {
+      const winner = await Promise.any(readers);
+      memoryVaultState = winner.state;
+      lastKnownVersion = winner.version;
+      return winner;
+    } catch (e) {}
+  }
+
+  return memoryVaultState
+    ? { state: memoryVaultState, version: lastKnownVersion, source: "memory" }
+    : null;
+}
+
+async function writeVaultAll(stateObj: any) {
   const now = Date.now();
   memoryVaultState = stateObj;
   lastKnownVersion = now;
   const serialized = JSON.stringify(stateObj);
 
-  const writes: Promise<any>[] = [];
+  const writers: Promise<any>[] = [];
+
+  if (process.env.TURSO_DATABASE_URL && process.env.TURSO_AUTH_TOKEN) {
+    writers.push(
+      runTursoPipeline([
+        {
+          sql: "CREATE TABLE IF NOT EXISTS fast_absensi_vault (id TEXT PRIMARY KEY, state_json TEXT NOT NULL, updated_at INTEGER);"
+        },
+        {
+          sql: "INSERT INTO fast_absensi_vault (id, state_json, updated_at) VALUES ('primary', ?, ?) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at;",
+          args: [serialized, now]
+        }
+      ]).catch(() => null)
+    );
+  }
 
   const d1 = getD1Binding();
   if (d1 && typeof d1.prepare === "function") {
-    writes.push(
+    writers.push(
       d1
         .prepare(
           "INSERT INTO fast_absensi_vault (id, state_json, updated_at) VALUES ('primary', ?, ?) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at;"
@@ -130,17 +207,24 @@ async function writeVaultState(stateObj: any) {
 
   const dbUrl = process.env.DATABASE_URL || process.env.NEON_DATABASE_URL;
   if (dbUrl) {
-    writes.push(
-      runNeonSql(
-        `INSERT INTO fast_absensi_vault (id, state_json, updated_at)
-         VALUES ('primary', $1::jsonb, NOW())
-         ON CONFLICT (id) DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW();`,
-        [serialized]
-      ).catch(() => null)
+    const parsedUrl = new URL(dbUrl);
+    writers.push(
+      fetch(`https://${parsedUrl.hostname}/sql`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Neon-Connection-String": dbUrl },
+        body: JSON.stringify({
+          query: `
+            INSERT INTO fast_absensi_vault (id, state_json, updated_at)
+            VALUES ('primary', $1::jsonb, NOW())
+            ON CONFLICT (id) DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW();
+          `,
+          params: [serialized]
+        })
+      }).catch(() => null)
     );
   }
 
-  await Promise.all(writes);
+  await Promise.all(writers);
 }
 
 const NO_CACHE_HEADERS = {
@@ -154,11 +238,19 @@ const NO_CACHE_HEADERS = {
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const clientVersion = Number(url.searchParams.get("v") || 0);
-  const current = await readVaultState();
+  const result = await readVaultFastest();
 
-  if (clientVersion > 0 && lastKnownVersion > 0 && clientVersion === lastKnownVersion && current) {
+  if (result && clientVersion > 0 && clientVersion === result.version) {
     return NextResponse.json(
-      { ok: true, unchanged: true, version: lastKnownVersion, serverTime: Date.now() },
+      {
+        ok: true,
+        unchanged: true,
+        version: result.version,
+        source: result.source,
+        appPackage: SERVER_APP_PACKAGE,
+        changeMeta: result.state?._changeMeta || lastChangeMeta,
+        serverTime: Date.now()
+      },
       { headers: NO_CACHE_HEADERS }
     );
   }
@@ -167,8 +259,14 @@ export async function GET(req: Request) {
     {
       ok: true,
       unchanged: false,
-      version: lastKnownVersion,
-      state: current,
+      version: result?.version || lastKnownVersion,
+      source: result?.source || "none",
+      appPackage: SERVER_APP_PACKAGE,
+      changeMeta: result?.state?._changeMeta || lastChangeMeta,
+      tursoConnected: Boolean(process.env.TURSO_DATABASE_URL && process.env.TURSO_AUTH_TOKEN),
+      d1Connected: Boolean(getD1Binding()),
+      neonConnected: Boolean(process.env.DATABASE_URL || process.env.NEON_DATABASE_URL),
+      state: result?.state || null,
       serverTime: Date.now()
     },
     { headers: NO_CACHE_HEADERS }
@@ -180,13 +278,29 @@ export async function POST(req: Request) {
     const body = await req.json();
     const incomingState = body?.state;
     const forceReplace = Boolean(body?.forceReplace);
-    const existing = await readVaultState();
-    const merged = smartMergeStates(existing, incomingState, forceReplace);
-    await writeVaultState(merged);
+    const changeTitle = String(
+      body?.changeTitle || (forceReplace ? "Pembaruan Data Server Admin" : "Data Absensi Karyawan")
+    );
+    const updatedBy = String(body?.updatedBy || (forceReplace ? "Admin" : "Karyawan"));
+
+    const existingResult = await readVaultFastest();
+    const merged = smartMergeStates(existingResult?.state || null, incomingState, forceReplace);
+
+    lastChangeMeta = {
+      title: changeTitle,
+      updatedBy,
+      timestamp: Date.now()
+    };
+    merged._changeMeta = lastChangeMeta;
+
+    await writeVaultAll(merged);
+
     return NextResponse.json(
       {
         ok: true,
         version: lastKnownVersion,
+        appPackage: SERVER_APP_PACKAGE,
+        changeMeta: lastChangeMeta,
         state: merged,
         serverTime: Date.now()
       },
