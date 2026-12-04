@@ -16,7 +16,6 @@ const ROLE_HASH_ENV: Record<"ADMIN" | "MANAGER", string> = {
   MANAGER: "FAST_ABSENSI_MANAGER_PIN_HASH",
 };
 
-// PIN Admin Utama yang ditetapkan
 const DIRECT_ADMIN_PIN = "252325";
 
 function readRolePinHash(role: "ADMIN" | "MANAGER"): string | undefined {
@@ -58,7 +57,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Cek langsung jika role ADMIN memasukkan PIN 252325
     const isDirectAdminMatch = role === "ADMIN" && pin === DIRECT_ADMIN_PIN;
 
     if (!isDirectAdminMatch) {
@@ -96,9 +94,13 @@ export async function POST(request: NextRequest) {
     response.headers.set("Cache-Control", "no-store");
     setSessionCookie(response, session.token);
     return response;
-  } catch {
+  } catch (err: unknown) {
+    const detail = err instanceof Error ? err.message : String(err);
     return NextResponse.json(
-      { ok: false, error: "Login gagal diproses oleh server." },
+      {
+        ok: false,
+        error: `Login gagal diproses oleh server (${detail}).`,
+      },
       { status: 500, headers: { "Cache-Control": "no-store" } }
     );
   }
