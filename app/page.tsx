@@ -6629,7 +6629,7 @@ export default function AbsensiMultiServerPage() {
             Buka Server {serverMode}
           </button>
 
-          <div className="grid grid-cols-1 gap-1.5 pt-2 border-t border-amber-400/20">
+          <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-amber-400/20">
             <button
               type="button"
               onClick={() => {
@@ -6639,6 +6639,9 @@ export default function AbsensiMultiServerPage() {
               className="fast-login-secondary-button"
             >
               {isManagerServer ? "Ke Server Admin" : "Ke Server Manager"}
+            </button>
+            <button type="button" onClick={lockDeviceToKaryawan} className="fast-login-lock-button">
+              Kunci HP Karyawan
             </button>
           </div>
         </form>
