@@ -157,7 +157,7 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
-const APP_LOGO_SRC = "/fast-absensi-pro-mfr.png";
+const APP_LOGO_SRC = "/fast-absensi-pro-mfr-512.png";
 
 const MURINDA_SVG_MARKUP = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 84" width="360" height="84"><rect width="360" height="84" rx="10" fill="#061B44"/><text x="14" y="57" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-size="48" fill="#FFFFFF" letter-spacing="1.5">MURINDA</text><path d="M236 55 L344 16 L292 58 L352 49 L252 74 Z" fill="#DC2626"/><path d="M224 61 L332 24 L282 62 Z" fill="#991B1B"/></svg>`;
 
@@ -6545,33 +6545,13 @@ export default function AbsensiMultiServerPage() {
           onSubmit={verifyPrivilegedLogin}
           className="max-w-sm w-full bg-white rounded-2xl p-5 shadow space-y-3.5 border border-slate-200"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={APP_LOGO_SRC}
-                alt="Logo Absensi"
-                onError={(e) => {
-                  e.currentTarget.style.display = "none";
-                }}
-                className="w-8 h-8 rounded-lg object-contain border border-slate-200 bg-slate-50"
-              />
-              <span className="text-xs font-extrabold uppercase text-slate-900">
-                {isManagerServer ? "Server Manager" : "Server Administrator"}
-              </span>
-            </div>
-            <span
-              className={`px-2 py-0.5 rounded text-[9px] font-extrabold ${
-                isManagerServer
-                  ? "bg-amber-100 text-amber-800"
-                  : "bg-indigo-100 text-indigo-800"
-              }`}
-            >
-              {serverMode}
-            </span>
+          <div className="fast-login-tabs">
+            <button type="button" onClick={() => { window.location.href = "/?server=karyawan"; }}>♙ KARYAWAN</button>
+            <button type="button" className="active">♛ ADMIN 4K</button>
           </div>
-
-          <div className="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg">
+          <div className="fast-login-section-tag">♛ EXCLUSIVE 24K GOLD LUXURY</div>
+          <h2 className="fast-login-heading">Gerbang Utama Admin</h2>
+\n          <div className="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg">
             {indonesiaClockWIB}
           </div>
 
@@ -6637,32 +6617,13 @@ export default function AbsensiMultiServerPage() {
           onSubmit={handleStaffMemberLogin}
           className="max-w-sm w-full bg-white rounded-2xl p-5 shadow space-y-3.5 border border-slate-200"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={APP_LOGO_SRC}
-                alt="Logo Absensi"
-                onError={(e) => {
-                  e.currentTarget.style.display = "none";
-                }}
-                className="w-8 h-8 rounded-lg object-contain border border-slate-200 bg-slate-50"
-              />
-              <div>
-                <h1 className="text-xs font-extrabold uppercase text-slate-900">
-                  Login Anggota Karyawan
-                </h1>
-                <p className="text-[10px] text-slate-500">
-                  Server Khusus Karyawan • Terpisah Per Akun
-                </p>
-              </div>
-            </div>
-            <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-800 text-[9px] font-extrabold">
-              KARYAWAN
-            </span>
+          <div className="fast-login-tabs">
+            <button type="button" className="active">♙ KARYAWAN</button>
+            <button type="button" onClick={() => { window.location.href = "/?server=admin"; }}>♛ ADMIN 4K</button>
           </div>
-
-          <div className="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg">
+          <div className="fast-login-section-tag">◇ SILVER PLATINUM 4K</div>
+          <h2 className="fast-login-heading">Portal Masuk Karyawan</h2>
+\n          <div className="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg">
             {indonesiaClockWIB}
           </div>
 

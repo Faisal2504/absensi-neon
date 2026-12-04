@@ -117,3 +117,120 @@
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+
+
+/* Reference-matched premium login layouts */
+.fast-login-screen {
+  gap: 18px;
+  padding-top: max(28px, env(safe-area-inset-top));
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+  background-image:
+    radial-gradient(2px 2px at 12% 22%,rgba(255,255,255,.45) 45%,transparent 70%),
+    radial-gradient(1px 1px at 76% 18%,rgba(255,221,120,.55) 45%,transparent 70%),
+    radial-gradient(1.5px 1.5px at 88% 68%,rgba(255,255,255,.35) 45%,transparent 70%);
+  background-size: 190px 180px,240px 220px,280px 260px;
+}
+.fast-login-brand {
+  width: min(100%, 620px);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  text-align:center;
+  gap:7px;
+  margin-bottom:2px;
+}
+.fast-login-brand img {
+  width:116px;height:116px;object-fit:contain;
+  border-radius:26px;
+  filter:drop-shadow(0 8px 16px rgba(0,0,0,.42));
+}
+.fast-login-brand h1 {
+  margin:0;
+  color:#ffe58a;
+  font-size:clamp(24px,5vw,34px);
+  line-height:1.1;
+  font-weight:950;
+  letter-spacing:-.04em;
+  text-shadow:0 2px 12px rgba(255,190,50,.24);
+}
+.fast-login-brand p {
+  margin:0;color:#f5dca0;font-size:11px;letter-spacing:.22em;font-weight:800;
+}
+.fast-login-screen form {
+  width:min(100%, 640px);
+  max-width:640px;
+  border-radius:30px !important;
+  padding:clamp(20px,4vw,34px) !important;
+  display:flex;flex-direction:column;gap:16px !important;
+}
+.fast-login-admin form {
+  color:#ffe18a;
+  background:linear-gradient(145deg,#17100b 0%,#080808 62%,#211407 100%) !important;
+  border:1.5px solid #c49a31 !important;
+  box-shadow:0 0 0 1px rgba(255,224,130,.14),0 18px 55px rgba(0,0,0,.58),inset 0 1px 0 rgba(255,239,180,.16) !important;
+}
+.fast-login-employee form {
+  color:#e8edf8;
+  background:linear-gradient(145deg,#171b29 0%,#090d18 60%,#252a39 100%) !important;
+  border:1.5px solid #aeb8ca !important;
+  box-shadow:0 0 0 1px rgba(255,255,255,.16),0 18px 55px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.2) !important;
+}
+.fast-login-tabs {
+  display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:7px;
+  border-radius:20px;background:#050608;border:1px solid rgba(255,255,255,.16);
+}
+.fast-login-tabs button {
+  min-height:54px;border-radius:15px;padding:10px 8px;
+  color:#aeb4c2;font-size:clamp(11px,2.8vw,15px);font-weight:900;
+  letter-spacing:.03em;background:transparent;
+}
+.fast-login-admin .fast-login-tabs button.active {
+  color:#1b1204;background:linear-gradient(110deg,#fff18a,#f6c84e 52%,#b96b08);
+  box-shadow:0 5px 18px rgba(236,174,39,.28);
+}
+.fast-login-employee .fast-login-tabs button.active {
+  color:#111827;background:linear-gradient(110deg,#fff,#e5eaf2 52%,#aeb9ca);
+  box-shadow:0 5px 18px rgba(220,230,245,.22);
+}
+.fast-login-section-tag {
+  align-self:flex-start;border-radius:999px;padding:6px 13px;
+  font-size:11px;font-weight:950;letter-spacing:.06em;
+}
+.fast-login-admin .fast-login-section-tag {color:#ffe18a;background:rgba(214,164,42,.16);border:1px solid #9d792a}
+.fast-login-employee .fast-login-section-tag {color:#edf2fb;background:rgba(203,213,225,.12);border:1px solid #778398}
+.fast-login-heading {font-size:clamp(19px,4vw,25px);font-weight:950;line-height:1.2;margin:-9px 0 2px}
+.fast-login-admin .fast-login-heading {color:#ffe18a}
+.fast-login-employee .fast-login-heading {color:#edf2fb}
+.fast-login-admin form label,.fast-login-admin form p {color:#f6d977 !important}
+.fast-login-employee form label,.fast-login-employee form p {color:#cbd5e1 !important}
+.fast-login-admin form input {
+  min-height:56px;border-radius:16px!important;background:#08090d!important;color:#fff!important;
+  border:1px solid #8d702c!important;font-size:15px!important;padding:14px 16px!important;
+}
+.fast-login-employee form input {
+  min-height:56px;border-radius:16px!important;background:#050918!important;color:#fff!important;
+  border:1px solid #64748b!important;font-size:15px!important;padding:14px 16px!important;
+}
+.fast-login-admin form button[type="submit"] {
+  min-height:58px;border-radius:18px!important;color:#211606!important;
+  background:linear-gradient(105deg,#fff08a,#e6b83c 55%,#b96705)!important;
+  font-size:14px!important;font-weight:950!important;letter-spacing:.04em;
+}
+.fast-login-employee form button[type="submit"] {
+  min-height:58px;border-radius:18px!important;color:#101827!important;
+  background:linear-gradient(105deg,#fff,#dce3ed 55%,#9eabbf)!important;
+  font-size:14px!important;font-weight:950!important;letter-spacing:.04em;
+}
+.fast-login-admin form .text-slate-900,.fast-login-admin form .text-slate-800,
+.fast-login-admin form .text-slate-700,.fast-login-admin form .text-slate-600,
+.fast-login-admin form .text-slate-500 {color:#f8e5ad!important}
+.fast-login-employee form .text-slate-900,.fast-login-employee form .text-slate-800,
+.fast-login-employee form .text-slate-700,.fast-login-employee form .text-slate-600,
+.fast-login-employee form .text-slate-500 {color:#e2e8f0!important}
+.fast-login-admin form .bg-emerald-50,.fast-login-employee form .bg-emerald-50 {
+  background:rgba(16,185,129,.12)!important;color:#a7f3d0!important;border-color:rgba(16,185,129,.35)!important
+}
+@media(max-width:480px) {
+  .fast-login-brand img{width:104px;height:104px}
+  .fast-login-screen form{border-radius:26px!important}
+}
