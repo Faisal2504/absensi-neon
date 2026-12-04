@@ -2,9 +2,8 @@ import { NextResponse } from "next/server";
 
 export const runtime = "edge";
 
-// Ubah versi & nama paket ini setiap kali Anda memperbarui kodingan di GitHub
 const SERVER_APP_PACKAGE = {
-  version: "V.1.0.2.25.04.98",
+  version: "V.1.0.2.0",
   packageName: "Fast Absensi Pro - Turbo Real-Time & Auto-Patch",
   releaseNotes: "Sinkronisasi kilat sub-detik Turso+Neon+D1, hapus banner instan, & pembersih cache otomatis."
 };
@@ -39,8 +38,6 @@ function smartMergeStates(serverState: any, clientState: any, forceAdminReplace 
   if (!serverState) return clientState;
   if (!clientState) return serverState;
 
-  // JIKA ADMIN MERUBAH / MENGHAPUS DATA (BANNER, GAMBAR, JADWAL, DATA KARYAWAN):
-  // Timpa langsung 100% agar penghapusan gambar/banner langsung hilang seketika di semua HP
   if (forceAdminReplace) {
     return {
       ...clientState,
@@ -57,8 +54,6 @@ function smartMergeStates(serverState: any, clientState: any, forceAdminReplace 
     };
   }
 
-  // JIKA KARYAWAN MENGIRIM ABSEN / FOTO / STATUS:
-  // Master data (settings, banner, jadwal, daftar karyawan) tetap mengikuti server Admin
   return {
     employees: Array.isArray(serverState.employees) && serverState.employees.length > 0
       ? serverState.employees
