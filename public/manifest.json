@@ -1,24 +1,24 @@
 {
   "id": "/",
-  "name": "Absensi Neon",
-  "short_name": "Absensi",
+  "name": "Fast Absensi Pro MFR",
+  "short_name": "Fast Absensi",
   "version": "1.0.1.25.04.97",
-  "description": "Aplikasi Absensi Karyawan",
+  "description": "Aplikasi Absensi Karyawan Fast Absensi Pro MFR",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#ffffff",
-  "theme_color": "#1d4ed8",
+  "background_color": "#210b35",
+  "theme_color": "#4c1d75",
   "icons": [
     {
-      "src": "/icon-192x192.png",
+      "src": "/fast-absensi-pro-mfr-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icon-512x512.png",
+      "src": "/fast-absensi-pro-mfr-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
