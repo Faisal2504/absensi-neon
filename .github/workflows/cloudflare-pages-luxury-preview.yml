@@ -1,0 +1,70 @@
+name: Deploy FAST ABSENSI luxury preview
+
+on:
+  push:
+    branches:
+      - feature/reference-luxury-dashboard-ui
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-pages-luxury-preview
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.12.0
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify PWA files
+        run: npm run verify:pwa
+
+      - name: TypeScript check
+        run: npx tsc --noEmit
+
+      - name: Build Cloudflare Pages output
+        run: npm run pages:build
+
+      - name: Verify Cloudflare output
+        run: |
+          test -f .vercel/output/static/manifest.json
+          test -f .vercel/output/static/sw.js
+          test -f .vercel/output/static/fast-absensi-pro-mfr-192.png
+          test -f .vercel/output/static/fast-absensi-pro-mfr-512.png
+
+      - name: Check deployment credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Preview deployment requires CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID GitHub Actions secrets."
+            exit 1
+          fi
+
+      - name: Deploy isolated feature preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx --yes wrangler@latest pages deploy .vercel/output/static \
+            --no-bundle \
+            --project-name=absensi-neon \
+            --branch=preview-reference-luxury \
+            --commit-hash="$GITHUB_SHA" \
+            --commit-message="Luxury login preview $GITHUB_SHA"
+
+      - name: Print preview address
+        run: echo "Preview URL: https://preview-reference-luxury.absensi-neon.pages.dev"
