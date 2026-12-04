@@ -3,7 +3,8 @@ name: Encrypted Turso production backup
 on:
   workflow_dispatch:
   schedule:
-    - cron: '0 19 * * *' # Setiap hari pukul 02.00 WIB
+    - cron: '0 19 * * *' # Backup harian pukul 02.00 WIB
+    - cron: '30 19 1 * *' # Backup bulanan tanggal 1 pukul 02.30 WIB
 
 permissions:
   contents: read
@@ -57,4 +58,4 @@ jobs:
           name: turso-absensi-encrypted-backup-${{ github.run_id }}
           path: backup/*.sql.enc
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ github.event.schedule == '30 19 1 * *' && 90 || 30 }}
