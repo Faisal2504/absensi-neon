@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 export const runtime = "edge";
 
 let memoryVaultState: any = null;
-let lastKnownVersion: number = Date.now();
+let lastKnownVersion: number = 0;
 
 function mergeById(existingList: any[], incomingList: any[]) {
   const map = new Map<string, any>();
@@ -22,19 +22,32 @@ function mergeById(existingList: any[], incomingList: any[]) {
 function smartMergeStates(serverState: any, clientState: any, forceAdminReplace = false) {
   if (!serverState) return clientState;
   if (!clientState) return serverState;
-  if (forceAdminReplace) return clientState;
 
+  // JIKA ADMIN MERUBAH / MENGHAPUS APAPUN (BANNER, GAMBAR, JADWAL, DATA KARYAWAN):
+  // Timpa langsung seluruh konfigurasi & master data agar penghapusan gambar/banner langsung bersih 100%
+  if (forceAdminReplace) {
+    return {
+      ...clientState,
+      // Tetap pertahankan rekaman absensi masuk terbaru jika ada yang masuk di milidetik bersamaan
+      records: Array.isArray(clientState.records) ? clientState.records : (serverState.records || []),
+      lateAlerts: Array.isArray(clientState.lateAlerts) ? clientState.lateAlerts : (serverState.lateAlerts || []),
+      departureBoards: Array.isArray(clientState.departureBoards) ? clientState.departureBoards : (serverState.departureBoards || []),
+      bugLogs: Array.isArray(clientState.bugLogs) ? clientState.bugLogs : (serverState.bugLogs || [])
+    };
+  }
+
+  // JIKA KARYAWAN MENGIRIM ABSEN / FOTO / STATUS:
+  // Master data (settings, banner, jadwal, daftar karyawan) WAJIB mengikuti server (Admin) agar tidak menimpa editan Admin
   return {
-    employees: Array.isArray(clientState.employees) && clientState.employees.length > 0
-      ? clientState.employees
-      : (serverState.employees || []),
-    settings: {
-      ...(serverState.settings || {}),
-      ...(clientState.settings || {})
-    },
+    employees: Array.isArray(serverState.employees) && serverState.employees.length > 0
+      ? serverState.employees
+      : (clientState.employees || []),
+    settings: serverState.settings ? { ...serverState.settings } : (clientState.settings || {}),
     records: mergeById(serverState.records, clientState.records),
     lateAlerts: mergeById(serverState.lateAlerts, clientState.lateAlerts),
-    departureBoards: mergeById(serverState.departureBoards, clientState.departureBoards),
+    departureBoards: Array.isArray(serverState.departureBoards) && serverState.departureBoards.length > 0
+      ? serverState.departureBoards
+      : (clientState.departureBoards || []),
     bugLogs: mergeById(serverState.bugLogs, clientState.bugLogs)
   };
 }
@@ -61,10 +74,7 @@ async function runNeonSql(query: string, params: any[] = []) {
 }
 
 async function readVaultState() {
-  if (memoryVaultState && Date.now() - lastKnownVersion < 800) {
-    return memoryVaultState;
-  }
-
+  // Baca langsung dari database utama agar semua edge node Cloudflare selalu 100% identik tanpa delay
   const d1 = getD1Binding();
   if (d1 && typeof d1.prepare === "function") {
     try {
@@ -73,7 +83,7 @@ async function readVaultState() {
         .first();
       if (row && row.state_json) {
         memoryVaultState = typeof row.state_json === "string" ? JSON.parse(row.state_json) : row.state_json;
-        if (row.updated_at) lastKnownVersion = Number(row.updated_at);
+        lastKnownVersion = Number(row.updated_at || Date.now());
         return memoryVaultState;
       }
     } catch (e) {}
@@ -83,12 +93,12 @@ async function readVaultState() {
   if (dbUrl) {
     try {
       const data = await runNeonSql(
-        "SELECT state_json, EXTRACT(EPOCH FROM updated_at) * 1000 AS ts FROM fast_absensi_vault WHERE id = 'primary' LIMIT 1;"
+        "SELECT state_json, FLOOR(EXTRACT(EPOCH FROM updated_at) * 1000) AS ts FROM fast_absensi_vault WHERE id = 'primary' LIMIT 1;"
       );
       const raw = data?.rows?.[0]?.state_json;
       if (raw) {
         memoryVaultState = typeof raw === "string" ? JSON.parse(raw) : raw;
-        if (data?.rows?.[0]?.ts) lastKnownVersion = Math.floor(Number(data.rows[0].ts));
+        lastKnownVersion = Number(data?.rows?.[0]?.ts || Date.now());
         return memoryVaultState;
       }
     } catch (e) {}
@@ -122,17 +132,11 @@ async function writeVaultState(stateObj: any) {
   if (dbUrl) {
     writes.push(
       runNeonSql(
-        `CREATE TABLE IF NOT EXISTS fast_absensi_vault (id TEXT PRIMARY KEY, state_json JSONB NOT NULL, updated_at TIMESTAMPTZ DEFAULT NOW());`
-      )
-        .then(() =>
-          runNeonSql(
-            `INSERT INTO fast_absensi_vault (id, state_json, updated_at)
-             VALUES ('primary', $1::jsonb, NOW())
-             ON CONFLICT (id) DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW();`,
-            [serialized]
-          )
-        )
-        .catch(() => null)
+        `INSERT INTO fast_absensi_vault (id, state_json, updated_at)
+         VALUES ('primary', $1::jsonb, NOW())
+         ON CONFLICT (id) DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW();`,
+        [serialized]
+      ).catch(() => null)
     );
   }
 
@@ -152,8 +156,7 @@ export async function GET(req: Request) {
   const clientVersion = Number(url.searchParams.get("v") || 0);
   const current = await readVaultState();
 
-  // Jika tidak ada perubahan baru sejak pengecekan terakhir karyawan, balas super ringan (hemat kuota & instan)
-  if (clientVersion > 0 && clientVersion === lastKnownVersion && current) {
+  if (clientVersion > 0 && lastKnownVersion > 0 && clientVersion === lastKnownVersion && current) {
     return NextResponse.json(
       { ok: true, unchanged: true, version: lastKnownVersion, serverTime: Date.now() },
       { headers: NO_CACHE_HEADERS }
@@ -165,8 +168,6 @@ export async function GET(req: Request) {
       ok: true,
       unchanged: false,
       version: lastKnownVersion,
-      d1Connected: Boolean(getD1Binding()),
-      neonConnected: Boolean(process.env.DATABASE_URL || process.env.NEON_DATABASE_URL),
       state: current,
       serverTime: Date.now()
     },
@@ -186,8 +187,6 @@ export async function POST(req: Request) {
       {
         ok: true,
         version: lastKnownVersion,
-        d1Connected: Boolean(getD1Binding()),
-        neonConnected: Boolean(process.env.DATABASE_URL || process.env.NEON_DATABASE_URL),
         state: merged,
         serverTime: Date.now()
       },
