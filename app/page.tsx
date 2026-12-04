@@ -6540,7 +6540,7 @@ export default function AbsensiMultiServerPage() {
 
   if (!isKaryawanMode && !isPrivilegedAuthed) {
     return (
-      <div className="min-h-screen bg-[#ECEFF4] flex items-center justify-center p-4">
+      <div className="fast-login-screen fast-login-admin min-h-screen flex items-center justify-center p-4">
         <form
           onSubmit={verifyPrivilegedLogin}
           className="max-w-sm w-full bg-white rounded-2xl p-5 shadow space-y-3.5 border border-slate-200"
@@ -6632,7 +6632,7 @@ export default function AbsensiMultiServerPage() {
 
   if (isKaryawanMode && !isStaffLoggedIn) {
     return (
-      <div className="min-h-screen bg-[#ECEFF4] flex items-center justify-center p-4">
+      <div className="fast-login-screen fast-login-employee min-h-screen flex items-center justify-center p-4">
         <form
           onSubmit={handleStaffMemberLogin}
           className="max-w-sm w-full bg-white rounded-2xl p-5 shadow space-y-3.5 border border-slate-200"
@@ -6761,7 +6761,7 @@ export default function AbsensiMultiServerPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#ECEFF4] text-slate-800 pb-20">
+    <div className={`fast-dashboard-screen ${isKaryawanMode ? "fast-dashboard-employee" : "fast-dashboard-admin"} min-h-screen text-slate-800 pb-20`}>
       <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-4 space-y-3.5">
         {toast && (
           <div
