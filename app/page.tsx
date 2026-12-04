@@ -712,7 +712,15 @@ export default function FastAbsensiProApp() {
     };
 
     // GPS
-    let _currentGps = {
+    let _currentGps: {
+      lat: number;
+      lng: number;
+      accuracy: number;
+      distanceMeters: number;
+      withinRadius: boolean;
+      address: string;
+      updatedAt: number;
+    } = {
       lat: LOCKED_CENTER_GPS.lat,
       lng: LOCKED_CENTER_GPS.lng,
       accuracy: 8,
@@ -721,6 +729,7 @@ export default function FastAbsensiProApp() {
       address: "Dormitory Batang, Jawa Tengah, Indonesia",
       updatedAt: Date.now()
     };
+
 
     function calculateHaversineMeters(lat1: number, lon1: number, lat2: number, lon2: number) {
       const R = 6371000;
