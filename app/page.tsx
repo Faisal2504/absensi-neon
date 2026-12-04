@@ -6581,15 +6581,6 @@ export default function AbsensiMultiServerPage() {
           </div>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={APP_LOGO_SRC}
-                alt="Logo Absensi"
-                onError={(e) => {
-                  e.currentTarget.style.display = "none";
-                }}
-                className="w-8 h-8 rounded-lg object-contain border border-slate-200 bg-slate-50"
-              />
               <span className="text-xs font-extrabold uppercase text-slate-900">
                 {isManagerServer ? "Server Manager" : "Server Administrator"}
               </span>
