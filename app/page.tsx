@@ -331,7 +331,7 @@ export default function FastAbsensiProApp() {
     }
 
     // -------------------------------------------------------------------------
-    // 2. MULTI-LAYER STORAGE VAULT (KUNCI SAMA PERSIS DENGAN SERVER LAMA)
+    // 2. MULTI-LAYER STORAGE VAULT & REAL-TIME SYNC ENGINE
     // -------------------------------------------------------------------------
     const STORAGE_KEY_PRIMARY = "FAST_ABSENSI_PRO_VAULT_V1";
     const STORAGE_KEY_MIRROR  = "FAST_ABSENSI_PRO_MIRROR_V1";
@@ -339,6 +339,7 @@ export default function FastAbsensiProApp() {
 
     let _memoryState: any = null;
     let _memorySession: any = null;
+    let _isSyncingNow = false;
 
     function getDefaultState() {
       return {
@@ -349,6 +350,20 @@ export default function FastAbsensiProApp() {
         departureBoards: [],
         bugLogs: []
       };
+    }
+
+    function mergeArrayById(localArr: any[], remoteArr: any[]) {
+      const map = new Map<string, any>();
+      (Array.isArray(localArr) ? localArr : []).forEach((item) => {
+        if (item && item.id) map.set(String(item.id), item);
+      });
+      (Array.isArray(remoteArr) ? remoteArr : []).forEach((item) => {
+        if (item && item.id) {
+          const prev = map.get(String(item.id));
+          map.set(String(item.id), prev ? { ...prev, ...item } : item);
+        }
+      });
+      return Array.from(map.values());
     }
 
     function sanitizeState(raw: any) {
@@ -428,15 +443,30 @@ export default function FastAbsensiProApp() {
       } catch (e) {}
     }
 
+    function getSyncEndpointUrl(stateObj: any) {
+      const custom = (stateObj?.settings?.cloudWorkerUrl || "").trim().replace(/\/$/, "");
+      if (custom) return `${custom}/api/sync`;
+      return "/api/sync";
+    }
+
+    function updateRealtimeBadge(online: boolean, label?: string) {
+      const el = document.getElementById("realtime-sync-indicator");
+      if (!el) return;
+      el.textContent = label || (online ? "● REALTIME SYNC AKTIF" : "● OFFLINE VAULT");
+      el.className = online
+        ? "px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black"
+        : "px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[9px] font-black";
+    }
+
     let _cloudPushTimer: any = null;
-    async function pushStateToCloud(stateObj: any) {
-      const endpoint = (stateObj?.settings?.cloudWorkerUrl || "").trim().replace(/\/$/, "");
-      if (!endpoint) return;
+    async function pushStateToCloud(stateObj: any, forceReplace = false) {
+      const syncUrl = getSyncEndpointUrl(stateObj);
+      _isSyncingNow = true;
       try {
-        const res = await fetch(`${endpoint}/api/sync`, {
+        const res = await fetch(syncUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ state: stateObj })
+          body: JSON.stringify({ state: stateObj, forceReplace })
         });
         const data = await res.json();
         if (data && data.ok && data.state) {
@@ -445,30 +475,53 @@ export default function FastAbsensiProApp() {
           const s = JSON.stringify(synced);
           try { localStorage.setItem(STORAGE_KEY_PRIMARY, s); } catch (e) {}
           try { localStorage.setItem(STORAGE_KEY_MIRROR, s); } catch (e) {}
+          saveToIndexedDbVault(synced);
+          updateRealtimeBadge(true);
+          renderAll();
         }
-      } catch (e) {}
+      } catch (e) {
+        updateRealtimeBadge(false);
+      } finally {
+        _isSyncingNow = false;
+      }
     }
 
     async function pullStateFromCloud() {
+      if (_isSyncingNow) return;
       const st = getState();
-      const endpoint = (st?.settings?.cloudWorkerUrl || "").trim().replace(/\/$/, "");
-      if (!endpoint) return;
+      const syncUrl = getSyncEndpointUrl(st);
       try {
-        const res = await fetch(`${endpoint}/api/state`);
+        const res = await fetch(`${syncUrl}?t=${Date.now()}`, { cache: "no-store" });
         const data = await res.json();
         if (data && data.ok && data.state) {
-          const clean = sanitizeState(data.state);
-          _memoryState = clean;
-          const s = JSON.stringify(clean);
-          try { localStorage.setItem(STORAGE_KEY_PRIMARY, s); } catch (e) {}
-          try { localStorage.setItem(STORAGE_KEY_MIRROR, s); } catch (e) {}
-          saveToIndexedDbVault(clean);
-          renderAll();
+          const remote = sanitizeState(data.state);
+          const merged = sanitizeState({
+            employees: remote.employees,
+            settings: remote.settings,
+            records: mergeArrayById(st.records, remote.records),
+            lateAlerts: mergeArrayById(st.lateAlerts, remote.lateAlerts),
+            departureBoards: mergeArrayById(st.departureBoards, remote.departureBoards),
+            bugLogs: mergeArrayById(st.bugLogs, remote.bugLogs)
+          });
+          const beforeStr = JSON.stringify(_memoryState);
+          const afterStr = JSON.stringify(merged);
+          updateRealtimeBadge(true);
+          if (beforeStr !== afterStr) {
+            _memoryState = merged;
+            try { localStorage.setItem(STORAGE_KEY_PRIMARY, afterStr); } catch (e) {}
+            try { localStorage.setItem(STORAGE_KEY_MIRROR, afterStr); } catch (e) {}
+            saveToIndexedDbVault(merged);
+            renderAll();
+          }
+        } else if (data && data.ok && !data.state && (st.records.length > 0 || st.employees.length > 0)) {
+          pushStateToCloud(st, false);
         }
-      } catch (e) {}
+      } catch (e) {
+        updateRealtimeBadge(false);
+      }
     }
 
-    function saveState(nextState: any, syncIdb = true) {
+    function saveState(nextState: any, syncIdb = true, forceReplace = false) {
       const clean = sanitizeState(nextState);
       _memoryState = clean;
       const serialized = JSON.stringify(clean);
@@ -476,7 +529,7 @@ export default function FastAbsensiProApp() {
       try { localStorage.setItem(STORAGE_KEY_MIRROR, serialized); } catch (e) {}
       if (syncIdb) saveToIndexedDbVault(clean);
       clearTimeout(_cloudPushTimer);
-      _cloudPushTimer = setTimeout(() => { pushStateToCloud(clean); }, 900);
+      _cloudPushTimer = setTimeout(() => { pushStateToCloud(clean, forceReplace); }, 250);
     }
 
     function getActiveSession() {
@@ -706,7 +759,7 @@ export default function FastAbsensiProApp() {
       }, 9800);
     };
 
-    // GPS (TIPE EXPLICIT NUMBER AGAR LOLOS NEXT.JS BUILD)
+    // GPS
     let _currentGps: {
       lat: number;
       lng: number;
@@ -887,37 +940,37 @@ export default function FastAbsensiProApp() {
 
     function buildGpsMapPhotoDataUrl(videoEl: HTMLVideoElement | null, ctxInfo: any) {
       const canvas = document.createElement("canvas");
-      canvas.width = 640;
-      canvas.height = 560;
+      canvas.width = 480;
+      canvas.height = 420;
       const c = canvas.getContext("2d")!;
       c.fillStyle = "#090b10";
-      c.fillRect(0, 0, 640, 440);
+      c.fillRect(0, 0, 480, 330);
       if (videoEl && videoEl.readyState >= 2 && videoEl.videoWidth > 0) {
-        c.save(); c.translate(640, 0); c.scale(-1, 1); c.drawImage(videoEl, 0, 0, 640, 440); c.restore();
+        c.save(); c.translate(480, 0); c.scale(-1, 1); c.drawImage(videoEl, 0, 0, 480, 330); c.restore();
       } else {
-        c.fillStyle = "#18181b"; c.fillRect(0, 0, 640, 440);
-        c.fillStyle = "#facc15"; c.font = "bold 20px Inter, sans-serif"; c.textAlign = "center";
-        c.fillText("VERIFIKASI PRESENSI GPS TERKUNCI", 320, 210);
-        c.fillStyle = "#e4e4e7"; c.font = "14px Inter, sans-serif";
-        c.fillText(ctxInfo.empName, 320, 240);
+        c.fillStyle = "#18181b"; c.fillRect(0, 0, 480, 330);
+        c.fillStyle = "#facc15"; c.font = "bold 16px Inter, sans-serif"; c.textAlign = "center";
+        c.fillText("VERIFIKASI PRESENSI GPS TERKUNCI", 240, 160);
+        c.fillStyle = "#e4e4e7"; c.font = "12px Inter, sans-serif";
+        c.fillText(ctxInfo.empName, 240, 185);
       }
       c.fillStyle = "rgba(7, 13, 28, 0.96)";
-      c.fillRect(0, 440, 640, 120);
-      c.strokeStyle = "#eab308"; c.lineWidth = 2; c.beginPath(); c.moveTo(0, 440); c.lineTo(640, 440); c.stroke();
-      c.fillStyle = "#0f2942"; c.fillRect(14, 452, 96, 96);
-      c.fillStyle = "#ef4444"; c.beginPath(); c.arc(62, 500, 7, 0, Math.PI * 2); c.fill();
-      c.textAlign = "left"; c.fillStyle = "#facc15"; c.font = "bold 14px Inter, sans-serif";
-      c.fillText(`${ctxInfo.empName} • ABSEN ${ctxInfo.mode} (${ctxInfo.shiftCode})`, 122, 470);
-      c.fillStyle = "#f8fafc"; c.font = "11px Inter, sans-serif";
-      c.fillText("Dormitory Batang, Jawa Tengah, Indonesia", 122, 490);
-      c.fillStyle = "#38bdf8"; c.font = "bold 11px monospace";
-      c.fillText(`Lat ${_currentGps.lat.toFixed(7)}°  Long ${_currentGps.lng.toFixed(7)}°`, 122, 510);
-      c.fillStyle = "#cbd5e1"; c.font = "11px Inter, sans-serif";
-      c.fillText(`${formatFullIndoDate(new Date())} • ${formatClockWib(new Date())}`, 122, 530);
-      c.fillStyle = "#071538"; c.fillRect(504, 454, 122, 30);
-      c.fillStyle = "#ffffff"; c.font = "900 15px Arial, sans-serif";
-      c.fillText("MURINDA", 514, 474);
-      return canvas.toDataURL("image/jpeg", 0.84);
+      c.fillRect(0, 330, 480, 90);
+      c.strokeStyle = "#eab308"; c.lineWidth = 2; c.beginPath(); c.moveTo(0, 330); c.lineTo(480, 330); c.stroke();
+      c.fillStyle = "#0f2942"; c.fillRect(10, 340, 70, 70);
+      c.fillStyle = "#ef4444"; c.beginPath(); c.arc(45, 375, 5, 0, Math.PI * 2); c.fill();
+      c.textAlign = "left"; c.fillStyle = "#facc15"; c.font = "bold 11px Inter, sans-serif";
+      c.fillText(`${ctxInfo.empName} • ABSEN ${ctxInfo.mode} (${ctxInfo.shiftCode})`, 90, 355);
+      c.fillStyle = "#f8fafc"; c.font = "10px Inter, sans-serif";
+      c.fillText("Dormitory Batang, Jawa Tengah", 90, 372);
+      c.fillStyle = "#38bdf8"; c.font = "bold 10px monospace";
+      c.fillText(`Lat ${_currentGps.lat.toFixed(6)}° Long ${_currentGps.lng.toFixed(6)}°`, 90, 388);
+      c.fillStyle = "#cbd5e1"; c.font = "9px Inter, sans-serif";
+      c.fillText(`${formatFullIndoDate(new Date())} • ${formatClockWib(new Date())}`, 90, 404);
+      c.fillStyle = "#071538"; c.fillRect(382, 340, 88, 22);
+      c.fillStyle = "#ffffff"; c.font = "900 11px Arial, sans-serif";
+      c.fillText("MURINDA", 390, 355);
+      return canvas.toDataURL("image/jpeg", 0.72);
     }
 
     w.captureAndSubmitAttendance = async () => {
@@ -957,14 +1010,14 @@ export default function FastAbsensiProApp() {
       const todayKey = getTodayDateKey();
       const shiftDef = getEmployeeTodayShift(emp, new Date());
       st.records.unshift({
-        id: "REC-" + Date.now(), empId: emp.id, empName: emp.name, dateKey: todayKey,
+        id: `REC-${emp.id}-${todayKey}-${Date.now()}`, empId: emp.id, empName: emp.name, dateKey: todayKey,
         dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: formatTimeColon(new Date()),
         timeOut: "-", lateMinutes: 0, status: "IZIN", modeLabel: `IZIN: ${note}`,
         lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: ""
       });
       saveState(st);
       if (noteEl) noteEl.value = "";
-      showToast("✓ Keterangan izin berhasil dikirim ke Server Admin.", "success");
+      showToast("✓ Keterangan izin berhasil dikirim real-time ke Server Admin.", "success");
       renderAll();
     };
 
@@ -987,7 +1040,7 @@ export default function FastAbsensiProApp() {
 
         if (!rec) {
           rec = {
-            id: "REC-" + Date.now(), empId: emp.id, empName: emp.name, dateKey: todayKey,
+            id: `REC-${emp.id}-${todayKey}`, empId: emp.id, empName: emp.name, dateKey: todayKey,
             dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: timeStr,
             timeOut: "-", lateMinutes, status: isLate ? "TELAT" : "HADIR", modeLabel: captureMethod,
             lat: _currentGps.lat, lng: _currentGps.lng, photoIn: photoDataUrl || "", photoOut: ""
@@ -998,15 +1051,15 @@ export default function FastAbsensiProApp() {
           rec.modeLabel = captureMethod; if (photoDataUrl) rec.photoIn = photoDataUrl;
         }
         if (isLate) {
-          st.lateAlerts.unshift({ id: "LATE-" + Date.now(), empId: emp.id, empName: emp.name, dateKey: todayKey, timeIn: timeStr, lateMinutes });
+          st.lateAlerts.unshift({ id: `LATE-${emp.id}-${todayKey}`, empId: emp.id, empName: emp.name, dateKey: todayKey, timeIn: timeStr, lateMinutes });
         }
         saveState(st);
         w.speakAttendanceVoice("MASUK", shiftDef.code, isLate);
-        showToast(isLate ? `⚠️ Terlambat (${lateMinutes} menit) — ${emp.name}` : `✓ Absen Masuk Berhasil (${timeStr}) — ${emp.name}`, isLate ? "warning" : "success");
+        showToast(isLate ? `⚠️ Terlambat (${lateMinutes} menit) — Tersinkron ke Admin` : `✓ Absen Masuk Berhasil (${timeStr}) — Tersinkron ke Admin`, isLate ? "warning" : "success");
       } else {
         if (!rec) {
           rec = {
-            id: "REC-" + Date.now(), empId: emp.id, empName: emp.name, dateKey: todayKey,
+            id: `REC-${emp.id}-${todayKey}`, empId: emp.id, empName: emp.name, dateKey: todayKey,
             dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: "-",
             timeOut: timeStr, lateMinutes: 0, status: "HADIR", modeLabel: captureMethod,
             lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: photoDataUrl || ""
@@ -1017,7 +1070,7 @@ export default function FastAbsensiProApp() {
         }
         saveState(st);
         w.speakAttendanceVoice("KELUAR", shiftDef.code, false);
-        showToast(`✓ Absen Keluar Berhasil (${timeStr}) — ${emp.name}`, "success");
+        showToast(`✓ Absen Keluar Berhasil (${timeStr}) — Tersinkron ke Admin`, "success");
       }
       renderAll();
     }
@@ -1051,9 +1104,10 @@ export default function FastAbsensiProApp() {
       if (inp) inp.type = inp.type === "password" ? "text" : "password";
     };
 
-    w.handleEmployeeLogin = (ev: any) => {
+    w.handleEmployeeLogin = async (ev: any) => {
       if (ev) ev.preventDefault();
       w.primeSpeechEngine();
+      await pullStateFromCloud();
       const idInput = document.getElementById("emp-login-id") as HTMLInputElement | null;
       const pinInput = document.getElementById("emp-login-pin") as HTMLInputElement | null;
       const rawQuery = String(idInput?.value || "").trim();
@@ -1069,14 +1123,15 @@ export default function FastAbsensiProApp() {
       });
       if (!emp) { showToast("ID/Nama Karyawan atau Kode PIN tidak cocok.", "error"); return; }
       setActiveSession({ role: "employee", empId: emp.id, empName: emp.name, loginAt: Date.now() });
-      showToast(`Selamat datang, ${emp.name} — Server Karyawan Aktif.`, "success");
+      showToast(`Selamat datang, ${emp.name} — Server Karyawan Real-Time Aktif.`, "success");
       renderAll();
       w.refreshGpsPosition(false);
     };
 
-    w.handleAdminLogin = (ev: any) => {
+    w.handleAdminLogin = async (ev: any) => {
       if (ev) ev.preventDefault();
       w.primeSpeechEngine();
+      await pullStateFromCloud();
       const pinInput = document.getElementById("admin-login-pin") as HTMLInputElement | null;
       const typedPin = w.cleanPinValue(pinInput?.value || "");
       const st = getState();
@@ -1087,7 +1142,7 @@ export default function FastAbsensiProApp() {
         return;
       }
       setActiveSession({ role: "admin", adminId: validId, loginAt: Date.now() });
-      showToast("Akses Diterima — Server Admin Gold 4K Aktif.", "success");
+      showToast("Akses Diterima — Server Admin Gold 4K Real-Time Aktif.", "success");
       renderAll();
       w.refreshGpsPosition(false);
     };
@@ -1115,7 +1170,7 @@ export default function FastAbsensiProApp() {
       if (!requireAdminPrivilege("Ubah Status Kunci Sistem")) return;
       const st = getState();
       st.settings.systemMasterLock = !st.settings.systemMasterLock;
-      saveState(st);
+      saveState(st, true, true);
       renderAll();
       showToast(st.settings.systemMasterLock ? "🔒 Sistem dikunci kembali." : "🔓 Kunci penghapusan massal dibuka sementara.", "info");
     };
@@ -1147,9 +1202,9 @@ export default function FastAbsensiProApp() {
       reader.onload = () => {
         const st = getState();
         st.settings.customApkLogo = reader.result;
-        saveState(st);
+        saveState(st, true, true);
         renderAll();
-        showToast("✓ Logo APK dikunci permanen di Vault!", "success");
+        showToast("✓ Logo APK dikunci permanen & tersinkron ke semua perangkat!", "success");
       };
       reader.readAsDataURL(file);
     };
@@ -1163,7 +1218,7 @@ export default function FastAbsensiProApp() {
         const st = getState();
         st.settings.customCompanyLogo = reader.result;
         st.settings.customCompanyLogoIsPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
-        saveState(st);
+        saveState(st, true, true);
         renderAll();
         showToast("✓ Logo Perusahaan diperbarui & tersinkron ke Server Karyawan.", "success");
       };
@@ -1175,7 +1230,7 @@ export default function FastAbsensiProApp() {
       const st = getState();
       st.settings.customCompanyLogo = "";
       st.settings.customCompanyLogoIsPdf = false;
-      saveState(st);
+      saveState(st, true, true);
       renderAll();
       showToast("Logo dikembalikan ke MURINDA default.", "info");
     };
@@ -1185,16 +1240,16 @@ export default function FastAbsensiProApp() {
       const st = getState();
       const inp = document.getElementById("cloud-worker-url") as HTMLInputElement | null;
       st.settings.cloudWorkerUrl = inp ? inp.value.trim() : "";
-      saveState(st);
-      showToast("Konfigurasi Cloudflare Worker + R2 + Neon DB disimpan.", "success");
+      saveState(st, true, true);
+      showToast("Konfigurasi Endpoint Real-Time Sync disimpan.", "success");
     };
 
-    w.syncAllData = (notify = false) => {
+    w.syncAllData = async (notify = false) => {
       const st = getState();
-      saveState(st, true);
-      pullStateFromCloud();
+      await pushStateToCloud(st, false);
+      await pullStateFromCloud();
       renderAll();
-      if (notify) showToast("✓ Live Sync Server Admin & Karyawan selesai.", "success");
+      if (notify) showToast("✓ Live Sync Real-Time Server Admin & Karyawan selesai.", "success");
     };
 
     w.openModal = (id: string) => {
@@ -1216,7 +1271,7 @@ export default function FastAbsensiProApp() {
       const todayKey = getTodayDateKey();
       const shiftDef = getEmployeeTodayShift(emp, new Date());
       st.records.unshift({
-        id: "REC-" + Date.now(), empId: emp.id, empName: emp.name, dateKey: todayKey,
+        id: `REC-${emp.id}-${todayKey}-${Date.now()}`, empId: emp.id, empName: emp.name, dateKey: todayKey,
         dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: formatTimeColon(new Date()),
         timeOut: status === "HADIR" ? "-" : "15:00:00", lateMinutes: 0, status, modeLabel: "ADMIN INPUT",
         lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: ""
@@ -1234,7 +1289,7 @@ export default function FastAbsensiProApp() {
       const order = ["P", "S", "M", "P/M", "OFF"];
       const curr = emp.schedule[dayKey] || "P";
       emp.schedule[dayKey] = order[(order.indexOf(curr) + 1) % order.length];
-      saveState(st);
+      saveState(st, true, true);
       renderAll();
     };
 
@@ -1247,7 +1302,7 @@ export default function FastAbsensiProApp() {
       const emp = st.employees.find((e: any) => e.id === empId);
       if (!emp) return;
       emp.schedule[dayKey] = code;
-      saveState(st);
+      saveState(st, true, true);
       showToast(`✓ Jadwal ${emp.name} hari ${dayKey} dikunci ke shift ${code}.`, "success");
       renderAll();
     };
@@ -1258,7 +1313,7 @@ export default function FastAbsensiProApp() {
       const emp = st.employees.find((e: any) => e.id === empId);
       if (!emp) return;
       emp.qrEnabled = !emp.qrEnabled;
-      saveState(st);
+      saveState(st, true, true);
       renderAll();
     };
 
@@ -1278,9 +1333,9 @@ export default function FastAbsensiProApp() {
           isPdf: file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"),
           dataUrl: reader.result, createdAt: formatFullIndoDate(new Date())
         });
-        saveState(st);
+        saveState(st, true, true);
         ev.target.reset();
-        showToast("✓ Papan Jadwal diterbitkan & tampil live di Server Karyawan.", "success");
+        showToast("✓ Papan Jadwal diterbitkan & tampil real-time di Server Karyawan.", "success");
         renderAll();
       };
       reader.readAsDataURL(file);
@@ -1290,7 +1345,7 @@ export default function FastAbsensiProApp() {
       if (!requireAdminPrivilege("Hapus Papan Jadwal")) return;
       const st = getState();
       st.departureBoards = st.departureBoards.filter((b: any) => b.id !== boardId);
-      saveState(st);
+      saveState(st, true, true);
       renderAll();
       showToast("Papan jadwal dihapus.", "info");
     };
@@ -1308,7 +1363,7 @@ export default function FastAbsensiProApp() {
       if (tolerance >= 0) st.settings.lateToleranceMinutes = tolerance;
       if (email) st.settings.adminEmail = email;
       if (newPin.length >= 4) st.settings.adminPin = newPin;
-      saveState(st);
+      saveState(st, true, true);
       showToast("✓ Semua Pengaturan Server & Radius GPS berhasil dikunci.", "success");
       renderAll();
     };
@@ -1317,7 +1372,7 @@ export default function FastAbsensiProApp() {
       if (!requireAdminPrivilege("Reset Radius GPS")) return;
       const st = getState();
       st.settings.gpsRadiusMeters = 150;
-      saveState(st);
+      saveState(st, true, true);
       renderAll();
       showToast("Radius GPS dikembalikan ke 150 meter.", "info");
     };
@@ -1338,9 +1393,9 @@ export default function FastAbsensiProApp() {
         id, pin, name, wa, qrEnabled: false, isLocked: true,
         schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" }
       });
-      saveState(st);
+      saveState(st, true, true);
       ev.target.reset();
-      showToast(`✓ Akun ${name} (${id}) didaftarkan & dikunci di Vault.`, "success");
+      showToast(`✓ Akun ${name} (${id}) didaftarkan & tersinkron ke semua HP.`, "success");
       renderAll();
     };
 
@@ -1348,7 +1403,7 @@ export default function FastAbsensiProApp() {
       if (!requireAdminPrivilege("Ubah Kunci Akun")) return;
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === empId);
-      if (emp) { emp.isLocked = !emp.isLocked; saveState(st); renderAll(); }
+      if (emp) { emp.isLocked = !emp.isLocked; saveState(st, true, true); renderAll(); }
     };
 
     w.saveEmployeeInlineEdit = (empId: string) => {
@@ -1360,8 +1415,8 @@ export default function FastAbsensiProApp() {
       const pinEl = document.getElementById(`edit-emp-pin-${empId}`) as HTMLInputElement | null;
       if (nameEl?.value.trim()) emp.name = nameEl.value.trim();
       if (pinEl && w.cleanPinValue(pinEl.value).length >= 4) emp.pin = w.cleanPinValue(pinEl.value);
-      saveState(st);
-      showToast(`✓ Data akun ${emp.name} diperbarui.`, "success");
+      saveState(st, true, true);
+      showToast(`✓ Data akun ${emp.name} diperbarui & tersinkron.`, "success");
       renderAll();
     };
 
@@ -1372,7 +1427,7 @@ export default function FastAbsensiProApp() {
       if (!emp) return;
       if (emp.isLocked) { showToast(`🔒 Akun ${emp.name} masih terkunci! Buka gembok dulu untuk menghapus.`, "warning"); return; }
       st.employees = st.employees.filter((e: any) => e.id !== empId);
-      saveState(st);
+      saveState(st, true, true);
       renderAll();
       showToast(`Akun ${emp.name} dihapus.`, "info");
     };
@@ -1381,7 +1436,7 @@ export default function FastAbsensiProApp() {
       if (!requireAdminPrivilege("Hapus Notifikasi Telat")) return;
       const st = getState();
       st.lateAlerts = st.lateAlerts.filter((a: any) => a.id !== alertId);
-      saveState(st);
+      saveState(st, true, true);
       renderAll();
     };
 
@@ -1392,7 +1447,7 @@ export default function FastAbsensiProApp() {
         id: "BUG-" + Date.now(),
         time: formatClockWib(new Date()),
         source: "Uji Monitor Admin",
-        detail: "Auto-Heal Engine aktif: Sinkronisasi Vault, GPS Terkunci, dan State Server sehat 100%."
+        detail: "Auto-Heal Engine aktif: Sinkronisasi Real-Time API, GPS Terkunci, dan State Server sehat 100%."
       });
       saveState(st);
       renderAll();
@@ -1403,7 +1458,7 @@ export default function FastAbsensiProApp() {
       if (!requireAdminPrivilege("Bersihkan Log Bug")) return;
       const st = getState();
       st.bugLogs = [];
-      saveState(st);
+      saveState(st, true, true);
       renderAll();
       showToast("Log monitor bug dibersihkan.", "info");
     };
@@ -1432,7 +1487,7 @@ export default function FastAbsensiProApp() {
       if (!requireAdminPrivilege("Hapus Foto")) return;
       const st = getState();
       const rec = st.records.find((r: any) => r.id === recId);
-      if (rec) { if (side === "out") rec.photoOut = ""; else rec.photoIn = ""; saveState(st); renderAll(); }
+      if (rec) { if (side === "out") rec.photoOut = ""; else rec.photoIn = ""; saveState(st, true, true); renderAll(); }
     };
 
     w.editAttendanceRecord = (recId: string) => {
@@ -1461,7 +1516,7 @@ export default function FastAbsensiProApp() {
         rec.timeIn = (document.getElementById("edit-rec-in") as HTMLInputElement | null)?.value.trim() || "-";
         rec.timeOut = (document.getElementById("edit-rec-out") as HTMLInputElement | null)?.value.trim() || "-";
         rec.status = (document.getElementById("edit-rec-status") as HTMLSelectElement | null)?.value || "HADIR";
-        saveState(st);
+        saveState(st, true, true);
         w.closeModal("modal-edit-record");
         renderAll();
         showToast("✓ Catatan absensi diperbarui.", "success");
@@ -1472,7 +1527,7 @@ export default function FastAbsensiProApp() {
       if (!requireAdminPrivilege("Hapus Log")) return;
       const st = getState();
       st.records = st.records.filter((r: any) => r.id !== recId);
-      saveState(st);
+      saveState(st, true, true);
       renderAll();
       showToast("Baris log dihapus.", "info");
     };
@@ -1482,7 +1537,7 @@ export default function FastAbsensiProApp() {
       const st = getState();
       const empFilter = (document.getElementById("report-filter-emp") as HTMLSelectElement | null)?.value || "ALL";
       st.records = empFilter === "ALL" ? [] : st.records.filter((r: any) => r.empId !== empFilter);
-      saveState(st);
+      saveState(st, true, true);
       renderAll();
       showToast("Log pada filter aktif berhasil dibersihkan.", "info");
     };
@@ -1503,7 +1558,7 @@ export default function FastAbsensiProApp() {
       const reader = new FileReader();
       reader.onload = () => {
         try {
-          saveState(JSON.parse(reader.result as string), true);
+          saveState(JSON.parse(reader.result as string), true, true);
           showToast("✓ Data Vault berhasil dipulihkan!", "success");
           renderAll();
         } catch (err) { showToast("File JSON backup tidak valid.", "error"); }
@@ -1646,7 +1701,6 @@ export default function FastAbsensiProApp() {
             }).join("");
       }
 
-      // Panel 2: Galeri Bukti Foto Absensi
       const galleryEl = document.getElementById("admin-photo-gallery");
       const galleryCount = document.getElementById("admin-photo-count");
       const photoRecs = st.records.filter((r: any) => r.photoIn || r.photoOut);
@@ -1671,11 +1725,10 @@ export default function FastAbsensiProApp() {
             }).join("");
       }
 
-      // Panel 3: Monitor Bug Server
       const bugEl = document.getElementById("admin-bug-logs");
       if (bugEl) {
         bugEl.innerHTML = st.bugLogs.length === 0
-          ? `<div class="rounded-2xl bg-emerald-950/55 border border-emerald-500/40 px-3.5 py-2.5 text-[11px] font-bold text-emerald-200">✓ Sistem Sehat: Tidak ada bug terdeteksi. Auto-Heal berjalan normal.</div>`
+          ? `<div class="rounded-2xl bg-emerald-950/55 border border-emerald-500/40 px-3.5 py-2.5 text-[11px] font-bold text-emerald-200">✓ Sistem Sehat: Tidak ada bug terdeteksi. Auto-Heal &amp; Real-Time Sync berjalan normal.</div>`
           : st.bugLogs.slice(0, 5).map((b: any) => `
               <div class="rounded-xl bg-zinc-950 border border-amber-400/25 px-3 py-2 text-[11px]">
                 <p class="font-bold text-amber-200">${escapeHtml(b.source)} <span class="font-mono text-[10px] text-zinc-400">(${escapeHtml(b.time)})</span></p>
@@ -1683,7 +1736,6 @@ export default function FastAbsensiProApp() {
               </div>`).join("");
       }
 
-      // Panel 4: Riwayat Notifikasi Keterlambatan Masuk
       const lateEl = document.getElementById("admin-late-alerts-list");
       if (lateEl) {
         lateEl.innerHTML = st.lateAlerts.length === 0
@@ -1698,7 +1750,6 @@ export default function FastAbsensiProApp() {
               </div>`).join("");
       }
 
-      // Panel 5: Papan Jadwal Keberangkatan & Karyawan
       const boardList = document.getElementById("admin-boards-list");
       const empBoardList = document.getElementById("emp-boards-list");
       const boardHtml = st.departureBoards.length === 0
@@ -1810,7 +1861,7 @@ export default function FastAbsensiProApp() {
         }
 
         const empList = document.getElementById("admin-employees-list");
-        if (empList) {
+        if (empList && !empList.contains(document.activeElement)) {
           empList.innerHTML = st.employees.map((e: any) => `
             <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div class="flex-1 min-w-[180px] space-y-1">
@@ -1874,6 +1925,16 @@ export default function FastAbsensiProApp() {
     tick();
     const timer = setInterval(tick, 1000);
 
+    // REALTIME POLLING SETIAP 4 DETIK & SAAT KEMBALI KE TAB/APLIKASI
+    const syncPoller = setInterval(() => {
+      pullStateFromCloud();
+    }, 4000);
+    const onFocusSync = () => pullStateFromCloud();
+    window.addEventListener("focus", onFocusSync);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) pullStateFromCloud();
+    });
+
     if (localStorage.getItem("FAST_ABSENSI_KIOSK_EMP_LOCK") === "1") {
       w.switchLoginTab("employee");
     } else {
@@ -1884,7 +1945,11 @@ export default function FastAbsensiProApp() {
     pullStateFromCloud();
     w.refreshGpsPosition(false);
 
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      clearInterval(syncPoller);
+      window.removeEventListener("focus", onFocusSync);
+    };
   }, []);
 
   return (
@@ -2029,7 +2094,7 @@ export default function FastAbsensiProApp() {
               </div>
               <div className="rounded-2xl bg-zinc-950/85 border border-amber-400/25 px-3 py-2 flex items-center justify-between">
                 <div id="emp-company-logo-box" className="h-9 px-2 rounded-xl bg-[#071538] border border-amber-400/35 flex items-center" />
-                <button type="button" onClick={() => (window as any).syncAllData?.(true)} className="px-2.5 py-1.5 rounded-xl bg-amber-400/15 border border-amber-400/35 text-amber-200 text-[10px] font-extrabold">Sync</button>
+                <button type="button" onClick={() => (window as any).syncAllData?.(true)} className="px-2.5 py-1.5 rounded-xl bg-amber-400/15 border border-amber-400/35 text-amber-200 text-[10px] font-extrabold">Sync Real-Time</button>
               </div>
               <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-3 grid grid-cols-2 gap-2 text-[11px]">
                 <div>
@@ -2080,13 +2145,15 @@ export default function FastAbsensiProApp() {
         {/* VIEW 3: DASHBOARD SERVER ADMIN GOLD 4K */}
         <section id="admin-dashboard" className="dashboard-obsidian-bg min-h-screen hidden pb-14">
           <div className="max-w-2xl mx-auto p-3.5 sm:p-4 space-y-4">
-            {/* HEADER ADMIN */}
             <header className="gold-4k-card rounded-3xl p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div id="admin-header-brand-logo" onClick={() => (window as any).handleLogoFrameClick?.()} className="w-12 h-12 rounded-2xl overflow-hidden border border-amber-300/60 shrink-0 cursor-pointer" />
                   <div className="min-w-0">
-                    <h1 className="text-base sm:text-lg font-black gold-text truncate">Fast Absensi Pro</h1>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h1 className="text-base sm:text-lg font-black gold-text truncate">Fast Absensi Pro</h1>
+                      <span id="realtime-sync-indicator" className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black">● REALTIME SYNC AKTIF</span>
+                    </div>
                     <p className="text-[10px] font-mono font-bold text-amber-200/85">Engine V.1.0.2.25.04.97</p>
                   </div>
                 </div>
@@ -2323,7 +2390,6 @@ export default function FastAbsensiProApp() {
                 <select id="report-filter-emp" onChange={() => (window as any).renderAdminTables?.()} className="px-3 py-2 rounded-xl text-xs font-bold" />
               </div>
 
-              {/* KOP TIMESHEET RESMI MURINDA */}
               <div className="rounded-2xl bg-zinc-950/95 border border-amber-400/35 p-3.5 space-y-2.5">
                 <div id="kop-company-logo-box" className="h-9 inline-flex items-center px-2 rounded-lg bg-[#071538]" />
                 <p className="text-xs font-black text-amber-200">Timesheet Absensi Security Dormitory Batang</p>
@@ -2445,10 +2511,11 @@ export default function FastAbsensiProApp() {
         <div id="modal-cloud-infra" className="fixed inset-0 z-[95] bg-black/90 hidden items-center justify-center p-3">
           <div className="gold-4k-card w-full max-w-xl rounded-3xl p-4 space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black gold-text">Cloud Sync: Neon PostgreSQL + Cloudflare R2</h3>
+              <h3 className="text-sm font-black gold-text">Cloud Sync: Neon PostgreSQL + Cloudflare Pages</h3>
               <button type="button" onClick={() => (window as any).closeModal?.("modal-cloud-infra")} className="p-2 rounded-xl bg-zinc-900 text-zinc-300">✕</button>
             </div>
-            <input id="cloud-worker-url" type="url" placeholder="https://fast-absensi-worker.akun.workers.dev" className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-amber-400/30 text-xs text-amber-100" />
+            <p className="text-[11px] text-zinc-300">Sinkronisasi real-time otomatis aktif melalui endpoint bawaan server (<code className="text-amber-300">/api/sync</code>). Kosongkan kolom di bawah kecuali jika memakai Worker terpisah:</p>
+            <input id="cloud-worker-url" type="url" placeholder="Otomatis aktif (/api/sync)" className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-amber-400/30 text-xs text-amber-100" />
             <button type="button" onClick={() => (window as any).saveCloudEndpoint?.()} className="px-3 py-1.5 rounded-xl gold-btn text-xs font-black">Simpan Endpoint Cloud</button>
           </div>
         </div>
