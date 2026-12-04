@@ -6544,7 +6544,7 @@ export default function AbsensiMultiServerPage() {
             <button type="button" className="active">♛ ADMIN 4K</button>
           </div>
           <div className="fast-login-brand"><img src={APP_LOGO_SRC} alt="Fast Absensi Pro" /><h1>Fast Absensi Pro</h1><p>ENGINE V.1.0.2.25.04.97</p></div>\n          <div className="fast-login-section-tag">♛ EXCLUSIVE 24K GOLD LUXURY</div>
-          <h2 className="fast-login-heading">Gerbang Utama Admin</h2>
+          <div className="fast-login-title-row"><h2 className="fast-login-heading">Gerbang Utama Admin</h2><span className="fast-login-shield" aria-hidden="true">♧</span></div>
 \n          <div className="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg">
             {indonesiaClockWIB}
           </div>
@@ -6555,7 +6555,7 @@ export default function AbsensiMultiServerPage() {
             </div>
           )}
 
-          <p className="text-xs text-slate-500">
+          <label className="fast-login-field-label">USER ID ADMIN</label>\n          <p className="text-xs text-slate-500">
             Masukkan PIN {serverMode} ({activeUser?.full_name}) untuk akses penuh
             dasbor.
           </p>
@@ -6609,7 +6609,7 @@ export default function AbsensiMultiServerPage() {
             <button type="button" onClick={() => { setIsDeviceLockedKaryawan(false); setServerMode("ADMIN"); setStaffLoginCode(""); setStaffLoginPin(""); window.history.replaceState({}, "", "/?server=admin"); }}>♛ ADMIN 4K</button>
           </div>
           <div className="fast-login-brand"><img src={APP_LOGO_SRC} alt="Fast Absensi Pro" /><h1>Fast Absensi Pro</h1><p>ENGINE V.1.0.2.25.04.97</p></div>\n          <div className="fast-login-section-tag">♛ EXCLUSIVE 24K GOLD LUXURY</div>
-          <h2 className="fast-login-heading">Portal Masuk Karyawan</h2>
+          <div className="fast-login-title-row"><h2 className="fast-login-heading">Gerbang Utama Karyawan</h2><span className="fast-login-shield" aria-hidden="true">♧</span></div>
 \n          <div className="text-[11px] font-mono text-emerald-700 bg-emerald-50 px-2.5 py-1.5 rounded-lg">
             {indonesiaClockWIB}
           </div>
@@ -6669,7 +6669,7 @@ export default function AbsensiMultiServerPage() {
             disabled={isLoggingInStaff}
             className="w-full py-2.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-extrabold"
           >
-            {isLoggingInStaff ? "Memverifikasi Akun..." : "Masuk ke Akun Saya"}
+            {isLoggingInStaff ? "Memverifikasi Akun..." : "♛ MASUK SERVER KARYAWAN GOLD 4K"}
           </button>
 
           <button
@@ -6677,7 +6677,7 @@ export default function AbsensiMultiServerPage() {
             onClick={triggerGoogleAppDownloadInstall}
             className="w-full py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold flex items-center justify-center gap-1.5"
           >
-            <span>⬇ Unduh & Instal Aplikasi ke HP (Google PWA)</span>
+            <span>▯ Download &amp; Install APK Android</span>
           </button>
 
           {installGuideOpen && (
