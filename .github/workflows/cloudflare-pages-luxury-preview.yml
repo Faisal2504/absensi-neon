@@ -67,4 +67,5 @@ jobs:
             --commit-message="Luxury login preview $GITHUB_SHA"
 
       - name: Print preview address
-        run: echo "Preview URL: https://preview-reference-luxury.absensi-neon.pages.dev"
+        run: |
+          echo "Preview URL: https://preview-reference-luxury.absensi-neon.pages.dev"
