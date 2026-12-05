@@ -2511,6 +2511,8 @@ export default function FastAbsensiProApp() {
       const checked = !!master?.checked;
       document.querySelectorAll(".rec-select-cb").forEach((cb: any) => { cb.checked = checked; });
     };
+
+    w.deleteSelectedEmployeeLogs = () => {
       if (!requireAdminPrivilege("Hapus Log Filter", true)) return;
       const st = getState();
       const empFilter = (document.getElementById("report-filter-emp") as HTMLSelectElement | null)?.value || "ALL";
