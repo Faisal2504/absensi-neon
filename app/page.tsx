@@ -1525,45 +1525,99 @@ export default function FastAbsensiProApp() {
       if (!emp) return;
       const todayKey = getTodayDateKey();
       const shiftDef = getEmployeeTodayShift(emp, new Date());
-      st.records.unshift({
-        id: `REC-${emp.id}-${todayKey}-${Date.now()}`, empId: emp.id, empName: emp.name, dateKey: todayKey,
-        dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: formatTimeColon(new Date()),
-        timeOut: "-", lateMinutes: 0, status: "IZIN", modeLabel: `IZIN: ${note}`,
-        izinNote: note, izinAdminNote: "",
-        lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: "", authMarkerIn: "", authMarkerOut: ""
-      });
-      saveState(st, true, false, true);
-      if (noteEl) noteEl.value = "";
-      showToast("✓ Pengajuan Izin/Cuti berhasil dikirim real-time ke Server Admin.", "success");
-      renderAll();
+      const fileInp = document.getElementById("emp-izin-photo") as HTMLInputElement | null;
+      const file = fileInp?.files?.[0];
+
+      const finalizeIzinSubmit = (photoDataUrl: string) => {
+        st.records.unshift({
+          id: `REC-${emp.id}-${todayKey}-${Date.now()}`, empId: emp.id, empName: emp.name, dateKey: todayKey,
+          dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: formatTimeColon(new Date()),
+          timeOut: "-", lateMinutes: 0, status: "IZIN", modeLabel: `IZIN: ${note}`,
+          izinNote: note, izinAdminNote: "", izinPhoto: photoDataUrl || "",
+          lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: "", authMarkerIn: "", authMarkerOut: ""
+        });
+        saveState(st, true, false, true);
+        if (noteEl) noteEl.value = "";
+        if (fileInp) fileInp.value = "";
+        const prevEl = document.getElementById("emp-izin-photo-preview");
+        if (prevEl) prevEl.innerHTML = "";
+        showToast("✓ Pengajuan Izin/Cuti berhasil dikirim real-time ke Server Admin.", "success");
+        renderAll();
+      };
+
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = () => finalizeIzinSubmit(String(reader.result || ""));
+        reader.readAsDataURL(file);
+      } else {
+        finalizeIzinSubmit("");
+      }
+    };
+
+    w.previewEmpIzinPhoto = (ev: any) => {
+      const file = ev?.target?.files?.[0];
+      const prevEl = document.getElementById("emp-izin-photo-preview");
+      if (!prevEl) return;
+      if (!file) { prevEl.innerHTML = ""; return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        prevEl.innerHTML = `<img src="${reader.result}" class="mt-1 max-h-28 rounded-xl border border-amber-400/30 object-contain" alt="Preview lampiran" />`;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    w.speakIzinDecisionVoice = (approved: boolean, empName: string, adminNote: string) => {
+      try {
+        w.primeSpeechEngine();
+        const text = approved
+          ? `Pemberitahuan. Pengajuan izin atau cuti atas nama ${empName} telah disetujui. Keterangan admin: ${adminNote || "Disetujui"}. Silakan perhatikan informasi ini. Terima kasih.`
+          : `Pemberitahuan. Pengajuan izin atau cuti atas nama ${empName} ditolak. Keterangan admin: ${adminNote || "Ditolak"}. Silakan hubungi atasan untuk keterangan lebih lanjut. Terima kasih.`;
+        if (!("speechSynthesis" in window)) {
+          showToast(`🔊 ${text}`, approved ? "success" : "warning");
+          return;
+        }
+        const synth = window.speechSynthesis;
+        synth.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = "id-ID";
+        utter.volume = 1.0;
+        utter.pitch = 1.2;
+        utter.rate = 0.9;
+        const voices = synth.getVoices();
+        const female = voices.find((v: any) => /female|wanita|Google Bahasa Indonesia|id-ID/i.test(v.name + " " + (v.lang || ""))) || voices.find((v: any) => /id/i.test(v.lang || ""));
+        if (female) utter.voice = female;
+        setTimeout(() => { try { synth.speak(utter); } catch (err) {} }, 80);
+      } catch (e) {}
     };
 
     w.approveIzinRequest = (recId: string) => {
       if (!requireAdminPrivilege("Setujui Izin")) return;
-      const note = (document.getElementById(`izin-admin-note-${recId}`) as HTMLInputElement | null)?.value.trim() || "Disetujui";
+      const note = (document.getElementById(`izin-admin-note-${recId}`) as HTMLInputElement | null)?.value.trim() || "Disetujui oleh Admin";
       const st = getState();
       const rec = st.records.find((r: any) => r.id === recId);
       if (!rec) return;
       rec.status = "IZIN_DISETUJUI";
       rec.izinAdminNote = note;
       rec.modeLabel = `IZIN DISETUJUI: ${note}`;
+      rec.izinDecidedAt = Date.now();
       saveState(st, true, true, true);
       renderAll();
-      showToast(`✓ Izin ${rec.empName} DISETUJUI.`, "success");
+      showToast(`✓ Izin ${rec.empName} DISETUJUI. Notifikasi akan tampil di dashboard karyawan.`, "success");
     };
 
     w.rejectIzinRequest = (recId: string) => {
       if (!requireAdminPrivilege("Tolak Izin")) return;
-      const note = (document.getElementById(`izin-admin-note-${recId}`) as HTMLInputElement | null)?.value.trim() || "Ditolak";
+      const note = (document.getElementById(`izin-admin-note-${recId}`) as HTMLInputElement | null)?.value.trim() || "Ditolak oleh Admin";
       const st = getState();
       const rec = st.records.find((r: any) => r.id === recId);
       if (!rec) return;
       rec.status = "IZIN_DITOLAK";
       rec.izinAdminNote = note;
       rec.modeLabel = `IZIN DITOLAK: ${note}`;
+      rec.izinDecidedAt = Date.now();
       saveState(st, true, true, true);
       renderAll();
-      showToast(`Izin ${rec.empName} DITOLAK.`, "warning");
+      showToast(`Izin ${rec.empName} DITOLAK. Notifikasi akan tampil di dashboard karyawan.`, "warning");
     };
 
     function processAttendanceSubmission({ empId, mode, captureMethod, photoDataUrl, authMarker }: any) {
@@ -2601,7 +2655,7 @@ export default function FastAbsensiProApp() {
         const izinRecs = (st.records || []).filter((r: any) => {
           const stt = String(r.status || "").toUpperCase();
           return stt === "IZIN" || stt === "IZIN_DISETUJUI" || stt === "IZIN_DITOLAK" || stt === "SAKIT" || stt === "CUTI" || stt === "IZIN/CUTI";
-        }).slice(0, 10);
+        }).slice(0, 12);
         izinListEl.innerHTML = izinRecs.length === 0
           ? `<p class="text-center text-[11px] text-zinc-400 py-2">Belum ada pengajuan izin/cuti dari karyawan.</p>`
           : izinRecs.map((r: any) => {
@@ -2614,16 +2668,21 @@ export default function FastAbsensiProApp() {
                 <div class="flex items-center justify-between gap-2">
                   <div class="min-w-0">
                     <p class="font-black text-amber-100 truncate">${escapeHtml(r.empName)}</p>
-                    <p class="text-[10px] font-mono text-zinc-400">${formatShortDateSlash(r.dateKey)} • ${escapeHtml(r.modeLabel || "")}</p>
+                    <p class="text-[10px] font-mono text-zinc-400">${formatShortDateSlash(r.dateKey)}</p>
+                    <p class="text-[10px] text-zinc-300 mt-0.5">Alasan: ${escapeHtml(r.izinNote || r.modeLabel || "-")}</p>
                   </div>
-                  <span class="px-2 py-0.5 rounded border border-amber-400/30 text-[10px] font-black ${badgeCls}">${badge}</span>
+                  <span class="px-2 py-0.5 rounded border border-amber-400/30 text-[10px] font-black ${badgeCls} shrink-0">${badge}</span>
                 </div>
+                ${r.izinPhoto ? `<img src="${r.izinPhoto}" alt="Lampiran" class="w-full max-h-36 object-contain rounded-lg border border-amber-400/20 bg-black/40" />` : ""}
                 ${pending ? `
-                <input id="izin-admin-note-${r.id}" type="text" placeholder="Keterangan admin (opsional)..." class="w-full px-2 py-1.5 rounded-lg bg-zinc-900 border border-amber-400/25 text-[10px] text-zinc-100" />
+                <label class="block text-[10px] text-amber-200/90 font-bold">Keterangan notifikasi ke karyawan</label>
+                <textarea id="izin-admin-note-${r.id}" rows="2" placeholder="Tulis keterangan yang akan dibaca & didengar karyawan (contoh: disetujui 1 hari, ganti shift, dll)..." class="w-full px-2 py-1.5 rounded-lg bg-zinc-900 border border-amber-400/25 text-[10px] text-zinc-100"></textarea>
                 <div class="flex gap-1.5">
-                  <button type="button" onclick="approveIzinRequest('${r.id}')" class="flex-1 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black">Disetujui</button>
-                  <button type="button" onclick="rejectIzinRequest('${r.id}')" class="flex-1 py-1.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[10px] font-black">Ditolak</button>
-                </div>` : (r.izinAdminNote ? `<p class="text-[10px] text-zinc-300">Catatan admin: ${escapeHtml(r.izinAdminNote)}</p>` : "")}
+                  <button type="button" onclick="approveIzinRequest('${r.id}')" class="flex-1 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black">✓ Disetujui + Notifikasi</button>
+                  <button type="button" onclick="rejectIzinRequest('${r.id}')" class="flex-1 py-1.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[10px] font-black">✕ Ditolak + Notifikasi</button>
+                </div>` : `
+                <p class="text-[10px] text-zinc-300">Keterangan admin: <b class="${badgeCls}">${escapeHtml(r.izinAdminNote || "-")}</b></p>
+                `}
               </div>`;
             }).join("");
       }
@@ -2810,6 +2869,55 @@ export default function FastAbsensiProApp() {
                     </div>
                     <span class="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/35 text-amber-200 text-[10px] font-black">${escapeHtml(r.status)}</span>
                   </div>`).join("");
+          }
+
+          const izinBox = document.getElementById("emp-izin-status-box");
+          if (izinBox) {
+            const myIzin = (st.records || []).filter((r: any) => {
+              if (r.empId !== emp.id) return false;
+              const stt = String(r.status || "").toUpperCase();
+              return stt === "IZIN" || stt === "IZIN_DISETUJUI" || stt === "IZIN_DITOLAK" || stt === "SAKIT" || stt === "CUTI" || stt === "IZIN/CUTI";
+            }).slice(0, 5);
+            if (myIzin.length === 0) {
+              izinBox.innerHTML = `<p class="text-[10px] text-zinc-500">Belum ada pengajuan izin/cuti.</p>`;
+            } else {
+              izinBox.innerHTML = myIzin.map((r: any) => {
+                const stt = String(r.status || "").toUpperCase();
+                const isApproved = stt === "IZIN_DISETUJUI";
+                const isRejected = stt === "IZIN_DITOLAK";
+                const pending = !isApproved && !isRejected;
+                const borderCls = isApproved ? "border-emerald-400/40 bg-emerald-950/40" : (isRejected ? "border-rose-400/40 bg-rose-950/40" : "border-amber-400/30 bg-zinc-950/80");
+                const title = isApproved ? "✓ IZIN/CUTI DISETUJUI" : (isRejected ? "✕ IZIN/CUTI DITOLAK" : "⏳ MENUNGGU KONFIRMASI ADMIN");
+                const titleCls = isApproved ? "text-emerald-300" : (isRejected ? "text-rose-300" : "text-amber-300");
+                return `
+                  <div class="rounded-xl border ${borderCls} px-3 py-2 space-y-1 text-[11px]">
+                    <p class="font-black ${titleCls}">${title}</p>
+                    <p class="text-zinc-300">Tanggal: ${formatShortDateSlash(r.dateKey)}</p>
+                    <p class="text-zinc-300">Alasan Anda: ${escapeHtml(r.izinNote || r.modeLabel || "-")}</p>
+                    ${r.izinAdminNote ? `<p class="text-zinc-100 font-bold">Keterangan Admin: ${escapeHtml(r.izinAdminNote)}</p>` : ""}
+                    ${r.izinPhoto ? `<img src="${r.izinPhoto}" class="max-h-24 rounded-lg border border-white/10 object-contain" alt="Lampiran" />` : ""}
+                  </div>`;
+              }).join("");
+
+              // Notifikasi suara + toast sekali saat status baru disetujui/ditolak
+              myIzin.forEach((r: any) => {
+                const stt = String(r.status || "").toUpperCase();
+                if (stt !== "IZIN_DISETUJUI" && stt !== "IZIN_DITOLAK") return;
+                const key = `IZIN_NOTIFIED_${r.id}_${stt}`;
+                try {
+                  if (sessionStorage.getItem(key) === "1") return;
+                  sessionStorage.setItem(key, "1");
+                } catch (e) {}
+                const approved = stt === "IZIN_DISETUJUI";
+                showToast(
+                  approved
+                    ? `✓ Izin/Cuti Anda DISETUJUI. ${r.izinAdminNote || ""}`
+                    : `✕ Izin/Cuti Anda DITOLAK. ${r.izinAdminNote || ""}`,
+                  approved ? "success" : "warning"
+                );
+                w.speakIzinDecisionVoice(approved, emp.name, r.izinAdminNote || (approved ? "Disetujui" : "Ditolak"));
+              });
+            }
           }
 
           w.renderAdminTables();
@@ -3098,10 +3206,15 @@ export default function FastAbsensiProApp() {
 
                 <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
                   <h3 className="text-xs font-black uppercase text-amber-300">2. Pengajuan Izin / Cuti</h3>
-                  <p className="text-[10px] text-zinc-400">Isi keterangan lalu kirim ke Server Admin untuk dikonfirmasi.</p>
+                  <p className="text-[10px] text-zinc-400">Isi keterangan, lampirkan foto (opsional), lalu kirim ke Server Admin.</p>
                   <textarea id="emp-quick-note" rows={3} placeholder="Tulis alasan izin/cuti secara lengkap di sini..." className="w-full px-3 py-2 rounded-xl text-xs bg-zinc-950 border border-amber-400/30 text-zinc-100"></textarea>
+                  <div>
+                    <label className="block text-[10px] text-amber-200/90 font-bold mb-1">Lampiran foto (PNG, JPG, GIF, WEBP)</label>
+                    <input id="emp-izin-photo" type="file" accept="image/png,image/jpeg,image/jpg,image/gif,image/webp,image/*" onChange={(e) => (window as any).previewEmpIzinPhoto?.(e)} className="w-full px-2 py-2 rounded-xl text-[11px] bg-zinc-950 border border-amber-400/30 text-zinc-200" />
+                    <div id="emp-izin-photo-preview"></div>
+                  </div>
                   <button type="button" onClick={() => (window as any).submitQuickPermission?.()} className="w-full py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Kirim Pengajuan Izin/Cuti ke Admin</button>
-                  <div id="emp-izin-status-box" className="text-[10px] text-zinc-400"></div>
+                  <div id="emp-izin-status-box" className="space-y-2"></div>
                 </div>
 
                 <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
