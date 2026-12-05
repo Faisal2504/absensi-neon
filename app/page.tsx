@@ -3699,6 +3699,12 @@ export default function FastAbsensiProApp() {
                     </div>
                   </div>
                 </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span id="emp-device-profile-badge" className="hidden sm:inline-block px-2.5 py-1.5 rounded-xl bg-zinc-950 border border-slate-400/30 text-[10px] font-mono text-slate-200">ADAPTIVE</span>
+                  <button type="button" id="btn-fs-emp" onClick={() => (window as any).toggleWindowsFullscreen?.()} className="px-2.5 py-2 rounded-xl bg-sky-950/80 border border-sky-400/45 text-sky-200 text-[11px] font-extrabold cursor-pointer">⛶ Full Screen</button>
+                  <button type="button" onClick={() => (window as any).logoutUser?.()} className="px-3 py-2 rounded-xl bg-rose-950/80 border border-rose-500/40 text-rose-200 text-xs font-extrabold cursor-pointer">Keluar</button>
+                </div>
+              </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                 <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/30 px-3.5 py-2.5 flex items-center justify-between text-xs font-bold">
