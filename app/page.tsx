@@ -3688,26 +3688,17 @@ export default function FastAbsensiProApp() {
           <div className="w-full max-w-xl md:max-w-4xl lg:max-w-6xl mx-auto p-3.5 sm:p-5 space-y-4">
             <header className="obsidian-silver-gold-card rounded-3xl p-4 sm:p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div id="emp-header-brand-logo" className="w-12 h-12 rounded-2xl overflow-hidden border border-amber-400/50 shrink-0 shadow-lg" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <h1 className="text-base sm:text-lg font-black gold-text leading-tight truncate">Fast Absensi Pro</h1>
-                      <span className="px-2 py-0.5 rounded-full bg-slate-200/15 border border-slate-300/45 text-slate-100 text-[9px] font-black tracking-wider uppercase inline-flex items-center gap-1">
-                        <i data-lucide="lock" className="w-2.5 h-2.5 text-sky-300" />
-                        <span>SERVER KARYAWAN • MODE TERBATAS</span>
-                      </span>
-                      <span id="emp-realtime-sync-indicator" className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black">● REALTIME SYNC AKTIF</span>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div id="emp-header-brand-logo" className="w-14 h-14 rounded-2xl overflow-hidden border border-amber-400/50 shrink-0 shadow-lg" />
+                  <div className="min-w-0 leading-tight">
+                    <h1 className="text-base sm:text-lg font-black gold-text truncate">Fast Absensi Pro</h1>
+                    <p className="text-[11px] font-mono font-bold text-amber-200/90 mt-0.5">{APP_VERSION}</p>
+                    <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                      <span className="px-2 py-0.5 rounded-full bg-slate-200/15 border border-slate-300/45 text-slate-100 text-[9px] font-black">KARYAWAN</span>
+                      <span id="emp-realtime-sync-indicator" className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black">● SYNC</span>
                     </div>
-                    <p className="text-[10px] font-mono font-bold text-slate-300/85 mt-0.5">{APP_VERSION} • Akses Presensi &amp; Jadwal (Edit/Hapus Terkunci)</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span id="emp-device-profile-badge" className="hidden sm:inline-block px-2.5 py-1.5 rounded-xl bg-zinc-950 border border-slate-400/30 text-[10px] font-mono text-slate-200">ADAPTIVE</span>
-                  <button type="button" id="btn-fs-emp" onClick={() => (window as any).toggleWindowsFullscreen?.()} className="px-2.5 py-2 rounded-xl bg-sky-950/80 border border-sky-400/45 text-sky-200 text-[11px] font-extrabold cursor-pointer">⛶ Full Screen</button>
-                  <button type="button" onClick={() => (window as any).logoutUser?.()} className="px-3 py-2 rounded-xl bg-rose-950/80 border border-rose-500/40 text-rose-200 text-xs font-extrabold cursor-pointer">Keluar</button>
-                </div>
-              </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                 <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/30 px-3.5 py-2.5 flex items-center justify-between text-xs font-bold">
@@ -3799,18 +3790,15 @@ export default function FastAbsensiProApp() {
           <div className="w-full max-w-2xl md:max-w-5xl lg:max-w-7xl mx-auto p-3.5 sm:p-5 space-y-4">
             <header className="gold-4k-card rounded-3xl p-4 sm:p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div id="admin-header-brand-logo" onClick={() => (window as any).handleLogoFrameClick?.()} className="w-12 h-12 rounded-2xl overflow-hidden border border-amber-300/60 shrink-0 cursor-pointer" />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <h1 className="text-base sm:text-lg font-black gold-text truncate">Fast Absensi Pro</h1>
-                      <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-zinc-950 text-[9px] font-black tracking-wider uppercase shadow inline-flex items-center gap-1">
-                        <i data-lucide="shield-check" className="w-2.5 h-2.5" />
-                        <span>SERVER ADMIN • MODE FULL AKSES</span>
-                      </span>
-                      <span id="realtime-sync-indicator" className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black">● REALTIME SYNC AKTIF</span>
+                <div className="flex items-center gap-3 min-w-0">
+                  <div id="admin-header-brand-logo" onClick={() => (window as any).handleLogoFrameClick?.()} className="w-14 h-14 rounded-2xl overflow-hidden border border-amber-300/60 shrink-0 cursor-pointer" />
+                  <div className="min-w-0 leading-tight">
+                    <h1 className="text-base sm:text-lg font-black gold-text truncate">Fast Absensi Pro</h1>
+                    <p className="text-[11px] font-mono font-bold text-amber-200/90 mt-0.5">{APP_VERSION}</p>
+                    <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                      <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-zinc-950 text-[9px] font-black">SERVER ADMIN</span>
+                      <span id="realtime-sync-indicator" className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black">● SYNC</span>
                     </div>
-                    <p className="text-[10px] font-mono font-bold text-amber-200/85 mt-0.5">{APP_VERSION} • Kendali Penuh (Input, Edit, Hapus &amp; Pengaturan Server)</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap shrink-0">
