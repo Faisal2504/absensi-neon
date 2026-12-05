@@ -393,13 +393,14 @@ export default function FastAbsensiProApp() {
       };
     }
 
-    function mergeArrayById(localArr: any[], remoteArr: any[]) {
+    function mergeArrayById(localArr: any[], remoteArr: any[], deletedIds: string[] = []) {
+      const deleted = new Set(deletedIds.map(String));
       const map = new Map<string, any>();
       (Array.isArray(localArr) ? localArr : []).forEach((item) => {
-        if (item && item.id) map.set(String(item.id), item);
+        if (item && item.id && !deleted.has(String(item.id))) map.set(String(item.id), item);
       });
       (Array.isArray(remoteArr) ? remoteArr : []).forEach((item) => {
-        if (item && item.id) {
+        if (item && item.id && !deleted.has(String(item.id))) {
           const prev = map.get(String(item.id));
           map.set(String(item.id), prev ? { ...prev, ...item } : item);
         }
@@ -493,13 +494,25 @@ export default function FastAbsensiProApp() {
     }
 
     function updateRealtimeBadge(online: boolean, label?: string) {
+      const text = label || (online ? "● SYNC CEPAT" : "● DELAY / OFFLINE");
       ["realtime-sync-indicator", "emp-realtime-sync-indicator"].forEach((elId) => {
         const el = document.getElementById(elId);
         if (!el) return;
-        el.textContent = label || (online ? "● REALTIME SYNC AKTIF" : "● OFFLINE VAULT");
+        el.textContent = text;
         el.className = online
           ? "px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black"
-          : "px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[9px] font-black";
+          : "px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[9px] font-black";
+      });
+      // Banner status di admin & karyawan
+      ["admin-sync-status-banner", "emp-sync-status-banner"].forEach((id) => {
+        const banner = document.getElementById(id);
+        if (!banner) return;
+        if (online) {
+          banner.classList.add("hidden");
+        } else {
+          banner.classList.remove("hidden");
+          banner.textContent = "⚠️ Koneksi lambat atau error. Data tetap tersimpan lokal. Coba refresh.";
+        }
       });
     }
 
@@ -555,11 +568,12 @@ export default function FastAbsensiProApp() {
           const merged = sanitizeState({
             employees: remote.employees,
             settings: remote.settings,
-            records: mergeArrayById(st.records, remote.records),
-            lateAlerts: mergeArrayById(st.lateAlerts, remote.lateAlerts),
+            records: mergeArrayById(st.records, remote.records, [...(st.deletedRecordIds || []), ...(remote.deletedRecordIds || [])]),
+            lateAlerts: mergeArrayById(st.lateAlerts, remote.lateAlerts, st.deletedRecordIds || []),
             departureBoards: authoritativeBoards,
             departureBoardsUpdatedAt: authoritativeBoardsTs,
-            bugLogs: mergeArrayById(st.bugLogs, remote.bugLogs)
+            bugLogs: mergeArrayById(st.bugLogs, remote.bugLogs),
+            deletedRecordIds: Array.from(new Set([...(st.deletedRecordIds || []), ...(remote.deletedRecordIds || [])]))
           });
           const beforeStr = JSON.stringify(_memoryState);
           const afterStr = JSON.stringify(merged);
@@ -591,7 +605,7 @@ export default function FastAbsensiProApp() {
       if (immediatePush) {
         pushStateToCloud(clean, forceReplace);
       } else {
-        _cloudPushTimer = setTimeout(() => { pushStateToCloud(clean, forceReplace); }, 180);
+        _cloudPushTimer = setTimeout(() => { pushStateToCloud(clean, forceReplace); }, 50);
       }
     }
 
@@ -2489,6 +2503,8 @@ export default function FastAbsensiProApp() {
           sessionStorage.removeItem(`IZIN_NOTIFIED_${recId}_${stt}`);
         });
       } catch (e) {}
+      // Hentikan suara yang sedang berjalan agar notifikasi langsung diam
+      try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch (e) {}
       st.records = st.records.filter((r: any) => r.id !== recId);
       st.lateAlerts = st.lateAlerts.filter((a: any) => a.recId !== recId);
       saveState(st, true, true, true);
@@ -3495,7 +3511,7 @@ export default function FastAbsensiProApp() {
     // REALTIME POLLING SUPER CEPAT SETIAP 2 DETIK + STORAGE EVENT + FOCUS + VISIBILITY
     const syncPoller = setInterval(() => {
       pullStateFromCloud();
-    }, 2000);
+    }, 600);
 
     const onFocusSync = () => pullStateFromCloud();
     const onVisibilitySync = () => { if (!document.hidden) pullStateFromCloud(); };
@@ -3766,6 +3782,7 @@ export default function FastAbsensiProApp() {
                     <div id="emp-izin-photo-preview"></div>
                   </div>
                   <div id="emp-izin-status-box" className="space-y-2"></div>
+                  <div id="emp-sync-status-banner" className="hidden rounded-xl bg-rose-950/70 border border-rose-400/40 px-3 py-2 text-[11px] text-rose-200 font-bold" />
                 </div>
               </div>
 
@@ -3842,6 +3859,7 @@ export default function FastAbsensiProApp() {
                 <p id="system-update-notes" className="text-emerald-100/90 mt-1 text-[11px]">Fitur baru telah ditambahkan. Segarkan halaman atau unduh ulang aplikasi.</p>
                 <button type="button" onClick={() => { localStorage.setItem("FAST_ABSENSI_SEEN_VERSION", APP_VERSION); document.getElementById("system-update-banner")?.classList.add("hidden"); }} className="mt-2 px-3 py-1 rounded-lg bg-emerald-500 text-white text-[10px] font-black">Mengerti</button>
               </div>
+              <div id="admin-sync-status-banner" className="hidden rounded-xl bg-rose-950/70 border border-rose-400/40 px-3 py-2 text-[11px] text-rose-200 font-bold" />
 
               </div>
 
