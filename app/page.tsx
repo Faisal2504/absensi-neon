@@ -231,10 +231,10 @@ export default function FastAbsensiProApp() {
     const SHORT_MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 
     const DEFAULT_EMPLOYEES = [
-      { id: "AP-SCRTY-22112026.0001", pin: "11011", name: "ANGGAR PERMADI", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" } },
-      { id: "DDS-SCRTY-22112026.0002", pin: "220022", name: "DANAR SEPTIAN SUGIYANTO", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "P", Kam: "S", Jum: "S", Sab: "OFF", Min: "M" } },
-      { id: "JRA-SCRTY-22112026.0003", pin: "330033", name: "JULDA REKSA ADI", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "S", Sel: "S", Rab: "M", Kam: "M", Jum: "OFF", Sab: "P", Min: "P" } },
-      { id: "LJ-SCRTY-22112026.0004", pin: "44044", name: "LATIF JUNIYANTON", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "M", Sel: "OFF", Rab: "P", Kam: "P", Jum: "S", Sab: "S", Min: "M" } }
+      { id: "AP-SCRTY-22112026.0001", pin: "11011", name: "ANGGAR PERMADI", wa: "", qrEnabled: false, unLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" } },
+      { id: "DDS-SCRTY-22112026.0002", pin: "220022", name: "DANAR SEPTIAN SUGIYANTO", wa: "", qrEnabled: false, unLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "P", Kam: "S", Jum: "S", Sab: "OFF", Min: "M" } },
+      { id: "JRA-SCRTY-22112026.0003", pin: "330033", name: "JULDA REKSA ADI", wa: "", qrEnabled: false, unLocked: true, schedule: { Sen: "S", Sel: "S", Rab: "M", Kam: "M", Jum: "OFF", Sab: "P", Min: "P" } },
+      { id: "LJ-SCRTY-22112026.0004", pin: "44044", name: "LATIF JUNIYANTON", wa: "", qrEnabled: false, unLocked: true, schedule: { Sen: "M", Sel: "OFF", Rab: "P", Kam: "P", Jum: "S", Sab: "S", Min: "M" } }
     ];
 
     const DEFAULT_SETTINGS = {
