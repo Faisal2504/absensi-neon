@@ -1,0 +1,84 @@
+name: Turso encrypted backup to Cloudflare R2
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 */6 * * *' # Every 6 hours (UTC)
+
+permissions:
+  contents: read
+
+concurrency:
+  group: turso-r2-production-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Turso CLI
+        run: |
+          curl -sSfL https://get.tur.so/install.sh | bash
+          echo "$HOME/.turso" >> "$GITHUB_PATH"
+          test -x "$HOME/.turso/turso"
+          "$HOME/.turso/turso" --version
+
+      - name: Export and encrypt production database
+        env:
+          TURSO_API_TOKEN: ${{ secrets.TURSO_API_TOKEN }}
+          TURSO_DATABASE_URL: ${{ vars.TURSO_DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$TURSO_API_TOKEN" || { echo "Missing production TURSO_API_TOKEN."; exit 1; }
+          test -n "$TURSO_DATABASE_URL" || { echo "Missing production TURSO_DATABASE_URL."; exit 1; }
+          test -n "$BACKUP_ENCRYPTION_KEY" || { echo "Missing production BACKUP_ENCRYPTION_KEY."; exit 1; }
+          expected_host="fast-absensi-pro-mfr-faisal2504.aws-ap-southeast-1.turso.io"
+          actual_host="$(node -e 'try { process.stdout.write(new URL(process.env.TURSO_DATABASE_URL).hostname) } catch { process.exit(1) }')"
+          if [ "$actual_host" != "$expected_host" ]; then
+            echo "Refusing backup: configured URL is not the verified production Turso database."
+            exit 1
+          fi
+          mkdir -p backup
+          backup_file="backup/turso-absensi-$(date -u +%Y%m%dT%H%M%SZ).sql.enc"
+          # Do not persist plaintext SQL to disk.
+          turso db shell fast-absensi-pro-mfr .dump |
+            openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 \
+              -pass env:BACKUP_ENCRYPTION_KEY -out "$backup_file"
+          test -s "$backup_file"
+          sha256sum "$backup_file" > "$backup_file.sha256"
+
+      - name: Upload encrypted archive and checksum to private R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+        run: |
+          set -euo pipefail
+          test -n "$AWS_ACCESS_KEY_ID" || { echo "Missing R2_ACCESS_KEY_ID."; exit 1; }
+          test -n "$AWS_SECRET_ACCESS_KEY" || { echo "Missing R2_SECRET_ACCESS_KEY."; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "Missing CLOUDFLARE_ACCOUNT_ID."; exit 1; }
+          test -n "$R2_BUCKET_NAME" || { echo "Missing R2_BUCKET_NAME."; exit 1; }
+          command -v aws >/dev/null || { echo "AWS CLI is unavailable on this runner."; exit 1; }
+          backup_file="$(find backup -maxdepth 1 -type f -name '*.sql.enc' -print -quit)"
+          test -s "$backup_file"
+          endpoint="https://${CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          object="turso/production/$(basename "$backup_file")"
+          aws s3 cp "$backup_file" "s3://${R2_BUCKET_NAME}/${object}" --endpoint-url "$endpoint" --only-show-errors
+          aws s3 cp "$backup_file.sha256" "s3://${R2_BUCKET_NAME}/${object}.sha256" --endpoint-url "$endpoint" --only-show-errors
+          echo "R2 upload completed."
+
+      - name: Keep a second encrypted copy in GitHub Actions
+        uses: actions/upload-artifact@v4
+        with:
+          name: turso-r2-backup-${{ github.run_id }}
+          path: backup/*.sql.enc*
+          if-no-files-found: error
+          retention-days: 30
