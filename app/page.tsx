@@ -568,12 +568,12 @@ export default function FastAbsensiProApp() {
           const merged = sanitizeState({
             employees: remote.employees,
             settings: remote.settings,
-            records: mergeArrayById(st.records, remote.records, [...(st.deletedRecordIds || []), ...(remote.deletedRecordIds || [])]),
-            lateAlerts: mergeArrayById(st.lateAlerts, remote.lateAlerts, st.deletedRecordIds || []),
+            records: mergeArrayById(st.records, remote.records, [...((st as any).deletedRecordIds || []), ...((remote as any).deletedRecordIds || [])]),
+            lateAlerts: mergeArrayById(st.lateAlerts, remote.lateAlerts, (st as any).deletedRecordIds || []),
             departureBoards: authoritativeBoards,
             departureBoardsUpdatedAt: authoritativeBoardsTs,
             bugLogs: mergeArrayById(st.bugLogs, remote.bugLogs),
-            deletedRecordIds: Array.from(new Set([...(st.deletedRecordIds || []), ...(remote.deletedRecordIds || [])]))
+            deletedRecordIds: Array.from(new Set([...((st as any).deletedRecordIds || []), ...((remote as any).deletedRecordIds || [])]))
           });
           const beforeStr = JSON.stringify(_memoryState);
           const afterStr = JSON.stringify(merged);
