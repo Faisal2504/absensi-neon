@@ -2,6 +2,11 @@
 
 import React, { useEffect } from "react";
 
+// ============================================================
+// UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
+const APP_VERSION = "V.1.0.2.0";
+// ============================================================
+
 const CUSTOM_LUXURY_CSS = `
   * { font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
   .mono { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
@@ -199,8 +204,13 @@ export default function FastAbsensiProApp() {
       lng: 109.7446830
     });
 
+
+    const SYSTEM_CHANGELOG = [
+      { version: APP_VERSION, date: "2026-12-05", notes: ["Karyawan baru: Anggar, Danar, Julda, Latif (ID & PIN terkunci)", "Banner MASUK dinamis (masuk=1, keluar=0)", "Centang + hapus selektif di timesheet", "Laporan XLS/PDF/CSV dengan foto otomatis", "Logo MURINDA asli di kop", "Notifikasi izin hilang saat dihapus admin", "Penilaian Rajin/Malas 30 hari"] }
+    ];
+
     const SYSTEM_IMMUTABLE_CORE = Object.freeze({
-      engineVersion: "Engine V.1.0.2.25.04.97",
+      engineVersion: APP_VERSION,
       lockedGps: LOCKED_CENTER_GPS,
       adminOnlyMutation: true,
       preserveDataOnUpgrade: true
@@ -221,11 +231,10 @@ export default function FastAbsensiProApp() {
     const SHORT_MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 
     const DEFAULT_EMPLOYEES = [
-      { id: "ABZ-Cantik-Mpi.22112026.0000", pin: "0000", name: "Amelia", wa: "6281200000000", qrEnabled: false, unLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" } },
-      { id: "AP-SCRTY-MPI.22112026.0001", pin: "0001", name: "Rizky Pratama", wa: "6281200000001", qrEnabled: false, isLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "P", Kam: "S", Jum: "S", Sab: "OFF", Min: "M" } },
-      { id: "AP-SCRTY-MPI.22112026.0002", pin: "0002", name: "Budi Santoso", wa: "6281200000002", qrEnabled: false, isLocked: true, schedule: { Sen: "S", Sel: "S", Rab: "M", Kam: "M", Jum: "OFF", Sab: "P", Min: "P" } },
-      { id: "AP-SCRTY-MPI.22112026.0003", pin: "0003", name: "Dimas Saputra", wa: "6281200000003", qrEnabled: false, isLocked: true, schedule: { Sen: "M", Sel: "OFF", Rab: "P", Kam: "P", Jum: "S", Sab: "S", Min: "M" } },
-      { id: "AP-SCRTY-MPI.22112026.0004", pin: "0004", name: "Hendra Wijaya", wa: "6281200000004", qrEnabled: false, isLocked: true, schedule: { Sen: "P/M", Sel: "P", Rab: "OFF", Kam: "M", Jum: "P", Sab: "S", Min: "S" } }
+      { id: "AP-SCRTY-22112026.0001", pin: "0001", name: "ANGGAR PERMADI", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" } },
+      { id: "DDS-SCRTY-22112026.0002", pin: "0002", name: "DANAR SEPTIAN SUGIYANTO", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "P", Kam: "S", Jum: "S", Sab: "OFF", Min: "M" } },
+      { id: "JRA-SCRTY-22112026.0003", pin: "0003", name: "JULDA REKSA ADI", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "S", Sel: "S", Rab: "M", Kam: "M", Jum: "OFF", Sab: "P", Min: "P" } },
+      { id: "LJ-SCRTY-22112026.0004", pin: "0004", name: "LATIF JUNIYANTON", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "M", Sel: "OFF", Rab: "P", Kam: "P", Jum: "S", Sab: "S", Min: "M" } }
     ];
 
     const DEFAULT_SETTINGS = {
@@ -2512,6 +2521,80 @@ export default function FastAbsensiProApp() {
       document.querySelectorAll(".rec-select-cb").forEach((cb: any) => { cb.checked = checked; });
     };
 
+    w.filterPhotoGallery = (mode: string) => {
+      (window as any)._photoFilterMode = mode;
+      renderAll();
+    };
+
+    w.deleteSelectedPhotos = () => {
+      if (!requireAdminPrivilege("Hapus Foto")) return;
+      const cbs = document.querySelectorAll(".photo-select-cb:checked");
+      if (!cbs.length) { showToast("Centang foto yang ingin dihapus.", "warning"); return; }
+      const st = getState();
+      cbs.forEach((cb: any) => {
+        const recId = cb.dataset.recId;
+        const side = cb.dataset.side;
+        const rec = st.records.find((r: any) => r.id === recId);
+        if (rec) {
+          if (side === "in") rec.photoIn = "";
+          if (side === "out") rec.photoOut = "";
+          if (side === "izin") rec.izinPhoto = "";
+        }
+      });
+      saveState(st, true, true, true);
+      renderAll();
+      showToast("Foto terpilih dihapus.", "info");
+    };
+
+    w.downloadSelectedPhotos = () => {
+      const cbs = document.querySelectorAll(".photo-select-cb:checked");
+      if (!cbs.length) { showToast("Centang foto yang ingin diunduh.", "warning"); return; }
+      let count = 0;
+      cbs.forEach((cb: any) => {
+        const src = cb.dataset.src;
+        if (src && src.length > 20) {
+          const a = document.createElement("a");
+          a.href = src;
+          a.download = `Foto_${cb.dataset.side || "absen"}_${Date.now()}.jpg`;
+          a.click();
+          count++;
+        }
+      });
+      showToast(`✓ ${count} foto diunduh.`, "success");
+    };
+
+    w.resetRankingPeriod = () => {
+      if (!requireAdminPrivilege("Reset Penilaian")) return;
+      const st = getState();
+      st.rankingResetAt = Date.now();
+      saveState(st, true, true, true);
+      renderAll();
+      showToast("Periode penilaian direset. Hitung ulang dari hari ini.", "info");
+    };
+
+    function computeEmployeeRanking(st: any) {
+      const now = Date.now();
+      const resetAt = st.rankingResetAt || (now - 30 * 24 * 3600 * 1000);
+      const days30 = 30 * 24 * 3600 * 1000;
+      if (now - resetAt > days30) st.rankingResetAt = now;
+      const cutoff = st.rankingResetAt || (now - days30);
+      const scores: Record<string, { name: string; onTime: number; late: number; total: number }> = {};
+      (st.records || []).forEach((r: any) => {
+        const recTime = new Date(r.dateKey).getTime();
+        if (recTime < cutoff) return;
+        const stt = String(r.status || "").toUpperCase();
+        if (stt === "IZIN" || stt.includes("IZIN") || stt === "SAKIT" || stt === "CUTI") return;
+        if (!scores[r.empId]) scores[r.empId] = { name: r.empName, onTime: 0, late: 0, total: 0 };
+        scores[r.empId].total++;
+        if (stt === "TELAT" || (r.lateMinutes || 0) > 0) scores[r.empId].late++;
+        else scores[r.empId].onTime++;
+      });
+      return Object.entries(scores)
+        .map(([id, s]) => ({ id, ...s, score: s.total ? Math.round((s.onTime / s.total) * 100) : 0 }))
+        .sort((a, b) => b.score - a.score);
+    }
+
+
     w.deleteSelectedEmployeeLogs = () => {
       if (!requireAdminPrivilege("Hapus Log Filter", true)) return;
       const st = getState();
@@ -3007,30 +3090,53 @@ export default function FastAbsensiProApp() {
 
       const galleryEl = document.getElementById("admin-photo-gallery");
       const galleryCount = document.getElementById("admin-photo-count");
-      const photoRecs = st.records.filter((r: any) => r.photoIn || r.photoOut);
+      const filterMode = (window as any)._photoFilterMode || "ALL";
+      const photoRecs = st.records.filter((r: any) => {
+        if (!r.photoIn && !r.photoOut && !r.izinPhoto) return false;
+        if (filterMode === "MASUK") return !!r.photoIn;
+        if (filterMode === "KELUAR") return !!r.photoOut;
+        if (filterMode === "TELAT") return String(r.status || "").toUpperCase() === "TELAT" && !!r.photoIn;
+        return true;
+      });
       if (galleryCount) galleryCount.textContent = `${photoRecs.length} FOTO`;
       if (galleryEl) {
         galleryEl.innerHTML = photoRecs.length === 0
-          ? `<p class="col-span-full text-center text-[11px] text-zinc-400 py-3">Belum ada foto selfie/GPS terunggah pada sesi ini.</p>`
-          : photoRecs.slice(0, 10).map((r: any) => {
-              const side = r.photoIn ? "in" : "out";
-              const thumb = r.photoIn || r.photoOut;
-              const marker = r.authMarkerIn || r.authMarkerOut || "MFR-AUTH-VERIFIED";
+          ? `<p class="col-span-full text-center text-[11px] text-zinc-400 py-3">Belum ada foto pada filter ini.</p>`
+          : photoRecs.slice(0, 16).map((r: any) => {
+              const side = r.photoIn ? "in" : (r.photoOut ? "out" : "izin");
+              const thumb = r.photoIn || r.photoOut || r.izinPhoto;
+              const label = side === "in" ? "MASUK" : (side === "out" ? "KELUAR" : "IZIN");
               return `
-                <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 overflow-hidden text-[10px]">
-                  <img src="${thumb}" alt="Bukti" onClick="inspectPhotoRecord('${r.id}','${side}')" class="w-full h-32 object-cover cursor-pointer" />
-                  <div class="p-2 space-y-1">
+                <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 overflow-hidden text-[10px] relative">
+                  <input type="checkbox" class="photo-select-cb absolute top-1.5 left-1.5 w-4 h-4" data-rec-id="${r.id}" data-side="${side}" data-src="${thumb}" />
+                  <img src="${thumb}" alt="Bukti" onClick="inspectPhotoRecord('${r.id}','${side}')" class="w-full h-28 object-cover cursor-pointer" />
+                  <div class="p-2 space-y-0.5">
                     <p class="font-black text-amber-100 truncate">${escapeHtml(r.empName)}</p>
-                    <p class="text-zinc-400 font-mono">${formatShortDateSlash(r.dateKey)} • ${escapeHtml(r.timeIn)}</p>
-                    <p class="font-mono text-[9px] text-emerald-300 truncate">✓ ${escapeHtml(marker)}</p>
+                    <p class="text-zinc-400 font-mono text-[9px]">${formatShortDateSlash(r.dateKey)} • ${label}</p>
                     <div class="flex gap-1 pt-0.5">
-                      <button type="button" onclick="inspectPhotoRecord('${r.id}','${side}')" class="flex-1 py-1 rounded bg-sky-500/20 border border-sky-400/35 text-sky-200 font-bold">GPS &amp; Auth</button>
-                      <button type="button" onclick="editAttendanceRecord('${r.id}')" class="px-2 py-1 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 font-bold">Edit</button>
-                      <button type="button" onclick="clearSinglePhotoSide('${r.id}','${side}')" class="px-2 py-1 rounded bg-rose-950 border border-rose-500/40 text-rose-300 font-bold">Hapus</button>
+                      <button type="button" onclick="inspectPhotoRecord('${r.id}','${side}')" class="flex-1 py-1 rounded bg-sky-500/20 border border-sky-400/35 text-sky-200 font-bold text-[9px]">Lihat</button>
+                      <button type="button" onclick="editAttendanceRecord('${r.id}')" class="px-1.5 py-1 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 font-bold text-[9px]">Edit</button>
+                      <button type="button" onclick="clearSinglePhotoSide('${r.id}','${side}')" class="px-1.5 py-1 rounded bg-rose-950 border border-rose-500/40 text-rose-300 font-bold text-[9px]">Hapus</button>
                     </div>
                   </div>
                 </div>`;
             }).join("");
+      }
+
+      const rankEl = document.getElementById("admin-ranking-list");
+      if (rankEl && typeof computeEmployeeRanking === "function") {
+        const ranking = computeEmployeeRanking(st);
+        if (!ranking.length) {
+          rankEl.innerHTML = `<p class="text-center text-zinc-400 py-2">Belum ada data penilaian 30 hari.</p>`;
+        } else {
+          const best = ranking[0];
+          const worst = ranking[ranking.length - 1];
+          rankEl.innerHTML = `
+            <div class="rounded-lg bg-emerald-950/50 border border-emerald-400/30 px-2 py-1.5 flex justify-between"><span class="text-emerald-300 font-black">Paling Rajin</span><span class="text-emerald-100">${escapeHtml(best.name)} (${best.score}%)</span></div>
+            <div class="rounded-lg bg-rose-950/50 border border-rose-400/30 px-2 py-1.5 flex justify-between"><span class="text-rose-300 font-black">Paling Malas</span><span class="text-rose-100">${escapeHtml(worst.name)} (${worst.score}%)</span></div>
+            ${ranking.map((r: any, i: number) => `<div class="flex justify-between px-1 text-zinc-300"><span>${i + 1}. ${escapeHtml(r.name)}</span><span class="font-mono">${r.onTime}/${r.total} tepat • ${r.score}%</span></div>`).join("")}
+          `;
+        }
       }
 
       const bugEl = document.getElementById("admin-bug-logs");
@@ -3480,7 +3586,7 @@ export default function FastAbsensiProApp() {
               <input type="file" id="apk-logo-upload" accept="image/*" className="hidden" onChange={(e) => (window as any).handleApkLogoUpload?.(e)} />
               <div>
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight gold-text drop-shadow">Fast Absensi Pro MFR</h1>
-                <p className="text-[11px] font-mono font-bold tracking-[0.26em] text-amber-200/85 uppercase mt-1">ENGINE V.1.0.2.25.04.97</p>
+                <p className="text-[11px] font-mono font-bold tracking-[0.26em] text-amber-200/85 uppercase mt-1">ENGINE {APP_VERSION}</p>
               </div>
             </div>
 
@@ -3593,7 +3699,7 @@ export default function FastAbsensiProApp() {
                       </span>
                       <span id="emp-realtime-sync-indicator" className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black">● REALTIME SYNC AKTIF</span>
                     </div>
-                    <p className="text-[10px] font-mono font-bold text-slate-300/85 mt-0.5">Engine V.1.0.2.25.04.97 • Akses Presensi &amp; Jadwal (Edit/Hapus Terkunci)</p>
+                    <p className="text-[10px] font-mono font-bold text-slate-300/85 mt-0.5">{APP_VERSION} • Akses Presensi &amp; Jadwal (Edit/Hapus Terkunci)</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -3704,7 +3810,7 @@ export default function FastAbsensiProApp() {
                       </span>
                       <span id="realtime-sync-indicator" className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black">● REALTIME SYNC AKTIF</span>
                     </div>
-                    <p className="text-[10px] font-mono font-bold text-amber-200/85 mt-0.5">Engine V.1.0.2.25.04.97 • Kendali Penuh (Input, Edit, Hapus &amp; Pengaturan Server)</p>
+                    <p className="text-[10px] font-mono font-bold text-amber-200/85 mt-0.5">{APP_VERSION} • Kendali Penuh (Input, Edit, Hapus &amp; Pengaturan Server)</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap shrink-0">
@@ -3736,6 +3842,13 @@ export default function FastAbsensiProApp() {
                     <button type="button" onClick={() => (window as any).copyProductionUrl?.()} className="px-2 py-1 rounded-lg bg-zinc-900 border border-amber-400/35 text-amber-200 font-bold cursor-pointer">Salin URL</button>
                   </div>
                 </div>
+
+              <div id="system-update-banner" className="hidden rounded-2xl bg-emerald-950/80 border border-emerald-400/40 p-3 text-xs">
+                <p className="font-black text-emerald-300">🔄 Pembaruan Sistem Tersedia</p>
+                <p id="system-update-notes" className="text-emerald-100/90 mt-1 text-[11px]">Fitur baru telah ditambahkan. Segarkan halaman atau unduh ulang aplikasi.</p>
+                <button type="button" onClick={() => { localStorage.setItem("FAST_ABSENSI_SEEN_VERSION", APP_VERSION); document.getElementById("system-update-banner")?.classList.add("hidden"); }} className="mt-2 px-3 py-1 rounded-lg bg-emerald-500 text-white text-[10px] font-black">Mengerti</button>
+              </div>
+
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -3777,7 +3890,24 @@ export default function FastAbsensiProApp() {
                     <h3 className="text-xs font-black uppercase text-amber-300">2. Galeri Bukti Foto Absensi &amp; GPS Maps</h3>
                     <span id="admin-photo-count" className="px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/35 text-[10px] font-black text-amber-200">0 FOTO</span>
                   </div>
+                  <div className="flex flex-wrap gap-1.5 text-[10px]">
+                    <button type="button" onClick={() => (window as any).filterPhotoGallery?.("ALL")} className="px-2 py-1 rounded bg-zinc-800 text-zinc-200 font-bold">Semua</button>
+                    <button type="button" onClick={() => (window as any).filterPhotoGallery?.("MASUK")} className="px-2 py-1 rounded bg-emerald-500/20 text-emerald-200 font-bold">Masuk</button>
+                    <button type="button" onClick={() => (window as any).filterPhotoGallery?.("KELUAR")} className="px-2 py-1 rounded bg-rose-500/20 text-rose-200 font-bold">Keluar</button>
+                    <button type="button" onClick={() => (window as any).filterPhotoGallery?.("TELAT")} className="px-2 py-1 rounded bg-amber-500/20 text-amber-200 font-bold">Telat</button>
+                    <button type="button" onClick={() => (window as any).deleteSelectedPhotos?.()} className="px-2 py-1 rounded bg-rose-700 text-white font-bold">Hapus Centang</button>
+                    <button type="button" onClick={() => (window as any).downloadSelectedPhotos?.()} className="px-2 py-1 rounded bg-sky-600 text-white font-bold">Download Centang</button>
+                  </div>
                   <div id="admin-photo-gallery" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 gap-2.5" />
+                </div>
+
+                <div className="obsidian-gold-card rounded-3xl p-4 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-black uppercase text-amber-300">Penilaian Rajin / Malas (30 Hari)</h3>
+                    <button type="button" onClick={() => (window as any).resetRankingPeriod?.()} className="px-2 py-1 rounded bg-zinc-800 text-[10px] text-zinc-200 font-bold">Reset Periode</button>
+                  </div>
+                  <div id="admin-ranking-list" className="space-y-1.5 text-[11px]" />
+                  <p className="text-[9px] text-zinc-500">Dihitung dari ketepatan jam masuk. Reset otomatis setiap 30 hari.</p>
                 </div>
 
                 {/* 3. MONITOR BUG SERVER & AUTO-HEAL ENGINE */}
