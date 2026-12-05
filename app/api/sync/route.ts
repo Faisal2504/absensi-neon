@@ -57,14 +57,14 @@ async function runTursoPipeline(statements: { sql: string; args?: any[] }[]) {
   }));
   requests.push({ type: "close" });
 
+  // Tanpa properti 'cache' agar kompatibel dengan Cloudflare Edge Runtime
   const res = await fetch(cfg.httpUrl, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${cfg.authToken}`,
       "Content-Type": "application/json"
     },
-    body: JSON.stringify({ requests }),
-    cache: "no-store"
+    body: JSON.stringify({ requests })
   });
 
   if (!res.ok) {
@@ -167,7 +167,6 @@ async function writeToTurso(stateObj: any) {
   try {
     await runTursoPipeline([{ sql: upsertSql, args: [serialized, now] }]);
   } catch (err: any) {
-    // Buat tabel otomatis hanya jika belum ada
     if (String(err?.message || "").toLowerCase().includes("no such table")) {
       await runTursoPipeline([
         {
@@ -192,7 +191,6 @@ export async function GET(req: Request) {
   const tursoReady = Boolean(getTursoConfig());
 
   try {
-    // 1. Jalur super-cepat: jika client sudah punya versi & cocok di edge/Turso, jangan kirim JSON besar
     if (clientVersion > 0) {
       if (
         memoryVaultState &&
@@ -234,7 +232,6 @@ export async function GET(req: Request) {
       }
     }
 
-    // 2. Ambil state lengkap hanya jika versi berbeda atau pemuatan pertama
     const result = await readFromTursoFull();
 
     return NextResponse.json(
@@ -279,7 +276,6 @@ export async function POST(req: Request) {
     );
     const updatedBy = String(body?.updatedBy || (forceReplace ? "Admin" : "Karyawan"));
 
-    // Jika Admin melakukan forceReplace, langsung tulis tanpa perlu baca data lama (2x lebih cepat)
     const existingResult = forceReplace ? null : await readFromTursoFull();
     const merged = smartMergeStates(existingResult?.state || null, incomingState, forceReplace);
 
