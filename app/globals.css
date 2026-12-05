@@ -1,3 +1,146 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap');
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+
+:root { color-scheme: dark; }
+html, body { min-height: 100%; background: #080705; }
+body { font-family: Inter, ui-sans-serif, system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+button, input, select, textarea, a, label { touch-action: manipulation; }
+input, textarea, select { user-select: text !important; -webkit-user-select: text !important; }
+
+/* LOGIN — purple metallic glitter, one switchable Admin/Karyawan gate */
+.fast-login-screen {
+  position: relative; isolation: isolate; overflow: hidden; min-height: 100svh;
+  gap: 18px; padding-top: max(28px, env(safe-area-inset-top));
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+  color: #f4f4f5;
+  background:
+    radial-gradient(circle at 16% 16%, rgba(217,70,239,.36), transparent 44%),
+    radial-gradient(circle at 84% 22%, rgba(139,92,246,.40), transparent 46%),
+    radial-gradient(circle at 50% 88%, rgba(236,72,153,.30), transparent 52%),
+    linear-gradient(145deg,#110522 0%,#250b46 48%,#140628 100%);
+}
+.fast-login-screen::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background-image:
+    radial-gradient(rgba(255,255,255,.78) 1px,transparent 1px),
+    radial-gradient(rgba(244,114,182,.62) 1px,transparent 1px),
+    radial-gradient(rgba(250,204,21,.52) 1px,transparent 1px);
+  background-size: 44px 44px,66px 66px,88px 88px;
+  background-position: 0 0,20px 26px,38px 12px;
+  opacity: .38; animation: fast-glitter-shimmer 12s ease-in-out infinite;
+}
+@keyframes fast-glitter-shimmer { 0%,100% { transform:translateY(0);opacity:.34; } 50% { transform:translateY(-8px);opacity:.52; } }
+.fast-login-brand { display:flex; flex-direction:column; align-items:center; text-align:center; gap:7px; position:relative; z-index:1; }
+.fast-login-brand img {
+  width:96px; height:96px; object-fit:contain; border-radius:25px; padding:5px;
+  background:linear-gradient(145deg,#fef3c7,#d4af37 52%,#92400e);
+  border:1px solid rgba(255,236,170,.8); box-shadow:0 14px 38px rgba(236,72,153,.34);
+}
+.fast-login-brand h1 {
+  margin:0; font-size:clamp(25px,5vw,34px); line-height:1.1; font-weight:950; letter-spacing:-.035em;
+  background:linear-gradient(135deg,#fef9c3 0%,#facc15 36%,#d4af37 72%,#fef08a 100%);
+  -webkit-background-clip:text; background-clip:text; color:transparent;
+  filter:drop-shadow(0 2px 8px rgba(212,175,55,.22));
+}
+.fast-login-brand p { margin:0; color:rgba(253,230,138,.86); font:800 10px 'JetBrains Mono',monospace; letter-spacing:.18em; }
+.fast-login-card {
+  position:relative; z-index:1; width:min(100%,460px); display:flex; flex-direction:column; gap:16px !important;
+  border-radius:30px !important; padding:clamp(20px,4vw,28px) !important; backdrop-filter:blur(22px);
+}
+/* Avoid combining flex gap with Tailwind space-y margins on the login form. */
+.fast-login-card > :not([hidden]) ~ :not([hidden]) { margin-top:0 !important; }
+.fast-login-card-admin {
+  color:#fef3c7; background:linear-gradient(160deg,rgba(22,18,12,.96),rgba(9,8,7,.98)) !important;
+  border:1.5px solid rgba(212,175,55,.72) !important;
+  box-shadow:0 26px 66px rgba(0,0,0,.8),inset 0 1px 0 rgba(254,240,138,.44),0 0 36px rgba(212,175,55,.24) !important;
+}
+.fast-login-card-employee {
+  color:#e2e8f0; background:linear-gradient(160deg,rgba(20,26,36,.96),rgba(10,14,20,.98)) !important;
+  border:1.5px solid rgba(226,232,240,.62) !important;
+  box-shadow:0 26px 64px rgba(0,0,0,.76),inset 0 1px 0 rgba(255,255,255,.3),0 0 32px rgba(148,163,184,.2) !important;
+}
+.fast-login-tabs { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:6px; border-radius:18px; background:rgba(0,0,0,.62); border:1px solid rgba(255,255,255,.14); }
+.fast-login-tab { min-height:42px; padding:10px 8px; border-radius:12px; color:#d4d4d8; font-size:11px; font-weight:900; letter-spacing:.07em; transition:transform .16s ease,filter .16s ease; }
+.fast-login-tab:active { transform:scale(.98); }
+.fast-login-card-admin .fast-login-tab.active {
+  color:#1c1304; background:linear-gradient(135deg,#fef08a 0%,#eab308 46%,#b45309 100%);
+  box-shadow:0 8px 24px rgba(212,175,55,.3),inset 0 1px 0 #fef9c3;
+}
+.fast-login-card-employee .fast-login-tab.active {
+  color:#090d16; background:linear-gradient(135deg,#f8fafc 0%,#cbd5e1 48%,#94a3b8 100%);
+  box-shadow:0 8px 24px rgba(148,163,184,.3),inset 0 1px 0 #fff;
+}
+.fast-login-card label, .fast-login-card p { color:#d4d4d8; }
+.fast-login-card input:not([type=file]) {
+  width:100%; min-height:44px; padding:11px 13px; border-radius:12px;
+  color:#f8fafc !important; background:rgba(3,5,10,.9) !important;
+  border:1px solid rgba(148,163,184,.38) !important; outline:none;
+}
+.fast-login-card input:focus { border-color:#facc15 !important; box-shadow:0 0 0 3px rgba(250,204,21,.12); }
+.fast-login-card input::placeholder { color:#71717a; }
+.fast-login-card-admin button[type=submit] {
+  min-height:48px; border-radius:16px; color:#160e02 !important;
+  background:linear-gradient(135deg,#fef08a 0%,#eab308 46%,#b45309 100%) !important;
+  border:1px solid rgba(254,240,138,.8); font-weight:950; letter-spacing:.06em;
+  box-shadow:0 8px 26px rgba(212,175,55,.38),inset 0 1px 0 #fef9c3;
+}
+.fast-login-card-employee button[type=submit] {
+  min-height:48px; border-radius:16px; color:#090d16 !important;
+  background:linear-gradient(135deg,#f8fafc 0%,#cbd5e1 48%,#94a3b8 100%) !important;
+  border:1px solid rgba(226,232,240,.8); font-weight:950; letter-spacing:.05em;
+  box-shadow:0 8px 24px rgba(148,163,184,.3),inset 0 1px 0 #fff;
+}
+.fast-login-secondary-button { padding:10px 8px; border-radius:12px; background:rgba(255,255,255,.07); border:1px solid rgba(212,175,55,.35); color:#fde68a; font-size:11px; font-weight:800; }
+.fast-login-lock-button { padding:10px 8px; border-radius:12px; background:rgba(8,47,73,.5); border:1px solid rgba(56,189,248,.38); color:#bae6fd; font-size:11px; font-weight:800; }
+.fast-login-card .text-emerald-700, .fast-login-card .text-slate-500 { color:#a1a1aa !important; }
+.fast-login-card .bg-emerald-50, .fast-login-card .bg-slate-50 { background:rgba(0,0,0,.45) !important; border-color:rgba(212,175,55,.2) !important; color:#d4d4d8 !important; }
+.fast-login-card .text-slate-900, .fast-login-card .text-slate-800, .fast-login-card .text-slate-600 { color:#e4e4e7 !important; }
+
+/* DASHBOARDS — obsidian black + 24K gold luxury */
+.fast-dashboard-screen {
+  min-height:100svh; color:#f4f4f5 !important;
+  background:
+    radial-gradient(circle at 50% 0%,rgba(212,175,55,.14),transparent 46%),
+    radial-gradient(circle at 10% 35%,rgba(180,83,9,.08),transparent 42%),
+    linear-gradient(180deg,#0e0c09 0%,#080705 55%,#050403 100%) !important;
+}
+.fast-dashboard-screen header {
+  color:#f4f4f5 !important; background:linear-gradient(160deg,rgba(22,18,12,.96),rgba(9,8,7,.98)) !important;
+  border:1.5px solid rgba(212,175,55,.62) !important;
+  box-shadow:0 20px 56px rgba(0,0,0,.65),inset 0 1px 0 rgba(254,240,138,.28),0 0 28px rgba(212,175,55,.15) !important;
+  backdrop-filter:blur(22px);
+}
+.fast-dashboard-screen section {
+  color:#e4e4e7 !important; background:linear-gradient(165deg,rgba(22,18,13,.94),rgba(11,9,7,.97)) !important;
+  border:1px solid rgba(212,175,55,.34) !important;
+  box-shadow:0 14px 36px rgba(0,0,0,.48),inset 0 1px 0 rgba(254,240,138,.12) !important;
+  backdrop-filter:blur(18px);
+}
+.fast-dashboard-screen [class*="bg-white"],
+.fast-dashboard-screen [class*="bg-slate-50"],
+.fast-dashboard-screen [class*="bg-slate-100"] {
+  background-color:rgba(8,7,5,.84) !important; color:#e4e4e7 !important;
+  border-color:rgba(212,175,55,.24) !important;
+}
+.fast-dashboard-screen [class*="text-slate-900"],
+.fast-dashboard-screen [class*="text-slate-800"],
+.fast-dashboard-screen [class*="text-slate-700"] { color:#fef3c7 !important; }
+.fast-dashboard-screen [class*="text-slate-600"],
+.fast-dashboard-screen [class*="text-slate-500"],
+.fast-dashboard-screen [class*="text-slate-400"] { color:#a1a1aa !important; }
+.fast-dashboard-screen input, .fast-dashboard-screen select, .fast-dashboard-screen textarea {
+  color:#f4f4f5 !important; background:#090807 !important; border-color:rgba(212,175,55,.35) !important;
+}
+.fast-dashboard-screen input::placeholder, .fast-dashboard-screen textarea::placeholder { color:#71717a !important; }
+.fast-dashboard-screen table thead, .fast-dashboard-screen tr[class*="bg-slate-900"] { background:rgba(212,175,55,.14) !important; color:#fde68a !important; }
+.fast-dashboard-screen table th { color:#fde68a !important; }
+.fast-dashboard-screen a { color:#fcd34d; }
+.fast-dashboard-screen button:focus-visible, .fast-login-screen button:focus-visible { outline:2px solid #facc15; outline-offset:2px; }
+@media (prefers-reduced-motion:no-preference) {
+  .fast-login-card { animation:fast-metallic-enter .55s ease-out both; }
+}
+@keyframes fast-metallic-enter { from { opacity:0;transform:translateY(10px) scale(.99); } to { opacity:1;transform:translateY(0) scale(1); } }
+@media (max-width:480px) { .fast-login-brand img { width:84px;height:84px; } .fast-login-card { border-radius:25px !important; } }

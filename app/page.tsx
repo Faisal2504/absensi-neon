@@ -6564,22 +6564,23 @@ export default function AbsensiMultiServerPage() {
 
   if (!isKaryawanMode && !isPrivilegedAuthed) {
     return (
-      <div className="min-h-screen bg-[#ECEFF4] flex items-center justify-center p-4">
+      <div className="fast-login-screen fast-login-admin min-h-screen flex flex-col items-center justify-center p-4 py-8">
+        <div className="fast-login-brand">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={APP_LOGO_SRC} alt="Fast Absensi Pro" />
+          <h1>Fast Absensi Pro</h1>
+          <p>ENGINE V.1.0.2.25.04.97</p>
+        </div>
         <form
           onSubmit={verifyPrivilegedLogin}
-          className="max-w-sm w-full bg-white rounded-2xl p-5 shadow space-y-3.5 border border-slate-200"
+          className="fast-login-card fast-login-card-admin max-w-md w-full rounded-3xl p-5 sm:p-6 shadow space-y-4 border"
         >
+          <div className="fast-login-tabs" role="tablist" aria-label="Pilih server login">
+            <button type="button" role="tab" aria-selected="false" className="fast-login-tab" onClick={() => { localStorage.removeItem(DEVICE_LOCK_KEY); localStorage.removeItem(AUTH_SERVER_KEY); localStorage.removeItem(STAFF_SESSION_KEY); setIsDeviceLockedKaryawan(false); setIsStaffLoggedIn(false); setIsPrivilegedAuthed(false); setServerMode("KARYAWAN"); setPinEntry(""); setStaffLoginCode(""); setStaffLoginPin(""); }}>♙ KARYAWAN</button>
+            <button type="button" role="tab" aria-selected="true" className="fast-login-tab active">♛ ADMIN 4K</button>
+          </div>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={APP_LOGO_SRC}
-                alt="Logo Absensi"
-                onError={(e) => {
-                  e.currentTarget.style.display = "none";
-                }}
-                className="w-8 h-8 rounded-lg object-contain border border-slate-200 bg-slate-50"
-              />
               <span className="text-xs font-extrabold uppercase text-slate-900">
                 {isManagerServer ? "Server Manager" : "Server Administrator"}
               </span>
@@ -6628,22 +6629,18 @@ export default function AbsensiMultiServerPage() {
             Buka Server {serverMode}
           </button>
 
-          <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-100">
+          <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-amber-400/20">
             <button
               type="button"
               onClick={() => {
                 setServerMode(isManagerServer ? "ADMIN" : "MANAGER");
                 setPinEntry("");
               }}
-              className="py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold"
+              className="fast-login-secondary-button"
             >
               {isManagerServer ? "Ke Server Admin" : "Ke Server Manager"}
             </button>
-            <button
-              type="button"
-              onClick={lockDeviceToKaryawan}
-              className="py-1.5 rounded-lg bg-sky-100 text-sky-800 text-[11px] font-bold"
-            >
+            <button type="button" onClick={lockDeviceToKaryawan} className="fast-login-lock-button">
               Kunci HP Karyawan
             </button>
           </div>
@@ -6654,11 +6651,21 @@ export default function AbsensiMultiServerPage() {
 
   if (isKaryawanMode && !isStaffLoggedIn) {
     return (
-      <div className="min-h-screen bg-[#ECEFF4] flex items-center justify-center p-4">
+      <div className="fast-login-screen fast-login-employee min-h-screen flex flex-col items-center justify-center p-4 py-8">
+        <div className="fast-login-brand">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={APP_LOGO_SRC} alt="Fast Absensi Pro" />
+          <h1>Fast Absensi Pro</h1>
+          <p>ENGINE V.1.0.2.25.04.97</p>
+        </div>
         <form
           onSubmit={handleStaffMemberLogin}
-          className="max-w-sm w-full bg-white rounded-2xl p-5 shadow space-y-3.5 border border-slate-200"
+          className="fast-login-card fast-login-card-employee max-w-md w-full rounded-3xl p-5 sm:p-6 shadow space-y-4 border"
         >
+          <div className="fast-login-tabs" role="tablist" aria-label="Pilih server login">
+            <button type="button" role="tab" aria-selected="true" className="fast-login-tab active">♙ KARYAWAN</button>
+            <button type="button" role="tab" aria-selected="false" className="fast-login-tab" onClick={() => { localStorage.removeItem(DEVICE_LOCK_KEY); localStorage.removeItem(AUTH_SERVER_KEY); localStorage.removeItem(STAFF_SESSION_KEY); setIsDeviceLockedKaryawan(false); setIsStaffLoggedIn(false); setIsPrivilegedAuthed(false); setServerMode("ADMIN"); setStaffLoginCode(""); setStaffLoginPin(""); setPinEntry(""); }}>♛ ADMIN 4K</button>
+          </div>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -6774,8 +6781,8 @@ export default function AbsensiMultiServerPage() {
           )}
 
           <p className="text-[10px] text-slate-400 text-center">
-            Perangkat ini dikunci khusus Karyawan. Setiap anggota wajib login
-            menggunakan ID Karyawan & PIN masing-masing.
+            Login Karyawan menggunakan ID dan PIN masing-masing. Anda dapat
+            berpindah ke tab Admin 4K kapan saja sesuai hak akses akun.
           </p>
         </form>
       </div>
@@ -6783,8 +6790,8 @@ export default function AbsensiMultiServerPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#ECEFF4] text-slate-800 pb-20">
-      <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-4 space-y-3.5">
+    <div className={`fast-dashboard-screen ${isKaryawanMode ? "fast-dashboard-employee" : "fast-dashboard-admin"} min-h-screen pb-20`}>
+      <div className={`${isKaryawanMode ? "max-w-xl" : "max-w-2xl"} mx-auto px-3 sm:px-4 pt-4 space-y-4`}>
         {toast && (
           <div
             className={`fixed top-3 right-3 z-50 px-3.5 py-2 rounded-lg shadow-lg text-xs font-bold text-white ${
