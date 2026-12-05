@@ -231,10 +231,10 @@ export default function FastAbsensiProApp() {
     const SHORT_MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 
     const DEFAULT_EMPLOYEES = [
-      { id: "AP-SCRTY-22112026.0001", pin: "11011", name: "ANGGAR PERMADI", wa: "", qrEnabled: false, unLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" } },
-      { id: "DDS-SCRTY-22112026.0002", pin: "220022", name: "DANAR SEPTIAN SUGIYANTO", wa: "", qrEnabled: false, unLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "P", Kam: "S", Jum: "S", Sab: "OFF", Min: "M" } },
-      { id: "JRA-SCRTY-22112026.0003", pin: "330033", name: "JULDA REKSA ADI", wa: "", qrEnabled: false, unLocked: true, schedule: { Sen: "S", Sel: "S", Rab: "M", Kam: "M", Jum: "OFF", Sab: "P", Min: "P" } },
-      { id: "LJ-SCRTY-22112026.0004", pin: "44044", name: "LATIF JUNIYANTON", wa: "", qrEnabled: false, unLocked: true, schedule: { Sen: "M", Sel: "OFF", Rab: "P", Kam: "P", Jum: "S", Sab: "S", Min: "M" } }
+      { id: "AP-SCRTY-22112026.0001", pin: "0001", name: "ANGGAR PERMADI", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" } },
+      { id: "DDS-SCRTY-22112026.0002", pin: "0002", name: "DANAR SEPTIAN SUGIYANTO", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "P", Sel: "P", Rab: "P", Kam: "S", Jum: "S", Sab: "OFF", Min: "M" } },
+      { id: "JRA-SCRTY-22112026.0003", pin: "0003", name: "JULDA REKSA ADI", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "S", Sel: "S", Rab: "M", Kam: "M", Jum: "OFF", Sab: "P", Min: "P" } },
+      { id: "LJ-SCRTY-22112026.0004", pin: "0004", name: "LATIF JUNIYANTON", wa: "", qrEnabled: false, isLocked: true, schedule: { Sen: "M", Sel: "OFF", Rab: "P", Kam: "P", Jum: "S", Sab: "S", Min: "M" } }
     ];
 
     const DEFAULT_SETTINGS = {
@@ -1795,18 +1795,32 @@ export default function FastAbsensiProApp() {
       const pinInput = document.getElementById("emp-login-pin") as HTMLInputElement | null;
       const rawQuery = String(idInput?.value || "").trim();
       const typedId = w.cleanUserIdValue(rawQuery).toLowerCase();
-      const typedName = rawQuery.toLowerCase();
+      const typedName = rawQuery.toLowerCase().replace(/\s+/g, " ");
       const typedPin = w.cleanPinValue(pinInput?.value || "");
 
       const st = getState();
+      // Pastikan karyawan default selalu ada (jika data lama tidak punya)
+      const defaultIds = DEFAULT_EMPLOYEES.map((e: any) => e.id);
+      const hasDefaults = st.employees.some((e: any) => defaultIds.includes(e.id));
+      if (!hasDefaults || st.employees.length === 0) {
+        st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
+        saveState(st, true, true, true);
+      }
+
       const emp = st.employees.find((e: any) => {
-        const matchId = w.cleanUserIdValue(e.id).toLowerCase() === typedId;
-        const matchName = String(e.name || "").trim().toLowerCase() === typedName;
-        return (matchId || matchName) && w.cleanPinValue(e.pin) === typedPin;
+        const cleanId = w.cleanUserIdValue(e.id).toLowerCase();
+        const cleanName = String(e.name || "").trim().toLowerCase();
+        const matchId = cleanId === typedId || cleanId.includes(typedId) || typedId.includes(cleanId);
+        const matchName = cleanName === typedName || cleanName.includes(typedName) || typedName.includes(cleanName);
+        const matchPin = w.cleanPinValue(e.pin) === typedPin;
+        return (matchId || matchName) && matchPin;
       });
-      if (!emp) { showToast("ID/Nama Karyawan atau Kode PIN tidak cocok.", "error"); return; }
+      if (!emp) { 
+        showToast("ID/Nama atau PIN tidak cocok. Coba: AP-SCRTY-22112026.0001 / 0001", "error"); 
+        return; 
+      }
       setActiveSession({ role: "employee", empId: emp.id, empName: emp.name, loginAt: Date.now() });
-      showToast(`Selamat datang, ${emp.name} — Server Karyawan (Mode Terbatas) Aktif.`, "success");
+      showToast(`Selamat datang, ${emp.name} — Server Karyawan Aktif.`, "success");
       renderAll();
       w.refreshGpsPosition(false);
     };
@@ -3642,7 +3656,7 @@ export default function FastAbsensiProApp() {
 
                 <div className="space-y-1.5">
                   <label htmlFor="emp-login-id" className="block text-xs font-bold text-slate-100 select-none">ID Karyawan atau Nama Lengkap</label>
-                  <input id="emp-login-id" type="text" placeholder="CONTOH: AP-SCRTY-MPI.22112026.0001" className="w-full px-3.5 py-3.5 rounded-2xl bg-[#070a12] border border-slate-400/35 text-xs sm:text-sm font-mono font-bold text-slate-100 placeholder-slate-500" required />
+                  <input id="emp-login-id" type="text" placeholder="AP-SCRTY-22112026.0001 atau ANGGAR PERMADI" className="w-full px-3.5 py-3.5 rounded-2xl bg-[#070a12] border border-slate-400/35 text-xs sm:text-sm font-mono font-bold text-slate-100 placeholder-slate-500" required />
                 </div>
 
                 <div className="space-y-1.5">
