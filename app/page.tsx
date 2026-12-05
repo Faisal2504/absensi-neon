@@ -1807,10 +1807,18 @@ export default function FastAbsensiProApp() {
       if (!emp) return;
       const todayKey = getTodayDateKey();
       const shiftDef = getEmployeeTodayShift(emp, new Date());
+      const nowTime = formatTimeColon(new Date());
+      const isMasukLike = status === "HADIR" || status === "MASUK" || status === "TELAT";
+      const isKeluar = status === "KELUAR";
+      const finalStatus = status === "MASUK" ? "HADIR" : (status === "IZIN/CUTI" ? "IZIN" : status);
       st.records.unshift({
         id: `REC-${emp.id}-${todayKey}-${Date.now()}`, empId: emp.id, empName: emp.name, dateKey: todayKey,
-        dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: formatTimeColon(new Date()),
-        timeOut: status === "HADIR" ? "-" : "15:00:00", lateMinutes: 0, status, modeLabel: "ADMIN INPUT",
+        dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code,
+        timeIn: isKeluar ? "-" : nowTime,
+        timeOut: isMasukLike ? "-" : (isKeluar ? nowTime : "15:00:00"),
+        lateMinutes: status === "TELAT" ? 1 : 0,
+        status: finalStatus,
+        modeLabel: "ADMIN INPUT",
         lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: "", authMarkerIn: "", authMarkerOut: ""
       });
       saveState(st, true, false, true);
@@ -2367,13 +2375,27 @@ export default function FastAbsensiProApp() {
       if (kopKode) kopKode.textContent = selectedEmp ? selectedEmp.id : "ALL-SCRTY-MPI";
       if (kopPeriode) kopPeriode.textContent = formatFullIndoDate(new Date());
 
-      const hadirEl = document.getElementById("stat-admin-hadir");
+      const masukEl = document.getElementById("stat-admin-masuk");
       const telatEl = document.getElementById("stat-admin-telat");
-      const belumEl = document.getElementById("stat-admin-belum");
-      if (hadirEl) hadirEl.textContent = String(rows.filter((r: any) => r.status === "HADIR").length);
-      if (telatEl) telatEl.textContent = String(rows.filter((r: any) => r.status !== "HADIR").length);
-      const todayUnique = new Set(st.records.filter((r: any) => r.dateKey === getTodayDateKey()).map((r: any) => r.empId));
-      if (belumEl) belumEl.textContent = String(Math.max(0, st.employees.length - todayUnique.size));
+      const izinEl = document.getElementById("stat-admin-izin");
+      const keluarEl = document.getElementById("stat-admin-keluar");
+
+      const countMasuk = rows.filter((r: any) => {
+        const hasIn = r.timeIn && r.timeIn !== "-";
+        const stt = String(r.status || "").toUpperCase();
+        return hasIn && (stt === "HADIR" || stt === "MASUK" || stt === "TELAT");
+      }).length;
+      const countTelat = rows.filter((r: any) => String(r.status || "").toUpperCase() === "TELAT").length;
+      const countIzin = rows.filter((r: any) => {
+        const stt = String(r.status || "").toUpperCase();
+        return stt === "IZIN" || stt === "SAKIT" || stt === "CUTI" || stt === "IZIN/CUTI";
+      }).length;
+      const countKeluar = rows.filter((r: any) => r.timeOut && r.timeOut !== "-").length;
+
+      if (masukEl) masukEl.textContent = String(countMasuk);
+      if (telatEl) telatEl.textContent = String(countTelat);
+      if (izinEl) izinEl.textContent = String(countIzin);
+      if (keluarEl) keluarEl.textContent = String(countKeluar);
 
       const tbody = document.getElementById("admin-recap-tbody");
       if (tbody) {
@@ -2381,6 +2403,15 @@ export default function FastAbsensiProApp() {
           ? `<tr><td colspan="11" class="p-4 text-center text-zinc-400">Belum ada data presensi pada filter yang dipilih.</td></tr>`
           : rows.map((r: any) => {
               const wh = computeWorkHoursText(r.timeIn, r.timeOut);
+              const rawStatus = String(r.status || "HADIR").toUpperCase();
+              let displayStatus = rawStatus;
+              if (rawStatus === "HADIR") displayStatus = "MASUK";
+              else if (rawStatus === "SAKIT" || rawStatus === "CUTI" || rawStatus === "IZIN") displayStatus = "IZIN/CUTI";
+              const statusColor =
+                displayStatus === "TELAT" ? "text-rose-300" :
+                displayStatus === "IZIN/CUTI" ? "text-amber-300" :
+                displayStatus === "KELUAR" ? "text-sky-300" :
+                "text-emerald-300";
               return `<tr>
                 <td class="p-2.5 font-mono">${formatShortDateSlash(r.dateKey)}</td>
                 <td class="p-2.5">${escapeHtml(r.dayName)}</td>
@@ -2389,7 +2420,7 @@ export default function FastAbsensiProApp() {
                 <td class="p-2.5 font-mono text-rose-300">${escapeHtml(r.timeOut)}</td>
                 <td class="p-2.5 font-mono">${wh}</td><td class="p-2.5 font-mono">${wh}</td>
                 <td class="p-2.5 font-mono text-rose-300">${r.lateMinutes || 0}m</td>
-                <td class="p-2.5 font-black">${escapeHtml(r.status)}</td>
+                <td class="p-2.5 font-black ${statusColor} cursor-pointer hover:underline" title="Klik untuk edit" onclick="editAttendanceRecord('${r.id}')">${escapeHtml(displayStatus)}</td>
                 <td class="p-2.5 text-zinc-300">${escapeHtml(r.modeLabel)}</td>
                 <td class="p-2.5 text-right space-x-1">
                   <button type="button" onclick="editAttendanceRecord('${r.id}')" class="px-2 py-1 rounded bg-amber-500/20 text-amber-200 border border-amber-400/40 font-bold">Edit</button>
@@ -3039,10 +3070,11 @@ export default function FastAbsensiProApp() {
                     <button type="button" onClick={() => (window as any).refreshGpsPosition?.(true)} className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-black shrink-0 cursor-pointer">Cek GPS</button>
                   </div>
                   <select id="admin-quick-emp-select" className="w-full px-3 py-2.5 rounded-xl text-xs font-bold" />
-                  <div className="grid grid-cols-3 gap-2">
-                    <button type="button" onClick={() => (window as any).adminMarkStatus?.("HADIR")} className="py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-extrabold cursor-pointer">Hadir</button>
-                    <button type="button" onClick={() => (window as any).adminMarkStatus?.("IZIN")} className="py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold cursor-pointer">Izin / Cuti</button>
-                    <button type="button" onClick={() => (window as any).adminMarkStatus?.("SAKIT")} className="py-2 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-extrabold cursor-pointer">Sakit</button>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <button type="button" onClick={() => (window as any).adminMarkStatus?.("MASUK")} className="py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-extrabold cursor-pointer">Masuk</button>
+                    <button type="button" onClick={() => (window as any).adminMarkStatus?.("TELAT")} className="py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[11px] font-extrabold cursor-pointer">Telat</button>
+                    <button type="button" onClick={() => (window as any).adminMarkStatus?.("IZIN/CUTI")} className="py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold cursor-pointer">Izin / Cuti</button>
+                    <button type="button" onClick={() => (window as any).adminMarkStatus?.("KELUAR")} className="py-2 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-extrabold cursor-pointer">Keluar</button>
                   </div>
                 </div>
 
@@ -3222,10 +3254,11 @@ export default function FastAbsensiProApp() {
                   <option value="all">Semua Riwayat</option>
                 </select>
                 <select id="report-filter-emp" onChange={() => (window as any).renderAdminTables?.()} className="px-3 py-2 rounded-xl text-xs font-bold" />
-                <div className="sm:col-span-2 grid grid-cols-3 gap-2 text-center">
-                  <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/35 p-1.5"><p className="text-[9px] text-emerald-300">HADIR</p><p id="stat-admin-hadir" className="text-base font-black">0</p></div>
-                  <div className="rounded-xl bg-amber-950/60 border border-amber-500/35 p-1.5"><p className="text-[9px] text-amber-300">TELAT/IZIN</p><p id="stat-admin-telat" className="text-base font-black">0</p></div>
-                  <div className="rounded-xl bg-rose-950/60 border border-rose-500/35 p-1.5"><p className="text-[9px] text-rose-300">BELUM</p><p id="stat-admin-belum" className="text-base font-black">0</p></div>
+                <div className="sm:col-span-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                  <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/35 p-1.5"><p className="text-[9px] text-emerald-300">MASUK</p><p id="stat-admin-masuk" className="text-base font-black">0</p></div>
+                  <div className="rounded-xl bg-rose-950/60 border border-rose-500/35 p-1.5"><p className="text-[9px] text-rose-300">TELAT</p><p id="stat-admin-telat" className="text-base font-black">0</p></div>
+                  <div className="rounded-xl bg-amber-950/60 border border-amber-500/35 p-1.5"><p className="text-[9px] text-amber-300">IZIN/CUTI</p><p id="stat-admin-izin" className="text-base font-black">0</p></div>
+                  <div className="rounded-xl bg-sky-950/60 border border-sky-500/35 p-1.5"><p className="text-[9px] text-sky-300">KELUAR</p><p id="stat-admin-keluar" className="text-base font-black">0</p></div>
                 </div>
               </div>
 
@@ -3371,10 +3404,13 @@ export default function FastAbsensiProApp() {
               <div>
                 <label className="block text-[10px] text-zinc-400 mb-1">Status</label>
                 <select id="edit-rec-status" className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-amber-400/30 text-xs font-bold">
-                  <option value="HADIR">HADIR</option>
+                  <option value="MASUK">MASUK</option>
+                  <option value="HADIR">HADIR (Masuk)</option>
                   <option value="TELAT">TELAT</option>
+                  <option value="IZIN/CUTI">IZIN/CUTI</option>
                   <option value="IZIN">IZIN</option>
                   <option value="SAKIT">SAKIT</option>
+                  <option value="KELUAR">KELUAR</option>
                   <option value="ALPHA">ALPHA</option>
                 </select>
               </div>
