@@ -2613,20 +2613,109 @@ export default function FastAbsensiProApp() {
 
     w.exportAttendanceReport = (format: string) => {
       const rows = getFilteredRecordsForReport();
-      const header = ["TANGGAL", "HARI", "ANGGOTA", "KODE", "JAM MASUK", "TERAKHIR KELUAR", "JAM KERJA GAJI", "JAM KERJA REGULER", "TELAT", "STATUS", "MODE"];
-      const lines = [
-        header.join(","),
-        ...rows.map((r: any) => {
-          const pay = computeSalaryBreakdown(r, 0);
-          return [formatShortDateSlash(r.dateKey), r.dayName, `"${r.empName}"`, r.empId, r.timeIn, r.timeOut, pay.paidText, pay.regularText, `${r.lateMinutes || 0}m`, r.status, `"${r.modeLabel}"`].join(",");
-        })
-      ];
-      const ext = format === "xlsx" ? "xls" : (format === "pdf" ? "pdf" : "csv");
+      const st = getState();
+      const empFilter = (document.getElementById("report-filter-emp") as HTMLSelectElement | null)?.value || "ALL";
+      const selectedEmp = st.employees.find((e: any) => e.id === empFilter);
+      const periodEl = document.getElementById("report-filter-period") as HTMLSelectElement | null;
+      const periodLabel = periodEl?.options[periodEl.selectedIndex]?.text || "Harian";
+      const hourlyRate = Number(st.settings.hourlyRate) || 0;
+
+      const photoCell = (dataUrl: string, label: string) => {
+        if (!dataUrl || dataUrl.length < 20) return `<td style="text-align:center;color:#94a3b8;font-size:11px;">-</td>`;
+        const isPdf = String(dataUrl).startsWith("data:application/pdf");
+        if (isPdf) return `<td style="text-align:center;font-size:10px;color:#0a1f4d;">PDF</td>`;
+        return `<td style="text-align:center;padding:4px;"><img src="${dataUrl}" style="width:48px;height:48px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;" alt="${label}" /></td>`;
+      };
+
+      const tableRows = rows.map((r: any) => {
+        const pay = computeSalaryBreakdown(r, hourlyRate);
+        const stt = String(r.status || "").toUpperCase();
+        const isLate = stt === "TELAT";
+        const isIzin = stt.includes("IZIN") || stt === "SAKIT" || stt === "CUTI";
+        const latePhoto = isLate && r.photoIn ? r.photoIn : "";
+        const izinPhoto = isIzin ? (r.izinPhoto || r.photoIn || "") : "";
+        return `<tr>
+          <td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;">${formatShortDateSlash(r.dateKey)}</td>
+          <td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;">${escapeHtml(r.dayName || "-")}</td>
+          <td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;font-weight:700;">${escapeHtml(r.empName)}</td>
+          <td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:11px;font-family:monospace;">${escapeHtml(r.timeIn || "-")}</td>
+          <td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:11px;font-family:monospace;">${escapeHtml(r.timeOut || "-")}</td>
+          <td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;">${pay.paidText}</td>
+          <td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;">${pay.regularText}</td>
+          <td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;color:#dc2626;">${r.lateMinutes || 0}m</td>
+          <td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:12px;font-weight:700;">${escapeHtml(stt)}</td>
+          ${photoCell(r.photoIn, "Masuk")}
+          ${photoCell(r.photoOut, "Keluar")}
+          ${photoCell(latePhoto, "Telat")}
+          ${photoCell(izinPhoto, "Izin")}
+        </tr>`;
+      }).join("");
+
+      const html = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Timesheet MURINDA</title>
+<style>
+  body{font-family:Arial,sans-serif;margin:0;padding:16px;background:#fff;}
+  .header{background:#0a1f4d;color:#fff;padding:16px 20px;display:flex;align-items:center;gap:16px;border-radius:8px 8px 0 0;}
+  .header img{height:56px;object-fit:contain;}
+  .header h1{margin:0;font-size:18px;}
+  .header p{margin:4px 0 0;font-size:12px;color:#cbd5e1;}
+  .info{background:#f1f5f9;padding:8px 16px;font-size:12px;color:#0f172a;}
+  table{width:100%;border-collapse:collapse;margin-top:0;}
+  th{background:#0a1f4d;color:#fff;padding:8px;font-size:11px;text-align:left;border:1px solid #0a1f4d;}
+  tr:nth-child(even){background:#f8fafc;}
+  .footer{background:#0a1f4d;color:#eab308;padding:8px 16px;font-size:11px;border-radius:0 0 8px 8px;}
+</style></head>
+<body>
+  <div class="header">
+    <img src="${MURINDA_LOGO_DATAURL}" alt="MURINDA" />
+    <div>
+      <h1>Timesheet Absensi Security Dormitory Batang</h1>
+      <p>Periode: ${periodLabel} &nbsp;•&nbsp; Anggota: ${selectedEmp ? escapeHtml(selectedEmp.name) : "Semua"} &nbsp;•&nbsp; Kode: ${selectedEmp ? escapeHtml(selectedEmp.id) : "ALL"}</p>
+    </div>
+  </div>
+  <div class="info">Dicetak: ${formatFullIndoDate(new Date())} ${formatClockWib(new Date())} &nbsp;•&nbsp; KOP TERKUNCI &nbsp;•&nbsp; Langsung rapi, siap kirim</div>
+  <table>
+    <thead>
+      <tr>
+        <th>TANGGAL</th><th>HARI</th><th>ANGGOTA</th><th>JAM MASUK</th><th>KELUAR</th>
+        <th>JAM GAJI</th><th>JAM REG</th><th>TELAT</th><th>STATUS</th>
+        <th>FOTO MASUK</th><th>FOTO KELUAR</th><th>FOTO TELAT</th><th>FOTO IZIN/CUTI</th>
+      </tr>
+    </thead>
+    <tbody>${tableRows || `<tr><td colspan="13" style="padding:20px;text-align:center;color:#94a3b8;">Belum ada data</td></tr>`}</tbody>
+  </table>
+  <div class="footer">KOP TERKUNCI • Fast Absensi Pro MURINDA • Data sesuai filter aktif • Foto masuk/keluar/telat/izin tertampil otomatis</div>
+</body></html>`;
+
+      if (format === "csv") {
+        const header = ["TANGGAL","HARI","ANGGOTA","KODE","JAM MASUK","KELUAR","JAM GAJI","JAM REG","TELAT","STATUS","FOTO MASUK","FOTO KELUAR","FOTO TELAT","FOTO IZIN"];
+        const lines = [header.join(","), ...rows.map((r: any) => {
+          const pay = computeSalaryBreakdown(r, hourlyRate);
+          const stt = String(r.status || "").toUpperCase();
+          const hasIn = r.photoIn && r.photoIn.length > 20 ? "ADA" : "-";
+          const hasOut = r.photoOut && r.photoOut.length > 20 ? "ADA" : "-";
+          const hasLate = (stt === "TELAT" && r.photoIn) ? "ADA" : "-";
+          const hasIzin = (stt.includes("IZIN") || stt === "SAKIT" || stt === "CUTI") && (r.izinPhoto || r.photoIn) ? "ADA" : "-";
+          return [formatShortDateSlash(r.dateKey), r.dayName, `"${r.empName}"`, r.empId, r.timeIn, r.timeOut, pay.paidText, pay.regularText, `${r.lateMinutes || 0}m`, stt, hasIn, hasOut, hasLate, hasIzin].join(",");
+        })];
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" }));
+        a.download = `Timesheet_MURINDA_${getTodayDateKey()}.csv`;
+        a.click();
+        showToast("✓ CSV rapi diunduh (kolom foto: ADA/-).", "success");
+        return;
+      }
+
+      const ext = format === "pdf" ? "html" : "xls";
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" }));
-      a.download = `Timesheet_Security_Dormitory_Batang_MURINDA.${ext === "pdf" ? "csv" : ext}`;
+      a.href = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8;" }));
+      a.download = `Timesheet_MURINDA_${getTodayDateKey()}.${ext}`;
       a.click();
-      showToast(`✓ Laporan ${format.toUpperCase()} MURINDA berhasil diunduh.`, "success");
+      if (format === "pdf") {
+        showToast("✓ File HTML diunduh. Buka di browser → Print → Save as PDF (foto sudah tertampil).", "success");
+      } else {
+        showToast("✓ Excel diunduh. Buka di Excel — foto & kolom sudah rapi, siap kirim.", "success");
+      }
     };
 
     w.previewReportAsImage = async () => {
