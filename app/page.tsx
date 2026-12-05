@@ -231,7 +231,7 @@ export default function FastAbsensiProApp() {
     const DEFAULT_SETTINGS = {
       adminId: "ADMIN-0000",
       adminPin: "252325",
-      adminEmail: "admin@murinda.co.id",
+      adminEmail: "",
       gpsRadiusMeters: 150,
       cooldownHours: 6,
       lateToleranceMinutes: 15,
@@ -1517,9 +1517,9 @@ export default function FastAbsensiProApp() {
     w.submitQuickPermission = () => {
       const sess = getActiveSession();
       if (!sess || sess.role !== "employee") return;
-      const noteEl = document.getElementById("emp-quick-note") as HTMLInputElement | null;
+      const noteEl = document.getElementById("emp-quick-note") as HTMLTextAreaElement | HTMLInputElement | null;
       const note = noteEl ? noteEl.value.trim() : "";
-      if (!note) { showToast("Tuliskan keterangan izin/sakit terlebih dahulu.", "warning"); return; }
+      if (!note) { showToast("Tuliskan keterangan izin/cuti terlebih dahulu.", "warning"); return; }
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === sess.empId);
       if (!emp) return;
@@ -1529,12 +1529,41 @@ export default function FastAbsensiProApp() {
         id: `REC-${emp.id}-${todayKey}-${Date.now()}`, empId: emp.id, empName: emp.name, dateKey: todayKey,
         dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: formatTimeColon(new Date()),
         timeOut: "-", lateMinutes: 0, status: "IZIN", modeLabel: `IZIN: ${note}`,
+        izinNote: note, izinAdminNote: "",
         lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: "", authMarkerIn: "", authMarkerOut: ""
       });
       saveState(st, true, false, true);
       if (noteEl) noteEl.value = "";
-      showToast("✓ Keterangan izin berhasil dikirim real-time ke Server Admin.", "success");
+      showToast("✓ Pengajuan Izin/Cuti berhasil dikirim real-time ke Server Admin.", "success");
       renderAll();
+    };
+
+    w.approveIzinRequest = (recId: string) => {
+      if (!requireAdminPrivilege("Setujui Izin")) return;
+      const note = (document.getElementById(`izin-admin-note-${recId}`) as HTMLInputElement | null)?.value.trim() || "Disetujui";
+      const st = getState();
+      const rec = st.records.find((r: any) => r.id === recId);
+      if (!rec) return;
+      rec.status = "IZIN_DISETUJUI";
+      rec.izinAdminNote = note;
+      rec.modeLabel = `IZIN DISETUJUI: ${note}`;
+      saveState(st, true, true, true);
+      renderAll();
+      showToast(`✓ Izin ${rec.empName} DISETUJUI.`, "success");
+    };
+
+    w.rejectIzinRequest = (recId: string) => {
+      if (!requireAdminPrivilege("Tolak Izin")) return;
+      const note = (document.getElementById(`izin-admin-note-${recId}`) as HTMLInputElement | null)?.value.trim() || "Ditolak";
+      const st = getState();
+      const rec = st.records.find((r: any) => r.id === recId);
+      if (!rec) return;
+      rec.status = "IZIN_DITOLAK";
+      rec.izinAdminNote = note;
+      rec.modeLabel = `IZIN DITOLAK: ${note}`;
+      saveState(st, true, true, true);
+      renderAll();
+      showToast(`Izin ${rec.empName} DITOLAK.`, "warning");
     };
 
     function processAttendanceSubmission({ empId, mode, captureMethod, photoDataUrl, authMarker }: any) {
@@ -2102,6 +2131,73 @@ export default function FastAbsensiProApp() {
       showToast("Riwayat notifikasi keterlambatan dihapus.", "info");
     };
 
+    w.announceLateVoice = (alertId: string) => {
+      if (!requireAdminPrivilege("Suara Pemberitahuan Telat")) return;
+      const st = getState();
+      const alertObj = st.lateAlerts.find((a: any) => a.id === alertId);
+      if (!alertObj) return;
+      w.primeSpeechEngine();
+      const nama = alertObj.empName || "Anggota";
+      const menit = alertObj.lateMinutes || 0;
+      const jam = alertObj.timeIn || "-";
+      const text = `Pemberitahuan kepada seluruh anggota. Hari ini ada anggota telat masuk kerja, atas Nama ${nama}, masuk pukul ${jam}, terlambat ${menit} menit. Kepada komandan regu segera menegur dan memberi sanksi hukuman sesuai peraturan perusahaan. Sekian dan terima kasih atas waktunya.`;
+      try {
+        if (!("speechSynthesis" in window)) {
+          showToast(`🔊 ${text}`, "warning");
+          return;
+        }
+        const synth = window.speechSynthesis;
+        synth.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = "id-ID";
+        utter.volume = 1.0;
+        utter.pitch = 1.15;
+        utter.rate = 0.92;
+        const voices = synth.getVoices();
+        const female = voices.find((v: any) => /female|wanita|id-ID|Indonesian/i.test(v.name + " " + (v.lang || ""))) || voices.find((v: any) => /id/i.test(v.lang || ""));
+        if (female) utter.voice = female;
+        setTimeout(() => { try { synth.speak(utter); } catch (err) {} }, 80);
+        showToast(`🔊 Pemberitahuan suara: ${nama} telat ${menit} menit`, "warning");
+      } catch (e) {
+        showToast("Gagal memutar suara pemberitahuan.", "error");
+      }
+    };
+
+    w.sendLateWhatsApp = (alertId: string) => {
+      if (!requireAdminPrivilege("Kirim WhatsApp Telat")) return;
+      const st = getState();
+      const alertObj = st.lateAlerts.find((a: any) => a.id === alertId);
+      if (!alertObj) return;
+      const nama = alertObj.empName || "Anggota";
+      const menit = alertObj.lateMinutes || 0;
+      const jam = alertObj.timeIn || "-";
+      const tgl = formatShortDateSlash(alertObj.dateKey || getTodayDateKey());
+      const msg = `*PEMBERITAHUAN KETERLAMBATAN*\n\nKepada seluruh anggota,\nHari ini ada anggota *telat masuk kerja*.\n\nAtas Nama: *${nama}*\nTanggal: ${tgl}\nJam Masuk: ${jam}\nTerlambat: ${menit} menit\n\nKepada komandan regu segera menegur dan memberi sanksi hukuman sesuai peraturan perusahaan.\n\nSekian dan terima kasih atas waktunya.`;
+      const recipients = (st.employees || []).filter((e: any) => {
+        if (!e.wa) return false;
+        if (e.id === alertObj.empId) return false;
+        return true;
+      });
+      if (recipients.length === 0) {
+        showToast("Tidak ada nomor WhatsApp karyawan lain yang terdaftar.", "warning");
+        return;
+      }
+      const first = recipients[0];
+      const waNum = String(first.wa).replace(/\D/g, "");
+      const url = `https://wa.me/${waNum}?text=${encodeURIComponent(msg)}`;
+      try {
+        window.open(url, "_blank");
+        showToast(`📱 WhatsApp dibuka untuk ${recipients.length} anggota (kecuali ${nama}). Kirim satu per satu jika perlu.`, "success");
+      } catch (e) {
+        showToast("Gagal membuka WhatsApp.", "error");
+      }
+      if (recipients.length > 1) {
+        setTimeout(() => {
+          showToast(`Sisa ${recipients.length - 1} nomor lain: ${recipients.slice(1).map((e: any) => e.name).join(", ")}. Buka WhatsApp manual jika perlu.`, "info");
+        }, 2500);
+      }
+    };
+
     w.triggerTestBugNotification = () => {
       if (!requireAdminPrivilege("Uji Bug")) return;
       const st = getState();
@@ -2388,7 +2484,7 @@ export default function FastAbsensiProApp() {
       const countTelat = rows.filter((r: any) => String(r.status || "").toUpperCase() === "TELAT").length;
       const countIzin = rows.filter((r: any) => {
         const stt = String(r.status || "").toUpperCase();
-        return stt === "IZIN" || stt === "SAKIT" || stt === "CUTI" || stt === "IZIN/CUTI";
+        return stt === "IZIN" || stt === "SAKIT" || stt === "CUTI" || stt === "IZIN/CUTI" || stt === "IZIN_DISETUJUI" || stt === "IZIN_DITOLAK";
       }).length;
       const countKeluar = rows.filter((r: any) => r.timeOut && r.timeOut !== "-").length;
 
@@ -2406,7 +2502,7 @@ export default function FastAbsensiProApp() {
               const rawStatus = String(r.status || "HADIR").toUpperCase();
               let displayStatus = rawStatus;
               if (rawStatus === "HADIR") displayStatus = "MASUK";
-              else if (rawStatus === "SAKIT" || rawStatus === "CUTI" || rawStatus === "IZIN") displayStatus = "IZIN/CUTI";
+              else if (rawStatus === "SAKIT" || rawStatus === "CUTI" || rawStatus === "IZIN" || rawStatus === "IZIN_DISETUJUI" || rawStatus === "IZIN_DITOLAK") displayStatus = "IZIN/CUTI";
               const statusColor =
                 displayStatus === "TELAT" ? "text-rose-300" :
                 displayStatus === "IZIN/CUTI" ? "text-amber-300" :
@@ -2420,7 +2516,7 @@ export default function FastAbsensiProApp() {
                 <td class="p-2.5 font-mono text-rose-300">${escapeHtml(r.timeOut)}</td>
                 <td class="p-2.5 font-mono">${wh}</td><td class="p-2.5 font-mono">${wh}</td>
                 <td class="p-2.5 font-mono text-rose-300">${r.lateMinutes || 0}m</td>
-                <td class="p-2.5 font-black ${statusColor} cursor-pointer hover:underline" title="Klik untuk edit" onclick="editAttendanceRecord('${r.id}')">${escapeHtml(displayStatus)}</td>
+                <td class="p-2.5 font-black ${statusColor} cursor-pointer hover:underline" title="Klik untuk lihat/edit" onclick="editAttendanceRecord('${r.id}')">${escapeHtml(displayStatus)}</td>
                 <td class="p-2.5 text-zinc-300">${escapeHtml(r.modeLabel)}</td>
                 <td class="p-2.5 text-right space-x-1">
                   <button type="button" onclick="editAttendanceRecord('${r.id}')" class="px-2 py-1 rounded bg-amber-500/20 text-amber-200 border border-amber-400/40 font-bold">Edit</button>
@@ -2471,19 +2567,65 @@ export default function FastAbsensiProApp() {
 
       const lateEl = document.getElementById("admin-late-alerts-list");
       if (lateEl) {
-        lateEl.innerHTML = st.lateAlerts.length === 0
-          ? `<p class="text-center text-[11px] text-zinc-400 py-2">Belum ada riwayat keterlambatan anggota hari ini.</p>`
-          : st.lateAlerts.slice(0, 8).map((a: any) => `
-              <div class="rounded-xl bg-rose-950/45 border border-rose-500/35 px-3 py-2 flex items-center justify-between gap-2 text-[11px]">
-                <div class="min-w-0">
-                  <p class="font-black text-rose-200 truncate">${escapeHtml(a.empName)} — Telat ${a.lateMinutes} menit</p>
-                  <p class="text-[10px] font-mono text-zinc-300">${formatShortDateSlash(a.dateKey)} • Masuk ${escapeHtml(a.timeIn)}</p>
+        const now = new Date();
+        const curYear = now.getFullYear();
+        const curMonth = now.getMonth() + 1;
+        const monthAlerts = (st.lateAlerts || []).filter((a: any) => {
+          if (!a.dateKey || !a.dateKey.includes("-")) return false;
+          const [y, m] = a.dateKey.split("-").map(Number);
+          return y === curYear && m === curMonth;
+        });
+        lateEl.innerHTML = monthAlerts.length === 0
+          ? `<p class="text-center text-[11px] text-zinc-400 py-2">Belum ada riwayat keterlambatan bulan ini (reset otomatis tiap bulan).</p>`
+          : monthAlerts.slice(0, 12).map((a: any) => `
+              <div class="rounded-xl bg-rose-950/45 border border-rose-500/35 px-3 py-2 space-y-1.5 text-[11px]">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="font-black text-rose-200 truncate">${escapeHtml(a.empName)} — Telat ${a.lateMinutes} menit</p>
+                    <p class="text-[10px] font-mono text-zinc-300">${formatShortDateSlash(a.dateKey)} • Masuk ${escapeHtml(a.timeIn)}</p>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" onclick="editLateAlert('${a.id}')" class="px-2 py-1 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold">Edit</button>
+                    <button type="button" onclick="deleteLateAlert('${a.id}')" class="px-2 py-1 rounded bg-rose-900/60 border border-rose-500/40 text-rose-200 text-[10px] font-bold">Hapus</button>
+                  </div>
                 </div>
-                <div class="flex items-center gap-1 shrink-0">
-                  <button type="button" onclick="editLateAlert('${a.id}')" class="px-2 py-1 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold">Edit</button>
-                  <button type="button" onclick="deleteLateAlert('${a.id}')" class="px-2 py-1 rounded bg-rose-900/60 border border-rose-500/40 text-rose-200 text-[10px] font-bold">Hapus</button>
+                <div class="flex flex-wrap gap-1.5">
+                  <button type="button" onclick="announceLateVoice('${a.id}')" class="px-2.5 py-1 rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-200 text-[10px] font-bold">🔊 Suara Pemberitahuan</button>
+                  <button type="button" onclick="sendLateWhatsApp('${a.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">📱 Kirim WhatsApp</button>
                 </div>
               </div>`).join("");
+      }
+
+      const izinListEl = document.getElementById("admin-izin-list");
+      if (izinListEl) {
+        const izinRecs = (st.records || []).filter((r: any) => {
+          const stt = String(r.status || "").toUpperCase();
+          return stt === "IZIN" || stt === "IZIN_DISETUJUI" || stt === "IZIN_DITOLAK" || stt === "SAKIT" || stt === "CUTI" || stt === "IZIN/CUTI";
+        }).slice(0, 10);
+        izinListEl.innerHTML = izinRecs.length === 0
+          ? `<p class="text-center text-[11px] text-zinc-400 py-2">Belum ada pengajuan izin/cuti dari karyawan.</p>`
+          : izinRecs.map((r: any) => {
+              const stt = String(r.status || "").toUpperCase();
+              const pending = stt === "IZIN" || stt === "SAKIT" || stt === "CUTI" || stt === "IZIN/CUTI";
+              const badge = stt === "IZIN_DISETUJUI" ? "DISETUJUI" : (stt === "IZIN_DITOLAK" ? "DITOLAK" : "MENUNGGU");
+              const badgeCls = stt === "IZIN_DISETUJUI" ? "text-emerald-300" : (stt === "IZIN_DITOLAK" ? "text-rose-300" : "text-amber-300");
+              return `
+              <div class="rounded-xl bg-zinc-950/90 border border-amber-400/25 px-3 py-2 space-y-1.5 text-[11px]">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="font-black text-amber-100 truncate">${escapeHtml(r.empName)}</p>
+                    <p class="text-[10px] font-mono text-zinc-400">${formatShortDateSlash(r.dateKey)} • ${escapeHtml(r.modeLabel || "")}</p>
+                  </div>
+                  <span class="px-2 py-0.5 rounded border border-amber-400/30 text-[10px] font-black ${badgeCls}">${badge}</span>
+                </div>
+                ${pending ? `
+                <input id="izin-admin-note-${r.id}" type="text" placeholder="Keterangan admin (opsional)..." class="w-full px-2 py-1.5 rounded-lg bg-zinc-900 border border-amber-400/25 text-[10px] text-zinc-100" />
+                <div class="flex gap-1.5">
+                  <button type="button" onclick="approveIzinRequest('${r.id}')" class="flex-1 py-1.5 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-black">Disetujui</button>
+                  <button type="button" onclick="rejectIzinRequest('${r.id}')" class="flex-1 py-1.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[10px] font-black">Ditolak</button>
+                </div>` : (r.izinAdminNote ? `<p class="text-[10px] text-zinc-300">Catatan admin: ${escapeHtml(r.izinAdminNote)}</p>` : "")}
+              </div>`;
+            }).join("");
       }
 
       // Render Papan Jadwal Keberangkatan & Pengumuman (Admin & Karyawan Sinkron Instan)
@@ -2564,7 +2706,7 @@ export default function FastAbsensiProApp() {
       if (radInp && document.activeElement !== radInp) radInp.value = String(st.settings.gpsRadiusMeters ?? 150);
       if (coolInp && document.activeElement !== coolInp) coolInp.value = String(st.settings.cooldownHours ?? 6);
       if (tolInp && document.activeElement !== tolInp) tolInp.value = String(st.settings.lateToleranceMinutes ?? 15);
-      if (mailInp && document.activeElement !== mailInp) mailInp.value = String(st.settings.adminEmail || "admin@murinda.co.id");
+      if (mailInp && document.activeElement !== mailInp) mailInp.value = String(st.settings.adminEmail || "");
       if (pinInp && document.activeElement !== pinInp) pinInp.value = String(st.settings.adminPin || "252325");
       if (cloudInp && document.activeElement !== cloudInp) cloudInp.value = String(st.settings.cloudWorkerUrl || "");
 
@@ -2844,11 +2986,6 @@ export default function FastAbsensiProApp() {
                 <button type="submit" className="w-full py-3.5 rounded-2xl silver-btn font-black text-sm tracking-wide flex items-center justify-center gap-2 cursor-pointer">
                   <span>Masuk Server Karyawan (Mode Terbatas)</span>
                 </button>
-
-                <button type="button" onClick={() => (window as any).triggerDirectAppInstall?.()} className="w-full py-3 rounded-2xl bg-[#10b981] hover:bg-[#059669] text-white font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-lg cursor-pointer">
-                  <i data-lucide="arrow-down" className="w-4 h-4" />
-                  <span>Unduh &amp; Instal Aplikasi ke HP (Google PWA)</span>
-                </button>
               </form>
 
               {/* FORM LOGIN ADMIN 4K */}
@@ -2957,14 +3094,18 @@ export default function FastAbsensiProApp() {
                     <button type="button" onClick={() => (window as any).openAttendanceCamera?.("KELUAR")} className="py-4 rounded-2xl bg-rose-600 hover:bg-rose-500 font-black text-xs sm:text-sm uppercase cursor-pointer">ABSEN KELUAR</button>
                   </div>
                   <button type="button" onClick={() => (window as any).submitQrFallbackAttendance?.()} className="w-full py-2.5 rounded-xl bg-zinc-950 border border-amber-400/30 text-amber-200 text-xs font-bold cursor-pointer">Absen Mode QR Cadangan (Jika Diaktifkan Admin)</button>
-                  <div className="flex gap-2">
-                    <input id="emp-quick-note" type="text" placeholder="Tulis keterangan jika izin/sakit..." className="flex-1 px-3 py-2 rounded-xl text-xs" />
-                    <button type="button" onClick={() => (window as any).submitQuickPermission?.()} className="px-3.5 py-2 rounded-xl gold-btn text-xs font-black cursor-pointer">Kirim Izin</button>
-                  </div>
                 </div>
 
                 <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
-                  <h3 className="text-xs font-black uppercase text-amber-300">2. Jadwal Shift Mingguan Anda</h3>
+                  <h3 className="text-xs font-black uppercase text-amber-300">2. Pengajuan Izin / Cuti</h3>
+                  <p className="text-[10px] text-zinc-400">Isi keterangan lalu kirim ke Server Admin untuk dikonfirmasi.</p>
+                  <textarea id="emp-quick-note" rows={3} placeholder="Tulis alasan izin/cuti secara lengkap di sini..." className="w-full px-3 py-2 rounded-xl text-xs bg-zinc-950 border border-amber-400/30 text-zinc-100"></textarea>
+                  <button type="button" onClick={() => (window as any).submitQuickPermission?.()} className="w-full py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Kirim Pengajuan Izin/Cuti ke Admin</button>
+                  <div id="emp-izin-status-box" className="text-[10px] text-zinc-400"></div>
+                </div>
+
+                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                  <h3 className="text-xs font-black uppercase text-amber-300">3. Jadwal Shift Mingguan Anda</h3>
                   <div id="emp-weekly-schedule-grid" className="grid grid-cols-7 gap-1.5 text-center" />
                 </div>
               </div>
@@ -3037,15 +3178,13 @@ export default function FastAbsensiProApp() {
                   <span className="font-mono text-zinc-300 truncate">https://absensi-neon.pages.dev/</span>
                   <div className="flex gap-1.5 shrink-0">
                     <button type="button" onClick={() => (window as any).copyProductionUrl?.()} className="px-2 py-1 rounded-lg bg-zinc-900 border border-amber-400/35 text-amber-200 font-bold cursor-pointer">Salin URL</button>
-                    <button type="button" onClick={() => (window as any).openModal?.("modal-apk-builder")} className="px-2 py-1 rounded-lg bg-emerald-600 text-white font-black cursor-pointer">Unduh APK</button>
                   </div>
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <button type="button" onClick={() => (window as any).syncAllData?.(true)} className="py-2.5 px-2 rounded-2xl bg-emerald-950/70 border border-emerald-500/40 text-emerald-200 text-[11px] font-extrabold cursor-pointer">Live Sync</button>
                 <button type="button" onClick={() => (window as any).openModal?.("modal-cloud-infra")} className="py-2.5 px-2 rounded-2xl bg-amber-950/60 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold cursor-pointer">Cloud &amp; R2</button>
-                <button type="button" onClick={() => (window as any).openModal?.("modal-apk-builder")} className="py-2.5 px-2 rounded-2xl gold-btn text-[11px] font-black cursor-pointer">Buat APK</button>
               </div>
             </header>
 
@@ -3103,9 +3242,18 @@ export default function FastAbsensiProApp() {
                 <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-black uppercase text-rose-300">4. Riwayat Notifikasi Keterlambatan Masuk</h3>
-                    <span className="text-[10px] text-zinc-400">Edit &amp; Hapus Full Akses</span>
+                    <span className="text-[10px] text-zinc-400">Reset otomatis tiap bulan • Edit &amp; Hapus</span>
                   </div>
                   <div id="admin-late-alerts-list" className="space-y-2" />
+                </div>
+
+                {/* 4b. KONFIRMASI IZIN / CUTI KARYAWAN */}
+                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-black uppercase text-amber-300">Konfirmasi Izin / Cuti Karyawan</h3>
+                    <span className="text-[10px] text-zinc-400">Disetujui / Ditolak</span>
+                  </div>
+                  <div id="admin-izin-list" className="space-y-2" />
                 </div>
               </div>
 
@@ -3136,12 +3284,12 @@ export default function FastAbsensiProApp() {
                     <h3 className="text-xs font-black uppercase text-amber-300">6. Editor Jadwal Shift Manual &amp; Saklar QR</h3>
                     <p className="text-[10px] text-zinc-400 mt-0.5">Ketuk sel hari pada tabel untuk ubah cepat, atau atur manual di bawah:</p>
                   </div>
-                  <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">P = Pagi 07-15</span>
-                    <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40">S = Siang 15-23</span>
-                    <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/40">M = Malam 23-07</span>
-                    <span className="px-2 py-0.5 rounded bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-400/40">P/M = Pagi &amp; Malam</span>
-                    <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-400/40">OFF = Libur</span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px] font-bold">
+                    <span className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">P = Pagi (07.00 – 15.00) • Shift pagi reguler</span>
+                    <span className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-400/40">S = Siang (15.00 – 23.00) • Shift siang reguler</span>
+                    <span className="px-2.5 py-1.5 rounded-lg bg-indigo-500/20 text-indigo-300 border border-indigo-400/40">M = Malam (23.00 – 07.00) • Shift malam reguler</span>
+                    <span className="px-2.5 py-1.5 rounded-lg bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-400/40">P/M = Pagi &amp; Malam (07.00 &amp; 23.00) • Dobel shift</span>
+                    <span className="px-2.5 py-1.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-400/40 sm:col-span-2">OFF = Libur • Tidak ada jadwal masuk kerja</span>
                   </div>
                   <div className="space-y-2">
                     <select id="manual-shift-emp" className="w-full px-3 py-2 rounded-xl text-xs font-bold" />
@@ -3205,8 +3353,8 @@ export default function FastAbsensiProApp() {
                         <input id="set-late-tolerance" type="number" defaultValue={15} className="w-full px-3 py-2 rounded-xl text-xs font-mono" />
                       </div>
                       <div>
-                        <label className="block text-[10px] text-zinc-400 mb-1">Email Notifikasi Admin</label>
-                        <input id="set-admin-email" type="email" defaultValue="admin@murinda.co.id" className="w-full px-3 py-2 rounded-xl text-xs" />
+                        <label className="block text-[10px] text-zinc-400 mb-1">Email Notifikasi Admin (isi manual)</label>
+                        <input id="set-admin-email" type="email" defaultValue="" placeholder="contoh: admin@perusahaan.com" className="w-full px-3 py-2 rounded-xl text-xs" />
                       </div>
                     </div>
                     <div>
@@ -3410,6 +3558,8 @@ export default function FastAbsensiProApp() {
                   <option value="IZIN/CUTI">IZIN/CUTI</option>
                   <option value="IZIN">IZIN</option>
                   <option value="SAKIT">SAKIT</option>
+                  <option value="IZIN_DISETUJUI">IZIN DISETUJUI</option>
+                  <option value="IZIN_DITOLAK">IZIN DITOLAK</option>
                   <option value="KELUAR">KELUAR</option>
                   <option value="ALPHA">ALPHA</option>
                 </select>
