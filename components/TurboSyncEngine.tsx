@@ -4,6 +4,10 @@ import React, { useEffect, useRef, useState } from "react";
 
 export const CLIENT_APP_VERSION = "V.1.0.2.0";
 
+// Polling is intentionally conservative: every 30 seconds while visible.
+// Focus/online events still trigger an immediate refresh.
+const SYNC_INTERVAL_MS = 30_000;
+
 interface TurboSyncProps {
   onApplyRemoteState?: (remoteState: any) => void;
 }
@@ -72,13 +76,14 @@ export default function TurboSyncEngine({ onApplyRemoteState }: TurboSyncProps) 
     };
 
     const runFastSync = async () => {
-      if (isBusyRef.current) return;
+      if (document.visibilityState === "hidden" || isBusyRef.current) return;
       isBusyRef.current = true;
       try {
         const res = await originalFetch(`/api/sync?v=${lastVersionRef.current}&t=${Date.now()}`, {
           cache: "no-store",
           headers: { "Cache-Control": "no-store" }
         });
+        if (!res.ok) return;
         const json = await res.json();
         if (!json?.ok) return;
 
@@ -131,16 +136,22 @@ export default function TurboSyncEngine({ onApplyRemoteState }: TurboSyncProps) 
       }
     };
 
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") runFastSync();
+    };
+
     runFastSync();
-    const fastInterval = setInterval(runFastSync, 500);
+    const syncInterval = setInterval(runFastSync, SYNC_INTERVAL_MS);
     window.addEventListener("focus", runFastSync);
     window.addEventListener("online", runFastSync);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       window.fetch = originalFetch;
-      clearInterval(fastInterval);
+      clearInterval(syncInterval);
       window.removeEventListener("focus", runFastSync);
       window.removeEventListener("online", runFastSync);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [onApplyRemoteState]);
 
