@@ -2591,69 +2591,110 @@ export default function FastAbsensiProApp() {
 
     w.previewReportAsImage = () => {
       const rows = getFilteredRecordsForReport();
+      const st = getState();
+      const empFilter = (document.getElementById("report-filter-emp") as HTMLSelectElement | null)?.value || "ALL";
+      const selectedEmp = st.employees.find((e: any) => e.id === empFilter);
+      const periodEl = document.getElementById("report-filter-period") as HTMLSelectElement | null;
+      const periodLabel = periodEl?.options[periodEl.selectedIndex]?.text || "Harian";
+
       const canvas = document.createElement("canvas");
-      canvas.width = 1100;
-      canvas.height = Math.max(420, 260 + rows.length * 28);
+      canvas.width = 1200;
+      canvas.height = Math.max(480, 280 + rows.length * 30);
       const c = canvas.getContext("2d")!;
-      // Background
-      c.fillStyle = "#0b0a08";
-      c.fillRect(0, 0, canvas.width, canvas.height);
-      // Locked header bar
-      c.fillStyle = "#071538";
-      c.fillRect(0, 0, canvas.width, 92);
-      c.fillStyle = "#eab308";
-      c.fillRect(0, 92, canvas.width, 4);
-      // Logo box
-      c.fillStyle = "#0a1f4d";
-      c.fillRect(24, 18, 180, 56);
-      c.strokeStyle = "#eab308";
-      c.lineWidth = 2;
-      c.strokeRect(24, 18, 180, 56);
+
+      // White paper background like the printed report
       c.fillStyle = "#ffffff";
-      c.font = "900 22px Arial, sans-serif";
-      c.fillText("MURINDA", 42, 52);
+      c.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Top header bar (navy)
+      c.fillStyle = "#0a1f4d";
+      c.fillRect(0, 0, canvas.width, 100);
+      // Gold accent line
+      c.fillStyle = "#eab308";
+      c.fillRect(0, 100, canvas.width, 5);
+
+      // MURINDA logo text (bold navy style)
+      c.fillStyle = "#ffffff";
+      c.font = "900 36px Arial, sans-serif";
+      c.fillText("MURINDA", 30, 58);
+      // Small red accent under logo
+      c.fillStyle = "#ef4444";
+      c.beginPath();
+      c.moveTo(30, 72);
+      c.lineTo(90, 78);
+      c.lineTo(30, 84);
+      c.closePath();
+      c.fill();
+
       // Title
-      c.fillStyle = "#facc15";
-      c.font = "bold 20px Inter, Arial, sans-serif";
-      c.fillText("Timesheet Absensi Security Dormitory Batang", 220, 42);
+      c.fillStyle = "#ffffff";
+      c.font = "bold 22px Arial, sans-serif";
+      c.fillText("Timesheet Absensi Security Dormitory Batang", 280, 48);
+      c.font = "14px Arial, sans-serif";
       c.fillStyle = "#cbd5e1";
-      c.font = "12px Inter, Arial, sans-serif";
-      c.fillText(`Dicetak: ${formatFullIndoDate(new Date())} • ${formatClockWib(new Date())} • Terkunci`, 220, 64);
-      // Table header
-      let y = 130;
-      c.fillStyle = "#1e293b";
-      c.fillRect(16, y - 18, canvas.width - 32, 26);
-      c.fillStyle = "#eab308";
-      c.font = "bold 11px monospace";
-      c.fillText("TANGGAL      ANGGOTA                MASUK     KELUAR    GAJI      REG       TELAT   STATUS", 24, y);
-      y += 28;
-      c.fillStyle = "#f8fafc";
-      c.font = "11px monospace";
-      (rows.length ? rows : [{ dateKey: getTodayDateKey(), empName: "Belum ada data", timeIn: "-", timeOut: "-", status: "-", lateMinutes: 0, shiftCode: "P" }]).forEach((r: any, i: number) => {
-        if (i % 2 === 0) {
-          c.fillStyle = "#111827";
-          c.fillRect(16, y - 14, canvas.width - 32, 24);
-        }
-        c.fillStyle = "#f8fafc";
+      c.fillText(`Periode: ${periodLabel}  •  Anggota: ${selectedEmp ? selectedEmp.name : "Semua"}  •  Kode: ${selectedEmp ? selectedEmp.id : "ALL"}`, 280, 74);
+
+      // Info strip
+      c.fillStyle = "#f1f5f9";
+      c.fillRect(0, 105, canvas.width, 36);
+      c.fillStyle = "#0f172a";
+      c.font = "bold 12px Arial, sans-serif";
+      c.fillText(`Dicetak: ${formatFullIndoDate(new Date())}  ${formatClockWib(new Date())}   •   KOP TERKUNCI`, 30, 128);
+
+      // Table header (dark blue like the image)
+      const colX = [30, 140, 220, 380, 500, 600, 720, 860, 980, 1060];
+      const headers = ["TANGGAL", "HARI", "KODE", "ANGGOTA", "JAM MASUK", "KELUAR", "JAM GAJI", "JAM REG", "TELAT", "STATUS"];
+      c.fillStyle = "#0a1f4d";
+      c.fillRect(16, 155, canvas.width - 32, 32);
+      c.fillStyle = "#ffffff";
+      c.font = "bold 11px Arial, sans-serif";
+      headers.forEach((h, i) => c.fillText(h, colX[i], 176));
+
+      // Rows
+      let y = 205;
+      const dataRows = rows.length ? rows : [{ dateKey: getTodayDateKey(), dayName: "-", empName: "Belum ada data", timeIn: "-", timeOut: "-", status: "-", lateMinutes: 0, shiftCode: "-", empId: "-" }];
+      dataRows.forEach((r: any, i: number) => {
+        c.fillStyle = i % 2 === 0 ? "#f8fafc" : "#ffffff";
+        c.fillRect(16, y - 18, canvas.width - 32, 28);
+        c.strokeStyle = "#e2e8f0";
+        c.strokeRect(16, y - 18, canvas.width - 32, 28);
+        c.fillStyle = "#0f172a";
+        c.font = "12px Arial, sans-serif";
         const pay = computeSalaryBreakdown(r, 0);
-        const line = `${formatShortDateSlash(r.dateKey).padEnd(12)} ${String(r.empName).slice(0, 22).padEnd(22)} ${String(r.timeIn).padEnd(9)} ${String(r.timeOut).padEnd(9)} ${pay.paidText.padEnd(9)} ${pay.regularText.padEnd(9)} ${String(r.lateMinutes || 0).padEnd(7)} ${r.status}`;
-        c.fillText(line, 24, y);
-        y += 26;
+        const vals = [
+          formatShortDateSlash(r.dateKey),
+          r.dayName || "-",
+          String(r.empId || "-").slice(-8),
+          String(r.empName || "-").slice(0, 18),
+          r.timeIn || "-",
+          r.timeOut || "-",
+          pay.paidText,
+          pay.regularText,
+          `${r.lateMinutes || 0}m`,
+          r.status || "-"
+        ];
+        vals.forEach((v, idx) => c.fillText(v, colX[idx], y));
+        y += 30;
       });
-      // Footer lock
+
+      // Footer
+      c.fillStyle = "#0a1f4d";
+      c.fillRect(0, canvas.height - 28, canvas.width, 28);
       c.fillStyle = "#eab308";
-      c.font = "10px Inter, Arial, sans-serif";
-      c.fillText("KOP TERKUNCI • Data sesuai filter • Fast Absensi Pro MURINDA", 24, canvas.height - 18);
+      c.font = "11px Arial, sans-serif";
+      c.fillText("KOP TERKUNCI  •  Fast Absensi Pro MURINDA  •  Data sesuai filter aktif", 30, canvas.height - 10);
+
       const url = canvas.toDataURL("image/png");
       const body = document.getElementById("inspect-modal-body");
       if (body) {
         body.innerHTML = `
           <div class="space-y-2">
-            <img src="${url}" class="w-full rounded-2xl border border-amber-400/40" />
+            <img src="${url}" class="w-full rounded-2xl border border-amber-400/40 bg-white" />
             <div class="grid grid-cols-2 gap-2">
               <a href="${url}" download="Timesheet_MURINDA_${getTodayDateKey()}.png" class="block text-center py-2.5 rounded-xl gold-btn text-xs font-black">Simpan PNG</a>
               <a href="${url}" download="Timesheet_MURINDA_${getTodayDateKey()}.jpg" class="block text-center py-2.5 rounded-xl bg-sky-600 text-white text-xs font-black">Simpan JPG</a>
             </div>
+            <p class="text-[10px] text-center text-zinc-400">Kop terkunci • Susunan kolom mengikuti laporan XLSX/PDF/CSV</p>
           </div>`;
       }
       w.openModal("modal-photo-inspect");
@@ -3811,10 +3852,6 @@ export default function FastAbsensiProApp() {
                   <button type="button" onClick={() => (window as any).exportAttendanceReport?.("csv")} className="py-1.5 px-2.5 rounded-lg bg-amber-500 text-zinc-950 text-[10px] font-black cursor-pointer">Download CSV</button>
                   <button type="button" onClick={() => (window as any).exportPermanentBackupCsv?.()} className="py-1.5 px-2.5 rounded-lg bg-fuchsia-600 text-white text-[10px] font-black cursor-pointer">Backup Permanent</button>
                   <button type="button" onClick={() => (window as any).previewReportAsImage?.()} className="py-1.5 px-2.5 rounded-lg bg-sky-600 text-white text-[10px] font-black cursor-pointer">Gambar PNG/JPG</button>
-                </div>
-              </div>
-                  <button type="button" onClick={() => (window as any).previewReportAsImage?.()} className="py-1.5 px-2.5 rounded-lg gold-btn text-[10px] font-black cursor-pointer">Gambar Timesheet</button>
-                  <button type="button" onClick={() => (window as any).deleteSelectedEmployeeLogs?.()} className="py-1.5 px-2.5 rounded-lg bg-rose-950 border border-rose-500/40 text-rose-200 text-[10px] font-bold cursor-pointer">Hapus Log Filter</button>
                 </div>
               </div>
 
