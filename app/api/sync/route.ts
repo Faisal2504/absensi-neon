@@ -1,308 +1,260 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from 'next/server';
+import { createClient } from '@libsql/client/web';
 
-export const runtime = "edge";
-export const dynamic = "force-dynamic";
-
-const SERVER_APP_PACKAGE = {
-  version: "V.1.0.2.0",
-  packageName: "Fast Absensi Pro - Turbo Real-Time & Auto-Patch",
-  releaseNotes: "Sinkronisasi kilat sub-detik murni Turso Edge & pembersih cache otomatis."
-};
-
-let memoryVaultState: any = null;
-let lastKnownVersion: number = 0;
-let lastVerifiedAt: number = 0;
-let lastChangeMeta: {
-  title: string;
-  updatedBy: string;
-  timestamp: number;
-} = {
-  title: "Server Real-Time Aktif",
-  updatedBy: "Server",
-  timestamp: Date.now()
-};
+export const runtime = 'edge';
+export const dynamic = 'force-dynamic';
 
 const NO_CACHE_HEADERS = {
-  "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
-  "Pragma": "no-cache",
-  "Expires": "0",
-  "CDN-Cache-Control": "no-store",
-  "Cloudflare-CDN-Cache-Control": "no-store"
+  'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+  Pragma: 'no-cache',
+  Expires: '0',
 };
 
-function getTursoConfig() {
-  const rawUrl = (process.env.TURSO_DATABASE_URL || "").trim();
-  const authToken = (process.env.TURSO_AUTH_TOKEN || "").trim();
-  if (!rawUrl || !authToken) return null;
-
-  const httpUrl =
-    rawUrl.replace(/^libsql:\/\//i, "https://").replace(/\/+$/, "") + "/v2/pipeline";
-  return { httpUrl, authToken };
+interface VaultEntry {
+  state: Record<string, unknown>;
+  version: number;
+  updatedAt: number;
+  cachedAt: number;
 }
 
-async function runTursoPipeline(statements: { sql: string; args?: any[] }[]) {
-  const cfg = getTursoConfig();
-  if (!cfg) throw new Error("TURSO_DATABASE_URL atau TURSO_AUTH_TOKEN belum dikonfigurasi");
+let memoryVault: VaultEntry | null = null;
+let tableReady = false;
+const MICRO_CACHE_TTL_MS = 1200;
 
-  const requests: any[] = statements.map((st) => ({
-    type: "execute",
-    stmt: {
-      sql: st.sql,
-      args: (st.args || []).map((val) =>
-        typeof val === "number"
-          ? { type: "integer", value: String(Math.floor(val)) }
-          : { type: "text", value: String(val) }
-      )
-    }
-  }));
-  requests.push({ type: "close" });
+function getTursoClient() {
+  const url = process.env.TURSO_DATABASE_URL?.trim();
+  const authToken = process.env.TURSO_AUTH_TOKEN?.trim();
 
-  // Tanpa properti 'cache' agar kompatibel dengan Cloudflare Edge Runtime
-  const res = await fetch(cfg.httpUrl, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${cfg.authToken}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ requests })
+  if (!url) {
+    throw new Error('TURSO_DATABASE_URL belum diatur di environment variables.');
+  }
+
+  return createClient({
+    url,
+    authToken,
   });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw new Error(`Turso HTTP ${res.status}: ${errText}`);
-  }
-
-  const data = await res.json();
-  const firstError = data?.results?.find((r: any) => r?.type === "error");
-  if (firstError) {
-    throw new Error(firstError?.error?.message || "Turso SQL error");
-  }
-  return data;
 }
 
-function mergeById(existingList: any[], incomingList: any[]) {
-  const map = new Map<string, any>();
-  (Array.isArray(existingList) ? existingList : []).forEach((item) => {
-    if (item && item.id) map.set(String(item.id), item);
+async function ensureVaultTable(client: ReturnType<typeof createClient>) {
+  if (tableReady) return;
+  await client.execute(`
+    CREATE TABLE IF NOT EXISTS fast_absensi_vault (
+      id TEXT PRIMARY KEY,
+      data TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      updated_at INTEGER NOT NULL
+    )
+  `);
+  tableReady = true;
+}
+
+async function readVaultFastest(bypassCache = false): Promise<VaultEntry> {
+  const now = Date.now();
+  if (!bypassCache && memoryVault && now - memoryVault.cachedAt < MICRO_CACHE_TTL_MS) {
+    return memoryVault;
+  }
+
+  const client = getTursoClient();
+  await ensureVaultTable(client);
+
+  const res = await client.execute({
+    sql: `SELECT data, version, updated_at FROM fast_absensi_vault WHERE id = ? LIMIT 1`,
+    args: ['primary'],
   });
-  (Array.isArray(incomingList) ? incomingList : []).forEach((item) => {
-    if (item && item.id) {
-      const prev = map.get(String(item.id));
-      map.set(String(item.id), prev ? { ...prev, ...item } : item);
+
+  if (res.rows.length === 0) {
+    const emptyEntry: VaultEntry = {
+      state: {},
+      version: 1,
+      updatedAt: now,
+      cachedAt: now,
+    };
+    memoryVault = emptyEntry;
+    return emptyEntry;
+  }
+
+  const row = res.rows[0];
+  let parsedState: Record<string, unknown> = {};
+  try {
+    parsedState = JSON.parse(String(row.data || '{}'));
+  } catch {
+    parsedState = {};
+  }
+
+  const entry: VaultEntry = {
+    state: parsedState,
+    version: Number(row.version || 1),
+    updatedAt: Number(row.updated_at || now),
+    cachedAt: now,
+  };
+
+  memoryVault = entry;
+  return entry;
+}
+
+function mergeById(serverArr: unknown, clientArr: unknown): unknown[] {
+  const sList = Array.isArray(serverArr) ? serverArr : [];
+  const cList = Array.isArray(clientArr) ? clientArr : [];
+  const map = new Map<string, Record<string, unknown>>();
+
+  for (const item of sList) {
+    if (item && typeof item === 'object' && 'id' in item) {
+      const rec = item as Record<string, unknown>;
+      map.set(String(rec.id), rec);
     }
-  });
+  }
+
+  for (const item of cList) {
+    if (item && typeof item === 'object' && 'id' in item) {
+      const rec = item as Record<string, unknown>;
+      const key = String(rec.id);
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, rec);
+      } else {
+        const existingTs = Number(existing.updatedAt || existing.timestamp || 0);
+        const incomingTs = Number(rec.updatedAt || rec.timestamp || 0);
+        map.set(key, incomingTs >= existingTs ? { ...existing, ...rec } : existing);
+      }
+    }
+  }
+
   return Array.from(map.values());
 }
 
-function smartMergeStates(serverState: any, clientState: any, forceAdminReplace = false) {
-  if (!serverState) return clientState;
-  if (!clientState) return serverState;
+function smartMergeStates(
+  serverState: Record<string, unknown>,
+  clientState: Record<string, unknown>
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = {
+    ...serverState,
+    ...clientState,
+  };
 
-  if (forceAdminReplace) {
-    return {
-      ...clientState,
-      settings: {
-        ...(clientState.settings || {}),
-        bannerImage: clientState.settings?.bannerImage ?? "",
-        customAppLogo: clientState.settings?.customAppLogo ?? "",
-        customCompanyLogo: clientState.settings?.customCompanyLogo ?? ""
-      },
-      records: Array.isArray(clientState.records) ? clientState.records : serverState.records || [],
-      lateAlerts: Array.isArray(clientState.lateAlerts) ? clientState.lateAlerts : serverState.lateAlerts || [],
-      departureBoards: Array.isArray(clientState.departureBoards)
-        ? clientState.departureBoards
-        : serverState.departureBoards || [],
-      bugLogs: Array.isArray(clientState.bugLogs) ? clientState.bugLogs : serverState.bugLogs || []
+  const arrayKeys = ['employees', 'records', 'lateAlerts', 'departureBoards', 'bugLogs'];
+  for (const key of arrayKeys) {
+    if (key in serverState || key in clientState) {
+      merged[key] = mergeById(serverState[key], clientState[key]);
+    }
+  }
+
+  if (
+    serverState.settings &&
+    typeof serverState.settings === 'object' &&
+    clientState.settings &&
+    typeof clientState.settings === 'object'
+  ) {
+    merged.settings = {
+      ...(serverState.settings as Record<string, unknown>),
+      ...(clientState.settings as Record<string, unknown>),
     };
   }
 
-  return {
-    employees:
-      Array.isArray(serverState.employees) && serverState.employees.length > 0
-        ? serverState.employees
-        : clientState.employees || [],
-    settings:
-      serverState.settings && Object.keys(serverState.settings).length > 0
-        ? { ...serverState.settings }
-        : clientState.settings || {},
-    records: mergeById(serverState.records, clientState.records),
-    lateAlerts: mergeById(serverState.lateAlerts, clientState.lateAlerts),
-    departureBoards:
-      Array.isArray(serverState.departureBoards) && serverState.departureBoards.length > 0
-        ? serverState.departureBoards
-        : clientState.departureBoards || [],
-    bugLogs: mergeById(serverState.bugLogs, clientState.bugLogs)
-  };
+  return merged;
 }
 
-async function readTursoVersionOnly(): Promise<number> {
-  const data = await runTursoPipeline([
-    { sql: "SELECT updated_at FROM fast_absensi_vault WHERE id = 'primary' LIMIT 1;" }
-  ]);
-  const row = data?.results?.[0]?.response?.result?.rows?.[0];
-  return row?.[0]?.value ? Number(row[0].value) : 0;
-}
-
-async function readFromTursoFull() {
-  const data = await runTursoPipeline([
-    { sql: "SELECT state_json, updated_at FROM fast_absensi_vault WHERE id = 'primary' LIMIT 1;" }
-  ]);
-  const row = data?.results?.[0]?.response?.result?.rows?.[0];
-  if (!row || !row[0]?.value) return null;
-
-  const parsed = JSON.parse(row[0].value);
-  const ts = Number(row[1]?.value || Date.now());
-  memoryVaultState = parsed;
-  lastKnownVersion = ts;
-  lastVerifiedAt = Date.now();
-  return { state: parsed, version: ts, source: "turso" };
-}
-
-async function writeToTurso(stateObj: any) {
-  const now = Date.now();
-  const serialized = JSON.stringify(stateObj);
-  const upsertSql =
-    "INSERT INTO fast_absensi_vault (id, state_json, updated_at) VALUES ('primary', ?, ?) ON CONFLICT(id) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at;";
-
+export async function GET(req: NextRequest) {
   try {
-    await runTursoPipeline([{ sql: upsertSql, args: [serialized, now] }]);
-  } catch (err: any) {
-    if (String(err?.message || "").toLowerCase().includes("no such table")) {
-      await runTursoPipeline([
+    const clientVersion = Number(req.nextUrl.searchParams.get('v') || '0');
+    const vault = await readVaultFastest(false);
+
+    if (clientVersion > 0 && clientVersion === vault.version) {
+      return NextResponse.json(
         {
-          sql: "CREATE TABLE IF NOT EXISTS fast_absensi_vault (id TEXT PRIMARY KEY, state_json TEXT NOT NULL, updated_at INTEGER);"
+          unchanged: true,
+          version: vault.version,
+          updatedAt: vault.updatedAt,
         },
-        { sql: upsertSql, args: [serialized, now] }
-      ]);
-    } else {
-      throw err;
+        { headers: NO_CACHE_HEADERS }
+      );
     }
-  }
-
-  memoryVaultState = stateObj;
-  lastKnownVersion = now;
-  lastVerifiedAt = now;
-  return now;
-}
-
-export async function GET(req: Request) {
-  const url = new URL(req.url);
-  const clientVersion = Number(url.searchParams.get("v") || 0);
-  const tursoReady = Boolean(getTursoConfig());
-
-  try {
-    if (clientVersion > 0) {
-      if (
-        memoryVaultState &&
-        lastKnownVersion === clientVersion &&
-        Date.now() - lastVerifiedAt < 1000
-      ) {
-        return NextResponse.json(
-          {
-            ok: true,
-            unchanged: true,
-            version: lastKnownVersion,
-            source: "turso-edge",
-            appPackage: SERVER_APP_PACKAGE,
-            changeMeta: memoryVaultState?._changeMeta || lastChangeMeta,
-            tursoConnected: tursoReady,
-            serverTime: Date.now()
-          },
-          { headers: NO_CACHE_HEADERS }
-        );
-      }
-
-      const dbVersion = await readTursoVersionOnly();
-      if (dbVersion > 0 && dbVersion === clientVersion) {
-        lastKnownVersion = dbVersion;
-        lastVerifiedAt = Date.now();
-        return NextResponse.json(
-          {
-            ok: true,
-            unchanged: true,
-            version: dbVersion,
-            source: "turso",
-            appPackage: SERVER_APP_PACKAGE,
-            changeMeta: memoryVaultState?._changeMeta || lastChangeMeta,
-            tursoConnected: tursoReady,
-            serverTime: Date.now()
-          },
-          { headers: NO_CACHE_HEADERS }
-        );
-      }
-    }
-
-    const result = await readFromTursoFull();
 
     return NextResponse.json(
       {
-        ok: true,
         unchanged: false,
-        version: result?.version || lastKnownVersion,
-        source: result?.source || "turso-empty",
-        appPackage: SERVER_APP_PACKAGE,
-        changeMeta: result?.state?._changeMeta || lastChangeMeta,
-        tursoConnected: tursoReady,
-        d1Connected: false,
-        neonConnected: false,
-        state: result?.state || null,
-        serverTime: Date.now()
+        state: vault.state,
+        version: vault.version,
+        updatedAt: vault.updatedAt,
       },
       { headers: NO_CACHE_HEADERS }
     );
-  } catch (err: any) {
+  } catch (error) {
     return NextResponse.json(
       {
         ok: false,
-        unchanged: false,
-        version: lastKnownVersion,
-        source: "turso-error",
-        tursoConnected: false,
-        error: err?.message || "Gagal terhubung ke Turso",
-        serverTime: Date.now()
+        error: error instanceof Error ? error.message : 'Gagal membaca data Turso',
       },
       { status: 500, headers: NO_CACHE_HEADERS }
     );
   }
 }
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const incomingState = body?.state;
+    const incomingState =
+      body?.state && typeof body.state === 'object'
+        ? (body.state as Record<string, unknown>)
+        : (body as Record<string, unknown>);
     const forceReplace = Boolean(body?.forceReplace);
-    const changeTitle = String(
-      body?.changeTitle || (forceReplace ? "Pembaruan Data Server Admin" : "Data Absensi Karyawan")
-    );
-    const updatedBy = String(body?.updatedBy || (forceReplace ? "Admin" : "Karyawan"));
+    const skipEchoState = Boolean(body?.skipEchoState);
 
-    const existingResult = forceReplace ? null : await readFromTursoFull();
-    const merged = smartMergeStates(existingResult?.state || null, incomingState, forceReplace);
+    const currentVault = await readVaultFastest(true);
+    const nextState = forceReplace
+      ? incomingState
+      : smartMergeStates(currentVault.state, incomingState);
 
-    lastChangeMeta = {
-      title: changeTitle,
-      updatedBy,
-      timestamp: Date.now()
+    const nextVersion = currentVault.version + 1;
+    const now = Date.now();
+
+    const client = getTursoClient();
+    await ensureVaultTable(client);
+
+    await client.execute({
+      sql: `
+        INSERT INTO fast_absensi_vault (id, data, version, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          data = excluded.data,
+          version = excluded.version,
+          updated_at = excluded.updated_at
+      `,
+      args: ['primary', JSON.stringify(nextState), nextVersion, now],
+    });
+
+    memoryVault = {
+      state: nextState,
+      version: nextVersion,
+      updatedAt: now,
+      cachedAt: now,
     };
-    merged._changeMeta = lastChangeMeta;
 
-    const newVersion = await writeToTurso(merged);
+    if (skipEchoState) {
+      return NextResponse.json(
+        {
+          ok: true,
+          version: nextVersion,
+          updatedAt: now,
+        },
+        { headers: NO_CACHE_HEADERS }
+      );
+    }
 
     return NextResponse.json(
       {
         ok: true,
-        version: newVersion,
-        source: "turso",
-        appPackage: SERVER_APP_PACKAGE,
-        changeMeta: lastChangeMeta,
-        state: merged,
-        serverTime: Date.now()
+        state: nextState,
+        version: nextVersion,
+        updatedAt: now,
       },
       { headers: NO_CACHE_HEADERS }
     );
-  } catch (err: any) {
+  } catch (error) {
     return NextResponse.json(
-      { ok: false, error: err?.message || "Sync error" },
+      {
+        ok: false,
+        error: error instanceof Error ? error.message : 'Gagal menyimpan data ke Turso',
+      },
       { status: 500, headers: NO_CACHE_HEADERS }
     );
   }
