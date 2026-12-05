@@ -14,6 +14,7 @@ Use the existing GitHub Actions environment named `production`.
 
 ### Environment secrets
 
+- `TURSO_API_TOKEN`: Turso Platform API token used by the Turso CLI. Keep it least-privileged and do not print it in logs.
 - `BACKUP_ENCRYPTION_KEY`: strong unique passphrase. Keep a recovery copy in a password manager/offline vault. If it is lost, backups cannot be decrypted.
 - `R2_ACCESS_KEY_ID`: R2 S3 API Access Key ID.
 - `R2_SECRET_ACCESS_KEY`: R2 S3 API Secret Access Key.
@@ -27,7 +28,7 @@ The R2 credentials should be scoped to this one bucket with Object Read & Write 
 3. Create an R2 S3 API token scoped only to this bucket with Object Read & Write permissions.
 4. Put the resulting Access Key ID and Secret Access Key in the GitHub `production` environment secrets.
 5. Add the Account ID and bucket name as the environment variables above.
-6. Confirm the production Turso URL and backup passphrase exist in the same environment.
+6. Confirm the Turso API token, production Turso URL, and backup passphrase exist in the same environment.
 7. Run **Actions → Turso encrypted backup to Cloudflare R2 → Run workflow** manually once.
 8. Confirm the encrypted object and matching `.sha256` object appear under `turso/production/` in the R2 bucket.
 
@@ -43,5 +44,3 @@ The R2 credentials should be scoped to this one bucket with Object Read & Write 
 The workflow reuses the existing backup format: OpenSSL AES-256-CBC with PBKDF2 (600,000 iterations). SHA-256 checks accidental corruption; it is not an authenticity/MAC tag. Protect the R2 write credentials and GitHub environment secrets. A later hardening change should migrate to an authenticated-encryption format and test the restore process.
 
 Never test restore against production. Download an archive, verify its checksum, decrypt it in a secure environment, restore it to a separate staging Turso database, and validate schema, row counts, and application read/write behavior before planning any production recovery.
-
-The workflow needs the Turso CLI to be authenticated. If the runner reports that it is not logged in, add a dedicated Turso CLI login step using a least-privilege Turso platform token as a GitHub environment secret; do not print the token in logs.
