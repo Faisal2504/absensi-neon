@@ -2673,7 +2673,7 @@ export default function FastAbsensiProApp() {
       <p>Periode: ${periodLabel} &nbsp;•&nbsp; Anggota: ${selectedEmp ? escapeHtml(selectedEmp.name) : "Semua"} &nbsp;•&nbsp; Kode: ${selectedEmp ? escapeHtml(selectedEmp.id) : "ALL"}</p>
     </div>
   </div>
-  <div class="info">Dicetak: ${formatFullIndoDate(new Date())} ${formatClockWib(new Date())} &nbsp;•&nbsp; KOP TERKUNCI &nbsp;•&nbsp; Langsung rapi, siap kirim</div>
+  <div class="info">Dicetak: ${formatFullIndoDate(new Date())} ${formatClockWib(new Date())}</div>
   <table>
     <thead>
       <tr>
@@ -2684,7 +2684,7 @@ export default function FastAbsensiProApp() {
     </thead>
     <tbody>${tableRows || `<tr><td colspan="13" style="padding:20px;text-align:center;color:#94a3b8;">Belum ada data</td></tr>`}</tbody>
   </table>
-  <div class="footer">KOP TERKUNCI • Fast Absensi Pro MURINDA • Data sesuai filter aktif • Foto masuk/keluar/telat/izin tertampil otomatis</div>
+  <div class="footer">Fast Absensi Pro - MFR {authenticator} · Data sesuai filter aktif · Foto masuk/keluar/telat/izin tertampil otomatis</div>
 </body></html>`;
 
       if (format === "csv") {
@@ -2768,7 +2768,7 @@ export default function FastAbsensiProApp() {
       c.fillRect(0, 105, canvas.width, 36);
       c.fillStyle = "#0f172a";
       c.font = "bold 12px Arial, sans-serif";
-      c.fillText(`Dicetak: ${formatFullIndoDate(new Date())}  ${formatClockWib(new Date())}   •   KOP TERKUNCI`, 30, 128);
+      c.fillText(`Dicetak: ${formatFullIndoDate(new Date())}  ${formatClockWib(new Date())}`, 30, 128);
 
       // Table header (dark blue like the image)
       const colX = [30, 140, 220, 380, 500, 600, 720, 860, 980, 1060];
@@ -2811,7 +2811,7 @@ export default function FastAbsensiProApp() {
       c.fillRect(0, canvas.height - 28, canvas.width, 28);
       c.fillStyle = "#eab308";
       c.font = "11px Arial, sans-serif";
-      c.fillText("KOP TERKUNCI  •  Fast Absensi Pro MURINDA  •  Data sesuai filter aktif", 30, canvas.height - 10);
+      c.fillText("Fast Absensi Pro - MFR {authenticator} · Data sesuai filter aktif · Foto masuk/keluar/telat/izin tertampil otomatis", 30, canvas.height - 10);
 
       const url = canvas.toDataURL("image/png");
       const body = document.getElementById("inspect-modal-body");
