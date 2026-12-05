@@ -1561,7 +1561,43 @@ export default function FastAbsensiProApp() {
       if (!file) { prevEl.innerHTML = ""; return; }
       const reader = new FileReader();
       reader.onload = () => {
-        prevEl.innerHTML = `<img src="${reader.result}" class="mt-1 max-h-28 rounded-xl border border-amber-400/30 object-contain" alt="Preview lampiran" />`;
+        const isPdf = file.type === "application/pdf" || String(file.name || "").toLowerCase().endsWith(".pdf");
+        prevEl.innerHTML = isPdf
+          ? `<p class="mt-1 text-[10px] text-amber-200 font-bold">PDF siap: ${escapeHtml(file.name)}</p>`
+          : `<img src="${reader.result}" class="mt-1 max-h-28 rounded-xl border border-amber-400/30 object-contain" alt="Preview lampiran" />`;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    w.submitIzinProofPhoto = () => {
+      const sess = getActiveSession();
+      if (!sess || sess.role !== "employee") return;
+      const fileInp = document.getElementById("emp-izin-photo") as HTMLInputElement | null;
+      const file = fileInp?.files?.[0];
+      if (!file) {
+        showToast("Pilih file bukti dulu (PNG, JPG, PDF, WEBP).", "warning");
+        return;
+      }
+      const st = getState();
+      const pending = st.records.find((r: any) => {
+        if (r.empId !== sess.empId) return false;
+        const stt = String(r.status || "").toUpperCase();
+        return stt === "IZIN" || stt === "SAKIT" || stt === "CUTI" || stt === "IZIN/CUTI" || stt === "IZIN_DISETUJUI" || stt === "IZIN_DITOLAK";
+      });
+      if (!pending) {
+        showToast("Ajukan izin/cuti dulu, baru kirim bukti foto.", "warning");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        pending.izinPhoto = String(reader.result || "");
+        pending.izinPhotoName = file.name || "bukti-izin";
+        saveState(st, true, false, true);
+        if (fileInp) fileInp.value = "";
+        const prevEl = document.getElementById("emp-izin-photo-preview");
+        if (prevEl) prevEl.innerHTML = "";
+        showToast("✓ Bukti foto/PDF izin berhasil dikirim ke Server Admin.", "success");
+        renderAll();
       };
       reader.readAsDataURL(file);
     };
@@ -1907,6 +1943,52 @@ export default function FastAbsensiProApp() {
       saveState(st, true, false, true);
       showToast(`✓ Status ${status} dicatat untuk ${emp.name}.`, "success");
       renderAll();
+    };
+
+    w.adminEditSelectedEmpRecord = () => {
+      if (!requireAdminPrivilege("Edit Data Absensi")) return;
+      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement | null;
+      const st = getState();
+      const empId = sel?.value || "";
+      const todayKey = getTodayDateKey();
+      const rec = st.records.find((r: any) => r.empId === empId && r.dateKey === todayKey) || st.records.find((r: any) => r.empId === empId);
+      if (!rec) {
+        showToast("Belum ada data absensi untuk karyawan terpilih.", "warning");
+        return;
+      }
+      w.editAttendanceRecord(rec.id);
+    };
+
+    w.adminDeleteSelectedEmpRecord = () => {
+      if (!requireAdminPrivilege("Hapus Data Absensi")) return;
+      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement | null;
+      const st = getState();
+      const empId = sel?.value || "";
+      const todayKey = getTodayDateKey();
+      const rec = st.records.find((r: any) => r.empId === empId && r.dateKey === todayKey) || st.records.find((r: any) => r.empId === empId);
+      if (!rec) {
+        showToast("Belum ada data absensi untuk karyawan terpilih.", "warning");
+        return;
+      }
+      w.deleteAttendanceRecord(rec.id);
+    };
+
+    w.adminAttachIzinPhoto = (recId: string, ev: any) => {
+      if (!requireAdminPrivilege("Lampirkan Foto Izin")) return;
+      const file = ev?.target?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const st = getState();
+        const rec = st.records.find((r: any) => r.id === recId);
+        if (!rec) return;
+        rec.izinPhoto = String(reader.result || "");
+        rec.izinPhotoName = file.name || "lampiran";
+        saveState(st, true, true, true);
+        renderAll();
+        showToast("✓ Lampiran foto/PDF izin berhasil ditambahkan.", "success");
+      };
+      reader.readAsDataURL(file);
     };
 
     w.cycleEmployeeDayShift = (empId: string, dayKey: string) => {
@@ -2673,7 +2755,13 @@ export default function FastAbsensiProApp() {
                   </div>
                   <span class="px-2 py-0.5 rounded border border-amber-400/30 text-[10px] font-black ${badgeCls} shrink-0">${badge}</span>
                 </div>
-                ${r.izinPhoto ? `<img src="${r.izinPhoto}" alt="Lampiran" class="w-full max-h-36 object-contain rounded-lg border border-amber-400/20 bg-black/40" />` : ""}
+                ${r.izinPhoto ? (String(r.izinPhoto).startsWith("data:application/pdf") || String(r.izinPhotoName || "").toLowerCase().endsWith(".pdf")
+                  ? `<a href="${r.izinPhoto}" download="${escapeHtml(r.izinPhotoName || "bukti-izin.pdf")}" class="inline-block px-2.5 py-1 rounded-lg gold-btn text-[10px] font-black">Unduh PDF: ${escapeHtml(r.izinPhotoName || "bukti.pdf")}</a>`
+                  : `<img src="${r.izinPhoto}" alt="Lampiran" class="w-full max-h-36 object-contain rounded-lg border border-amber-400/20 bg-black/40" />`) : ""}
+                <div class="space-y-1">
+                  <label class="block text-[10px] text-amber-200/90 font-bold">Lampirkan foto / PDF (PNG, JPG, GIF, WEBP, PDF)</label>
+                  <input type="file" accept="image/png,image/jpeg,image/jpg,image/gif,image/webp,application/pdf,.pdf" onchange="adminAttachIzinPhoto('${r.id}', event)" class="w-full px-2 py-1.5 rounded-lg bg-zinc-900 border border-amber-400/25 text-[10px] text-zinc-200" />
+                </div>
                 ${pending ? `
                 <label class="block text-[10px] text-amber-200/90 font-bold">Keterangan notifikasi ke karyawan</label>
                 <textarea id="izin-admin-note-${r.id}" rows="2" placeholder="Tulis keterangan yang akan dibaca & didengar karyawan (contoh: disetujui 1 hari, ganti shift, dll)..." class="w-full px-2 py-1.5 rounded-lg bg-zinc-900 border border-amber-400/25 text-[10px] text-zinc-100"></textarea>
@@ -3185,9 +3273,14 @@ export default function FastAbsensiProApp() {
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
               {/* KOLOM KIRI KARYAWAN */}
               <div className="md:col-span-6 space-y-4">
+                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                  <h3 className="text-xs font-black uppercase text-amber-300">1. Jadwal Shift Mingguan Anda</h3>
+                  <div id="emp-weekly-schedule-grid" className="grid grid-cols-7 gap-1.5 text-center" />
+                </div>
+
                 <div className="obsidian-gold-card rounded-3xl p-4 space-y-3.5">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-black uppercase text-amber-300">1. Absen Masuk &amp; Absen Keluar</h2>
+                    <h2 className="text-xs font-black uppercase text-amber-300">2. Absen Masuk &amp; Absen Keluar</h2>
                     <button type="button" onClick={() => (window as any).refreshGpsPosition?.(true)} className="px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-[10px] font-extrabold text-amber-200">Refresh GPS</button>
                   </div>
                   <div className="rounded-2xl bg-zinc-950/90 border border-emerald-500/35 p-3 flex items-center justify-between gap-2">
@@ -3205,21 +3298,17 @@ export default function FastAbsensiProApp() {
                 </div>
 
                 <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
-                  <h3 className="text-xs font-black uppercase text-amber-300">2. Pengajuan Izin / Cuti</h3>
-                  <p className="text-[10px] text-zinc-400">Isi keterangan, lampirkan foto (opsional), lalu kirim ke Server Admin.</p>
+                  <h3 className="text-xs font-black uppercase text-amber-300">3. Pengajuan Izin / Cuti</h3>
+                  <p className="text-[10px] text-zinc-400">Isi keterangan lalu kirim ke Server Admin. Bukti foto/PDF bisa dikirim terpisah.</p>
                   <textarea id="emp-quick-note" rows={3} placeholder="Tulis alasan izin/cuti secara lengkap di sini..." className="w-full px-3 py-2 rounded-xl text-xs bg-zinc-950 border border-amber-400/30 text-zinc-100"></textarea>
-                  <div>
-                    <label className="block text-[10px] text-amber-200/90 font-bold mb-1">Lampiran foto (PNG, JPG, GIF, WEBP)</label>
-                    <input id="emp-izin-photo" type="file" accept="image/png,image/jpeg,image/jpg,image/gif,image/webp,image/*" onChange={(e) => (window as any).previewEmpIzinPhoto?.(e)} className="w-full px-2 py-2 rounded-xl text-[11px] bg-zinc-950 border border-amber-400/30 text-zinc-200" />
+                  <button type="button" onClick={() => (window as any).submitQuickPermission?.()} className="w-full py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Kirim Pengajuan Izin/Cuti ke Admin</button>
+                  <div className="pt-1 space-y-1.5">
+                    <label className="block text-[10px] text-amber-200/90 font-bold">Kirim bukti foto izin/cuti (PNG, JPG, PDF, WEBP)</label>
+                    <input id="emp-izin-photo" type="file" accept="image/png,image/jpeg,image/jpg,image/gif,image/webp,application/pdf,.pdf" className="w-full px-2 py-2 rounded-xl text-[11px] bg-zinc-950 border border-amber-400/30 text-zinc-200" />
+                    <button type="button" onClick={() => (window as any).submitIzinProofPhoto?.()} className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black cursor-pointer">Kirim Bukti Foto Izin/Cuti</button>
                     <div id="emp-izin-photo-preview"></div>
                   </div>
-                  <button type="button" onClick={() => (window as any).submitQuickPermission?.()} className="w-full py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Kirim Pengajuan Izin/Cuti ke Admin</button>
                   <div id="emp-izin-status-box" className="space-y-2"></div>
-                </div>
-
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
-                  <h3 className="text-xs font-black uppercase text-amber-300">3. Jadwal Shift Mingguan Anda</h3>
-                  <div id="emp-weekly-schedule-grid" className="grid grid-cols-7 gap-1.5 text-center" />
                 </div>
               </div>
 
@@ -3322,11 +3411,9 @@ export default function FastAbsensiProApp() {
                     <button type="button" onClick={() => (window as any).refreshGpsPosition?.(true)} className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-black shrink-0 cursor-pointer">Cek GPS</button>
                   </div>
                   <select id="admin-quick-emp-select" className="w-full px-3 py-2.5 rounded-xl text-xs font-bold" />
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <button type="button" onClick={() => (window as any).adminMarkStatus?.("MASUK")} className="py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-extrabold cursor-pointer">Masuk</button>
-                    <button type="button" onClick={() => (window as any).adminMarkStatus?.("TELAT")} className="py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[11px] font-extrabold cursor-pointer">Telat</button>
-                    <button type="button" onClick={() => (window as any).adminMarkStatus?.("IZIN/CUTI")} className="py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold cursor-pointer">Izin / Cuti</button>
-                    <button type="button" onClick={() => (window as any).adminMarkStatus?.("KELUAR")} className="py-2 rounded-xl bg-sky-500/20 border border-sky-400/40 text-sky-200 text-[11px] font-extrabold cursor-pointer">Keluar</button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => (window as any).adminEditSelectedEmpRecord?.()} className="py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold cursor-pointer">Edit Data Terpilih</button>
+                    <button type="button" onClick={() => (window as any).adminDeleteSelectedEmpRecord?.()} className="py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[11px] font-extrabold cursor-pointer">Hapus Data Terpilih</button>
                   </div>
                 </div>
 
