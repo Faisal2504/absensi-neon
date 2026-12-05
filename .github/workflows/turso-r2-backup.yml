@@ -30,10 +30,12 @@ jobs:
 
       - name: Export and encrypt production database
         env:
+          TURSO_API_TOKEN: ${{ secrets.TURSO_API_TOKEN }}
           TURSO_DATABASE_URL: ${{ vars.TURSO_DATABASE_URL }}
           BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
         run: |
           set -euo pipefail
+          test -n "$TURSO_API_TOKEN" || { echo "Missing production TURSO_API_TOKEN."; exit 1; }
           test -n "$TURSO_DATABASE_URL" || { echo "Missing production TURSO_DATABASE_URL."; exit 1; }
           test -n "$BACKUP_ENCRYPTION_KEY" || { echo "Missing production BACKUP_ENCRYPTION_KEY."; exit 1; }
           expected_host="fast-absensi-pro-mfr-faisal2504.aws-ap-southeast-1.turso.io"
