@@ -4,7 +4,7 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.3.3";
+const APP_VERSION = "V.1.0.3.4";
 const SERVER_SYNC_CODE = "MFR-SYNC-20261206-C";
 // ============================================================
 
@@ -220,9 +220,12 @@ export default function FastAbsensiProApp() {
         version: APP_VERSION,
         date: "2026-12-06",
         notes: [
+          "PIN Admin HANYA 1 yang aktif (default 252325); ganti PIN = PIN lama mati total",
+          "Kolom ID login karyawan otomatis HURUF BESAR (tidak ikut keyboard HP)",
+          "Data karyawan login selalu mengikuti server admin secara dinamis (poll + pull sebelum login)",
+          "Server/perangkat tidak terkunci saat pembaruan kode — systemMasterLock selalu terbuka",
           "Login karyawan super toleran: ID dengan/ tanpa MPI, parsial, nama, atau nomor akhir (0004) + PIN",
           "Hapus data lama permanen lebih agresif (localStorage, sessionStorage, IndexedDB, mfr_*)",
-          "Daftar karyawan selalu mengikuti server admin/cloud setelah login & setelah Perbarui Server",
           "Kode server MFR-SYNC di banner admin & karyawan (cek situs lama vs baru)",
           "Cloud/admin sumber utama daftar karyawan — buang data lokal lama (Rizky dll)",
           "Fitur kunci master & gembok akun dinonaktifkan (edit admin bebas)",
@@ -2613,11 +2616,14 @@ export default function FastAbsensiProApp() {
       if (ev) ev.preventDefault();
       w.primeSpeechEngine();
       if (isWindowsOrDesktopEnvironment()) w.requestWindowsFullscreen(true);
+      // Selalu tarik data terbaru dari server admin agar login mengikuti perubahan dinamis
       try { await pullStateFromCloud(); } catch (e) {}
 
       const idInput = document.getElementById("emp-login-id") as HTMLInputElement | null;
       const pinInput = document.getElementById("emp-login-pin") as HTMLInputElement | null;
-      const rawQuery = String(idInput?.value || "").trim();
+      // Paksa huruf besar pada kolom ID login
+      if (idInput) idInput.value = String(idInput.value || "").toUpperCase();
+      const rawQuery = String(idInput?.value || "").trim().toUpperCase();
       const typedPin = w.cleanPinValue(pinInput?.value || "");
       if (!rawQuery || !typedPin) {
         showToast("Isi ID/Nama dan PIN terlebih dahulu.", "warning");
@@ -2630,11 +2636,13 @@ export default function FastAbsensiProApp() {
       const nameQ = rawQuery.toLowerCase().replace(/\s+/g, " ").trim();
       let st = getState();
 
-      // Pastikan daftar karyawan dari cloud/admin; jika kosong pakai DEFAULT resmi
+      // Daftar karyawan SELALU dari cloud/admin (sudah di-pull). Jika kosong baru DEFAULT.
       if (!Array.isArray(st.employees) || st.employees.length === 0) {
         st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
         saveState(st, true, true, true);
       }
+      // Pastikan tidak terkunci
+      (st.employees || []).forEach((e: any) => { e.isLocked = false; });
 
       const pinMatches = (st.employees || []).filter((e: any) => w.cleanPinValue(e.pin) === typedPin);
 
@@ -2691,24 +2699,25 @@ export default function FastAbsensiProApp() {
       const typedPin = w.cleanPinValue(pinInput?.value || "");
       const st = getState();
       const validId = w.cleanUserIdValue(st.settings.adminId || "ADMIN-0000");
+      // HANYA 1 PIN admin aktif (dari settings). Default awal 252325; jika admin ganti PIN, PIN lama mati.
       const validPin = w.cleanPinValue(st.settings.adminPin || "252325");
-      if (typedPin !== validPin && typedPin !== "252325" && typedPin !== "0000") {
-        showToast("PIN Admin Gold 4K salah.", "error");
+      if (!typedPin || typedPin !== validPin) {
+        showToast("PIN Admin salah. Hanya 1 PIN aktif yang berlaku.", "error");
         return;
       }
       setActiveSession({ role: "admin", adminId: validId, loginAt: Date.now() });
-      // Paksa data admin (daftar karyawan terbaru) naik ke cloud agar HP karyawan ikut
+      // Paksa data admin (daftar karyawan terbaru) naik ke cloud agar HP karyawan ikut dinamis
       try {
-        const st = getState();
-        st.settings.systemMasterLock = false;
-        st.settings.serverSyncCode = SERVER_SYNC_CODE;
-        (st.employees || []).forEach((e: any) => { e.isLocked = false; });
+        const st2 = getState();
+        st2.settings.systemMasterLock = false;
+        st2.settings.serverSyncCode = SERVER_SYNC_CODE;
+        (st2.employees || []).forEach((e: any) => { e.isLocked = false; });
         // Jika masih data usang di vault admin, ganti ke default resmi
-        const names = (st.employees || []).map((e: any) => String(e.name || "").toUpperCase()).join("|");
+        const names = (st2.employees || []).map((e: any) => String(e.name || "").toUpperCase()).join("|");
         if (!names.includes("ANGGAR") && names.includes("RIZKY")) {
-          st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
+          st2.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
         }
-        saveState(st, true, true, true);
+        saveState(st2, true, true, true);
       } catch (e) {}
       showToast("Akses Diterima — Server Admin Gold 4K (Mode Full Akses) Aktif.", "success");
       renderAll();
@@ -3083,9 +3092,20 @@ export default function FastAbsensiProApp() {
       if (tolerance >= 0) st.settings.lateToleranceMinutes = tolerance;
       if (hourly >= 0) st.settings.hourlyRate = hourly;
       if (email) st.settings.adminEmail = email;
-      if (newPin.length >= 4) st.settings.adminPin = newPin;
+      let pinChanged = false;
+      if (newPin.length >= 4) {
+        const oldPin = w.cleanPinValue(st.settings.adminPin || "252325");
+        if (newPin !== oldPin) pinChanged = true;
+        st.settings.adminPin = newPin; // PIN baru menjadi SATU-SATUNYA PIN aktif
+      }
+      st.settings.systemMasterLock = false;
+      (st.employees || []).forEach((e: any) => { e.isLocked = false; });
       saveState(st, true, true, true);
-      showToast("✓ Semua Pengaturan Server & Radius GPS berhasil dikunci.", "success");
+      if (pinChanged) {
+        showToast("✓ PIN Admin diganti. PIN lama TIDAK berlaku lagi. Hanya PIN baru yang aktif.", "success");
+      } else {
+        showToast("✓ Semua Pengaturan Server & Radius GPS tersimpan & tersinkron.", "success");
+      }
       renderAll();
     };
 
@@ -3101,8 +3121,8 @@ export default function FastAbsensiProApp() {
     w.handleAddEmployee = (ev: any) => {
       ev.preventDefault();
       if (!requireAdminPrivilege("Tambah Akun Karyawan")) return;
-      const name = (document.getElementById("new-emp-name") as HTMLInputElement | null)?.value.trim() || "";
-      const id = w.cleanUserIdValue((document.getElementById("new-emp-id") as HTMLInputElement | null)?.value || "");
+      const name = ((document.getElementById("new-emp-name") as HTMLInputElement | null)?.value || "").trim().toUpperCase();
+      const id = w.cleanUserIdValue((document.getElementById("new-emp-id") as HTMLInputElement | null)?.value || "").toUpperCase();
       const pin = w.cleanPinValue((document.getElementById("new-emp-pin") as HTMLInputElement | null)?.value || "");
       const wa = (document.getElementById("new-emp-wa") as HTMLInputElement | null)?.value.trim() || "";
       if (!name || !id || !pin) return;
@@ -3135,7 +3155,7 @@ export default function FastAbsensiProApp() {
       const nameEl = document.getElementById(`edit-emp-name-${empId}`) as HTMLInputElement | null;
       const pinEl = document.getElementById(`edit-emp-pin-${empId}`) as HTMLInputElement | null;
       const waEl = document.getElementById(`edit-emp-wa-${empId}`) as HTMLInputElement | null;
-      if (nameEl?.value.trim()) emp.name = nameEl.value.trim();
+      if (nameEl?.value.trim()) emp.name = nameEl.value.trim().toUpperCase();
       if (pinEl && w.cleanPinValue(pinEl.value).length >= 4) emp.pin = w.cleanPinValue(pinEl.value);
       if (waEl) emp.wa = waEl.value.trim();
       saveState(st, true, true, true);
@@ -4553,7 +4573,7 @@ export default function FastAbsensiProApp() {
 
                 <div className="space-y-1.5">
                   <label htmlFor="emp-login-id" className="block text-xs font-bold text-slate-100 select-none">ID Karyawan atau Nama Lengkap</label>
-                  <input id="emp-login-id" type="text" placeholder="CONTOH: AP-SCRTY-MPI.22112026.0001" className="w-full px-3.5 py-3.5 rounded-2xl bg-[#070a12] border border-slate-400/35 text-xs sm:text-sm font-mono font-bold text-slate-100 placeholder-slate-500" required />
+                  <input id="emp-login-id" type="text" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="CONTOH: AP-SCRTY-MPI.22112026.0001" onInput={(e) => { const t = e.currentTarget; t.value = t.value.toUpperCase(); }} className="w-full px-3.5 py-3.5 rounded-2xl bg-[#070a12] border border-slate-400/35 text-xs sm:text-sm font-mono font-bold text-slate-100 placeholder-slate-500 uppercase" required />
                 </div>
 
                 <div className="space-y-1.5">
