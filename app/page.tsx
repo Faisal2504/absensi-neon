@@ -4629,7 +4629,6 @@ export default function FastAbsensiProApp() {
                   <button type="button" onClick={() => (window as any).submitQrFallbackAttendance?.()} className="w-full py-2.5 rounded-xl bg-zinc-950 border border-amber-400/30 text-amber-200 text-xs font-bold cursor-pointer">Absen Mode QR Cadangan (Jika Diaktifkan Admin)</button>
                 </div>
 
-                <div className="
                 {/* PAPAN HUKUMAN & PATROLI UNTUK KARYAWAN */}
                 <div className="space-y-4">
                   <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
@@ -4642,7 +4641,7 @@ export default function FastAbsensiProApp() {
                   </div>
                 </div>
 
-                obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
                   <h3 className="text-xs font-black uppercase text-amber-300">3. Pengajuan Izin / Cuti</h3>
                   <p className="text-[10px] text-zinc-400">Isi keterangan lalu kirim ke Server Admin. Bukti foto/PDF bisa dikirim terpisah.</p>
                   <textarea id="emp-quick-note" rows={3} placeholder="Tulis alasan izin/cuti secara lengkap di sini..." className="w-full px-3 py-2 rounded-xl text-xs bg-zinc-950 border border-amber-400/30 text-zinc-100"></textarea>
@@ -4814,6 +4813,7 @@ export default function FastAbsensiProApp() {
                     <span className="text-[10px] text-zinc-400">Reset otomatis tiap bulan • Edit &amp; Hapus</span>
                   </div>
                   <div id="admin-late-alerts-list" className="space-y-2" />
+                </div>
 
                 {/* 4c. PAPAN HUKUMAN PUSH UP & LARI */}
                 <div id="admin-hukuman-panel" className="obsidian-gold-card rounded-3xl p-4 space-y-3">
@@ -4837,8 +4837,6 @@ export default function FastAbsensiProApp() {
                     </div>
                   </div>
                   <div id="admin-patroli-list" className="space-y-2 text-xs"></div>
-                </div>
-
                 </div>
 
                 {/* 4b. KONFIRMASI IZIN / CUTI KARYAWAN */}
