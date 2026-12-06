@@ -4,8 +4,8 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.3.1";
-const SERVER_SYNC_CODE = "MFR-SYNC-20261206-B";
+const APP_VERSION = "V.1.0.3.2";
+const SERVER_SYNC_CODE = "MFR-SYNC-20261206-C";
 // ============================================================
 
 const CUSTOM_LUXURY_CSS = `
@@ -2072,6 +2072,194 @@ export default function FastAbsensiProApp() {
       if (inp) inp.type = inp.type === "password" ? "text" : "password";
     };
 
+    
+    function buildEmployeeLoginQrPayload(emp: any) {
+      // Format dinamis mengikuti ID & PIN terbaru dari server admin
+      const id = w.cleanUserIdValue(emp.id || "");
+      const pin = w.cleanPinValue(emp.pin || "");
+      return `FASTABSENSI|v1|${id}|${pin}|${SERVER_SYNC_CODE}`;
+    }
+
+    w.focusEmployeeInlineEdit = (empId: string) => {
+      const nameInp = document.getElementById(`edit-emp-name-${empId}`) as HTMLInputElement | null;
+      if (nameInp) {
+        nameInp.focus();
+        nameInp.select();
+      }
+      showToast("Silakan ubah data, lalu tekan Simpan.", "info");
+    };
+
+    w.showEmployeeLoginQr = (empId: string) => {
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      const payload = buildEmployeeLoginQrPayload(emp);
+      const url = `https://api.qrserver.com/v1/create-qr-code/?size=280x280&margin=8&data=${encodeURIComponent(payload)}`;
+      const modal = document.getElementById("modal-login-qr");
+      const img = document.getElementById("login-qr-image") as HTMLImageElement | null;
+      const meta = document.getElementById("login-qr-meta");
+      const raw = document.getElementById("login-qr-raw");
+      if (img) img.src = url;
+      if (meta) meta.textContent = `${emp.name} • ${emp.id} • PIN ${emp.pin}`;
+      if (raw) raw.textContent = payload;
+      if (modal) {
+        modal.classList.remove("hidden");
+        modal.classList.add("flex");
+      }
+    };
+
+    w.closeLoginQrModal = () => {
+      const modal = document.getElementById("modal-login-qr");
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+      }
+    };
+
+    w.loginWithQrPayload = async (raw: string) => {
+      try { await pullStateFromCloud(); } catch (e) {}
+      const textIn = String(raw || "").trim();
+      if (!textIn) {
+        showToast("Kode QR kosong.", "warning");
+        return;
+      }
+      // Format: FASTABSENSI|v1|ID|PIN|SYNC_CODE
+      const parts = textIn.split("|");
+      let id = "";
+      let pin = "";
+      if (parts.length >= 4 && parts[0] === "FASTABSENSI") {
+        id = w.cleanUserIdValue(parts[2]);
+        pin = w.cleanPinValue(parts[3]);
+        const code = parts[4] || "";
+        if (code && code !== SERVER_SYNC_CODE) {
+          showToast(`Kode server QR berbeda (${code}). Tekan "Perbarui ke Server Baru" di halaman login.`, "warning");
+        }
+      } else {
+        // fallback: coba JSON
+        try {
+          const j = JSON.parse(textIn);
+          id = w.cleanUserIdValue(j.id || j.empId || "");
+          pin = w.cleanPinValue(j.pin || "");
+        } catch (e) {
+          showToast("Format QR tidak dikenali. Gunakan QR Login dari Admin.", "error");
+          return;
+        }
+      }
+      const idInput = document.getElementById("emp-login-id") as HTMLInputElement | null;
+      const pinInput = document.getElementById("emp-login-pin") as HTMLInputElement | null;
+      if (idInput) idInput.value = id;
+      if (pinInput) pinInput.value = pin;
+      // Jalankan login yang sama dengan form
+      await w.handleEmployeeLogin({ preventDefault() {} });
+    };
+
+    let _qrScanStream: MediaStream | null = null;
+    let _qrScanTimer: any = null;
+
+    w.openQrLoginScanner = async () => {
+      w.switchLoginTab("employee");
+      const modal = document.getElementById("modal-qr-scan");
+      const video = document.getElementById("qr-scan-video") as HTMLVideoElement | null;
+      const status = document.getElementById("qr-scan-status");
+      if (modal) {
+        modal.classList.remove("hidden");
+        modal.classList.add("flex");
+      }
+      if (status) status.textContent = "Menyalakan kamera...";
+      try {
+        _qrScanStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false
+        });
+        if (video) {
+          video.srcObject = _qrScanStream;
+          await video.play();
+        }
+        if (status) status.textContent = "Arahkan kamera ke QR Login karyawan";
+        const BD = (window as any).BarcodeDetector;
+        if (typeof BD === "function") {
+          const detector = new BD({ formats: ["qr_code"] });
+          const tick = async () => {
+            if (!video || video.readyState < 2) return;
+            try {
+              const codes = await detector.detect(video);
+              if (codes && codes[0] && codes[0].rawValue) {
+                w.closeQrLoginScanner();
+                await w.loginWithQrPayload(codes[0].rawValue);
+              }
+            } catch (e) {}
+          };
+          _qrScanTimer = setInterval(tick, 700);
+        } else if (status) {
+          status.textContent = "Perangkat tidak support scan otomatis. Tempel teks QR di kolom bawah, atau ketik ID+PIN.";
+        }
+      } catch (err) {
+        if (status) status.textContent = "Kamera tidak tersedia. Tempel payload QR manual di kolom bawah.";
+      }
+    };
+
+    w.closeQrLoginScanner = () => {
+      try {
+        if (_qrScanTimer) clearInterval(_qrScanTimer);
+        _qrScanTimer = null;
+        if (_qrScanStream) _qrScanStream.getTracks().forEach((t) => t.stop());
+        _qrScanStream = null;
+      } catch (e) {}
+      const modal = document.getElementById("modal-qr-scan");
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+      }
+    };
+
+    w.submitManualQrPayload = async () => {
+      const inp = document.getElementById("qr-manual-payload") as HTMLInputElement | null;
+      await w.loginWithQrPayload(inp?.value || "");
+    };
+
+    w.forceUpgradeToNewServer = async () => {
+      try {
+        // Hapus permanen data lokal lama agar tidak dobel server
+        try { localStorage.removeItem(STORAGE_KEY_PRIMARY); } catch (e) {}
+        try { localStorage.removeItem(STORAGE_KEY_MIRROR); } catch (e) {}
+        try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+        try {
+          const keys = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.indexOf("FAST_ABSENSI") === 0) keys.push(k);
+          }
+          keys.forEach((k) => localStorage.removeItem(k));
+        } catch (e) {}
+        try {
+          if (window.indexedDB) {
+            indexedDB.deleteDatabase("FastAbsensiProVaultDB");
+          }
+        } catch (e) {}
+        _memoryState = null;
+        _memorySession = null;
+        localStorage.setItem("FAST_ABSENSI_SYNC_CODE", SERVER_SYNC_CODE);
+        localStorage.setItem("FAST_ABSENSI_SEEN_VERSION", APP_VERSION);
+        _memoryState = sanitizeState(getDefaultState());
+        try { localStorage.setItem(STORAGE_KEY_PRIMARY, JSON.stringify(_memoryState)); } catch (e) {}
+        await pullStateFromCloud();
+        // Push default jika cloud kosong
+        const st = getState();
+        if (!st.employees || st.employees.length === 0) {
+          st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
+        }
+        st.settings.serverSyncCode = SERVER_SYNC_CODE;
+        st.settings.systemMasterLock = false;
+        saveState(st, true, true, true);
+        setActiveSession(null);
+        showToast("Data lama dihapus. Perangkat ini sekarang mengikuti server baru: " + SERVER_SYNC_CODE, "success");
+        renderAll();
+      } catch (err) {
+        showToast("Gagal membersihkan data lokal. Coba clear data situs di browser.", "error");
+      }
+    };
+
+
     w.handleEmployeeLogin = async (ev: any) => {
       if (ev) ev.preventDefault();
       w.primeSpeechEngine();
@@ -3706,19 +3894,20 @@ export default function FastAbsensiProApp() {
         const empList = document.getElementById("admin-employees-list");
         if (empList && !empList.contains(document.activeElement)) {
           empList.innerHTML = st.employees.map((e: any) => `
-            <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div class="flex-1 min-w-[180px] space-y-1">
-                <input id="edit-emp-name-${e.id}" type="text" value="${escapeHtml(e.name)}" class="w-full px-2 py-1 rounded bg-zinc-900 border border-amber-400/25 text-xs font-bold text-amber-100" />
+            <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-2.5 space-y-2 text-xs">
+              <div class="space-y-1">
+                <input id="edit-emp-name-${e.id}" type="text" value="${escapeHtml(e.name)}" class="w-full px-2 py-1.5 rounded bg-zinc-900 border border-amber-400/25 text-xs font-bold text-amber-100" />
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <span class="font-mono text-[10px] text-zinc-400 truncate">${escapeHtml(e.id)}</span>
                   <input id="edit-emp-pin-${e.id}" type="text" value="${escapeHtml(e.pin)}" placeholder="PIN" class="w-16 px-2 py-0.5 rounded bg-zinc-900 border border-amber-400/25 text-[10px] font-mono text-amber-200" />
                   <input id="edit-emp-wa-${e.id}" type="text" value="${escapeHtml(e.wa || "")}" placeholder="No WA" class="w-28 px-2 py-0.5 rounded bg-zinc-900 border border-amber-400/25 text-[10px] font-mono text-zinc-200" />
                 </div>
               </div>
-              <div class="flex items-center gap-1">
-                <button type="button" onclick="saveEmployeeInlineEdit('${e.id}')" class="px-2.5 py-1 rounded-lg gold-btn text-[10px] font-black">Edit / Simpan</button>
-                <button type="button" onclick="toggleEmployeeAccountLock('${e.id}')" class="px-2 py-1 rounded-lg bg-zinc-900 border border-amber-400/30 text-amber-200 text-[10px] font-bold">${e.isLocked ? "🔒" : "🔓"}</button>
-                <button type="button" onclick="deleteEmployeeAccount('${e.id}')" class="px-2 py-1 rounded-lg bg-rose-950 border border-rose-500/40 text-rose-200 text-[10px] font-bold">Hapus</button>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" onclick="focusEmployeeInlineEdit('${e.id}')" class="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[10px] font-black">Edit</button>
+                <button type="button" onclick="saveEmployeeInlineEdit('${e.id}')" class="px-2.5 py-1 rounded-lg gold-btn text-[10px] font-black">Simpan</button>
+                <button type="button" onclick="deleteEmployeeAccount('${e.id}')" class="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[10px] font-black">Hapus</button>
+                <button type="button" onclick="showEmployeeLoginQr('${e.id}')" class="px-2.5 py-1 rounded-lg bg-fuchsia-700 text-white text-[10px] font-black">QR Login</button>
               </div>
             </div>`).join("");
         }
@@ -3828,8 +4017,10 @@ export default function FastAbsensiProApp() {
         const code = SERVER_SYNC_CODE;
         const a = document.getElementById("server-sync-code-admin");
         const b = document.getElementById("server-sync-code-emp");
+        const c = document.getElementById("login-server-sync-code");
         if (a) a.textContent = code;
         if (b) b.textContent = code;
+        if (c) c.textContent = code;
         const masterBtn = document.getElementById("btn-system-master-lock");
         if (masterBtn) {
           masterBtn.textContent = "🔓 BEBAS EDIT";
@@ -3950,6 +4141,13 @@ export default function FastAbsensiProApp() {
               <div>
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight gold-text drop-shadow">Fast Absensi Pro MFR</h1>
                 <p className="text-[11px] font-mono font-bold tracking-[0.26em] text-amber-200/85 uppercase mt-1">ENGINE {APP_VERSION}</p>
+                <div className="mt-2 flex flex-col items-center gap-1.5 w-full max-w-sm">
+                  <span id="login-server-sync-code" className="px-3 py-1 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/45 text-fuchsia-100 text-[10px] font-black font-mono tracking-wide">{SERVER_SYNC_CODE}</span>
+                  <p className="text-[10px] text-zinc-300 text-center leading-snug">Kode server harus sama dengan badge di dashboard Admin/Karyawan. Beda kode = masih situs/data lama.</p>
+                  <button type="button" onClick={() => (window as any).forceUpgradeToNewServer?.()} className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black cursor-pointer">
+                    Perbarui ke Server Baru — Hapus Data Lama
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -4005,6 +4203,10 @@ export default function FastAbsensiProApp() {
                 <button type="submit" className="w-full py-3.5 rounded-2xl silver-btn font-black text-sm tracking-wide flex items-center justify-center gap-2 cursor-pointer">
                   <span>Masuk Server Karyawan (Mode Terbatas)</span>
                 </button>
+                <button type="button" onClick={() => (window as any).openQrLoginScanner?.()} className="w-full py-3 rounded-2xl bg-fuchsia-700 hover:bg-fuchsia-600 text-white font-black text-sm cursor-pointer">
+                  Login via QR Code (Kamera)
+                </button>
+                <p className="text-[10px] text-zinc-400 text-center">QR dibuat Admin (tombol QR Login per karyawan). Otomatis mengisi ID &amp; PIN terbaru.</p>
               </form>
 
               {/* FORM LOGIN ADMIN 4K */}
@@ -4684,6 +4886,42 @@ export default function FastAbsensiProApp() {
             <button type="button" onClick={() => (window as any).saveCloudEndpoint?.()} className="px-3 py-1.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Simpan Endpoint Cloud</button>
           </div>
         </div>
+      
+        {/* MODAL QR LOGIN KARYAWAN (DARI ADMIN) */}
+        <div id="modal-login-qr" className="fixed inset-0 z-[96] bg-black/90 hidden items-center justify-center p-3">
+          <div className="gold-4k-card w-full max-w-sm rounded-3xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black gold-text">QR Login Karyawan</h3>
+              <button type="button" onClick={() => (window as any).closeLoginQrModal?.()} className="p-2 rounded-xl bg-zinc-900 text-zinc-300 cursor-pointer">✕</button>
+            </div>
+            <p id="login-qr-meta" className="text-[11px] text-zinc-300">-</p>
+            <div className="flex justify-center bg-white rounded-2xl p-3">
+              <img id="login-qr-image" alt="QR Login" className="w-56 h-56 object-contain" />
+            </div>
+            <p className="text-[9px] font-mono text-zinc-500 break-all" id="login-qr-raw"></p>
+            <p className="text-[10px] text-zinc-400">Karyawan scan QR ini di halaman login (tombol Login via QR Code).</p>
+          </div>
+        </div>
+
+        {/* MODAL SCAN QR UNTUK LOGIN */}
+        <div id="modal-qr-scan" className="fixed inset-0 z-[96] bg-black/90 hidden items-center justify-center p-3">
+          <div className="gold-4k-card w-full max-w-sm rounded-3xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black gold-text">Scan QR Login</h3>
+              <button type="button" onClick={() => (window as any).closeQrLoginScanner?.()} className="p-2 rounded-xl bg-zinc-900 text-zinc-300 cursor-pointer">✕</button>
+            </div>
+            <div className="relative rounded-2xl overflow-hidden bg-zinc-950 aspect-square border border-amber-400/35">
+              <video id="qr-scan-video" autoPlay playsInline muted className="w-full h-full object-cover" />
+            </div>
+            <p id="qr-scan-status" className="text-[11px] text-amber-200">Menyiapkan kamera...</p>
+            <div className="space-y-1.5">
+              <label className="text-[10px] text-zinc-400">Atau tempel teks QR manual</label>
+              <input id="qr-manual-payload" type="text" placeholder="FASTABSENSI|v1|ID|PIN|KODE" className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-amber-400/30 text-[11px] font-mono text-zinc-100" />
+              <button type="button" onClick={() => (window as any).submitManualQrPayload?.()} className="w-full py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Login dari Teks QR</button>
+            </div>
+          </div>
+        </div>
+
       </div>
     </>
   );
