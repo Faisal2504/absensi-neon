@@ -14,11 +14,13 @@ function getRuntimeTursoEnv(): TursoSyncEnv {
   const bindings = env as unknown as {
     TURSO_DATABASE_URL?: string;
     TURSO_AUTH_TOKEN?: string;
+    AUTH_SESSION_SECRET?: string;
   };
 
   return {
     TURSO_DATABASE_URL: bindings.TURSO_DATABASE_URL,
     TURSO_AUTH_TOKEN: bindings.TURSO_AUTH_TOKEN,
+    AUTH_SESSION_SECRET: bindings.AUTH_SESSION_SECRET,
   };
 }
 
