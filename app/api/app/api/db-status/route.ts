@@ -1,64 +1,72 @@
 import { NextResponse } from "next/server";
+import { getRequestContext } from "@cloudflare/next-on-pages";
 import { createClient } from "@libsql/client/web";
 
 export const dynamic = "force-dynamic";
 export const runtime = "edge";
 
+/**
+ * Cloudflare Pages secrets are runtime bindings, not Next.js build-time
+ * process.env values. Return booleans only; never expose secret values.
+ */
 export async function GET() {
-  const envNamesFound = Object.keys(process.env).filter((k) =>
-    /turso|libsql|database/i.test(k)
-  );
+  let url = "";
+  let authToken = "";
 
-  const chosenUrl = (
-    process.env.TURSO_DATABASE_URL ||
-    process.env.LIBSQL_URL ||
-    ""
-  ).trim();
-
-  const authToken = (
-    process.env.TURSO_AUTH_TOKEN ||
-    process.env.LIBSQL_AUTH_TOKEN ||
-    ""
-  ).trim();
-
-  if (!chosenUrl) {
+  try {
+    const { env } = getRequestContext();
+    const bindings = env as unknown as {
+      TURSO_DATABASE_URL?: string;
+      TURSO_AUTH_TOKEN?: string;
+    };
+    url = bindings.TURSO_DATABASE_URL?.trim() || "";
+    authToken = bindings.TURSO_AUTH_TOKEN?.trim() || "";
+  } catch {
     return NextResponse.json({
       ok: false,
       dbConnected: false,
-      reason:
-        "TURSO_DATABASE_URL belum ditemukan di process.env (pastikan variabel Turso sudah ditambahkan di Cloudflare Pages lalu Redeploy).",
-      envNamesFound,
-    });
+      reason: "Cloudflare Pages runtime context is unavailable for this request.",
+      runtimeContextAvailable: false,
+      hasDatabaseUrl: false,
+      hasAuthToken: false,
+    }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 
-  let hostInfo = "";
-  try {
-    const parsed = new URL(chosenUrl);
-    hostInfo = `${parsed.hostname} (Turso LibSQL)`;
-  } catch {
-    hostInfo = chosenUrl;
+  if (!url || !authToken) {
+    return NextResponse.json({
+      ok: false,
+      dbConnected: false,
+      reason: "One or more Turso runtime bindings are missing.",
+      runtimeContextAvailable: true,
+      hasDatabaseUrl: Boolean(url),
+      hasAuthToken: Boolean(authToken),
+    }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 
+  let db;
   try {
-    const db = createClient({ url: chosenUrl, authToken });
-    const result = await db.execute(
-      "SELECT datetime('now', '+7 hours') AS now_time, 'turso-absensi' AS db_name"
-    );
-
+    db = createClient({ url, authToken });
+    const result = await db.execute("SELECT 1 AS ok");
     return NextResponse.json({
       ok: true,
-      dbConnected: true,
-      hostInfo,
-      envNamesFound,
-      dbResponse: result.rows[0] || null,
-    });
-  } catch (err) {
+      dbConnected: result.rows.length > 0,
+      runtimeContextAvailable: true,
+      hasDatabaseUrl: true,
+      hasAuthToken: true,
+      probe: "SELECT 1",
+    }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    // Deliberately avoid returning provider messages that may contain
+    // connection details or other operational information.
     return NextResponse.json({
       ok: false,
       dbConnected: false,
-      hostInfo,
-      envNamesFound,
-      reason: err instanceof Error ? err.message : String(err),
-    });
+      runtimeContextAvailable: true,
+      hasDatabaseUrl: true,
+      hasAuthToken: true,
+      reason: error instanceof Error ? error.name : "DatabaseConnectionError",
+    }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  } finally {
+    try { db?.close(); } catch {}
   }
 }
