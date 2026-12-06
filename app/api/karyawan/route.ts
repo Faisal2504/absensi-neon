@@ -1,8 +1,20 @@
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
+import { getRequestContext } from '@cloudflare/next-on-pages';
+import { getSessionFromRequest } from '@/lib/auth-session';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
+
+async function isAdminRequest(request: Request): Promise<boolean> {
+  try {
+    const env = getRequestContext().env as unknown as { AUTH_SESSION_SECRET?: string };
+    const secret = env.AUTH_SESSION_SECRET?.trim();
+    if (!secret || secret.length < 32) return false;
+    const session = await getSessionFromRequest(request, secret);
+    return session?.role === 'admin';
+  } catch { return false; }
+}
 
 async function ensureTables() {
   await sql`
