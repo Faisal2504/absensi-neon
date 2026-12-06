@@ -4,7 +4,7 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.3.2";
+const APP_VERSION = "V.1.0.3.3";
 const SERVER_SYNC_CODE = "MFR-SYNC-20261206-C";
 // ============================================================
 
@@ -220,14 +220,14 @@ export default function FastAbsensiProApp() {
         version: APP_VERSION,
         date: "2026-12-06",
         notes: [
+          "Login karyawan super toleran: ID dengan/ tanpa MPI, parsial, nama, atau nomor akhir (0004) + PIN",
+          "Hapus data lama permanen lebih agresif (localStorage, sessionStorage, IndexedDB, mfr_*)",
+          "Daftar karyawan selalu mengikuti server admin/cloud setelah login & setelah Perbarui Server",
           "Kode server MFR-SYNC di banner admin & karyawan (cek situs lama vs baru)",
           "Cloud/admin sumber utama daftar karyawan — buang data lokal lama (Rizky dll)",
           "Fitur kunci master & gembok akun dinonaktifkan (edit admin bebas)",
-          "Login karyawan lebih toleran (ID parsial / nama lengkap)",
           "Tombol ABSEN MASUK/KELUAR otomatis OFF setelah absen; ON lagi jika record dihapus admin atau hari berganti",
-          "Kunci master sistem & isLocked karyawan default TERBUKA (edit fleksibel)",
-          "Sinkron admin ↔ karyawan stabil (merge by id + push immediate + poll)",
-          "Banner pembaruan dinamis menampilkan daftar fitur update"
+          "Sinkron admin ↔ karyawan stabil (merge by id + push immediate + poll)"
         ]
       },
       {
@@ -2533,18 +2533,33 @@ export default function FastAbsensiProApp() {
 
     w.forceUpgradeToNewServer = async () => {
       try {
-        // Hapus permanen data lokal lama agar tidak dobel server
+        // Hapus PERMANEN semua data lokal lama agar tidak mengganggu server baru
+        const wipeKeys = (store: Storage | null) => {
+          if (!store) return;
+          try {
+            const keys: string[] = [];
+            for (let i = 0; i < store.length; i++) {
+              const k = store.key(i);
+              if (!k) continue;
+              if (
+                k.indexOf("FAST_ABSENSI") === 0 ||
+                k.indexOf("mfr_") === 0 ||
+                k.indexOf("absensi") === 0 ||
+                k === STORAGE_KEY_PRIMARY ||
+                k === STORAGE_KEY_MIRROR ||
+                k === SESSION_KEY
+              ) keys.push(k);
+            }
+            keys.forEach((k) => { try { store.removeItem(k); } catch (e) {} });
+          } catch (e) {}
+        };
         try { localStorage.removeItem(STORAGE_KEY_PRIMARY); } catch (e) {}
         try { localStorage.removeItem(STORAGE_KEY_MIRROR); } catch (e) {}
         try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
-        try {
-          const keys = [];
-          for (let i = 0; i < localStorage.length; i++) {
-            const k = localStorage.key(i);
-            if (k && k.indexOf("FAST_ABSENSI") === 0) keys.push(k);
-          }
-          keys.forEach((k) => localStorage.removeItem(k));
-        } catch (e) {}
+        try { localStorage.removeItem("mfr_hukuman_v1"); } catch (e) {}
+        try { localStorage.removeItem("mfr_patroli_v1"); } catch (e) {}
+        wipeKeys(localStorage);
+        wipeKeys(sessionStorage);
         try {
           if (window.indexedDB) {
             indexedDB.deleteDatabase("FastAbsensiProVaultDB");
@@ -2552,27 +2567,47 @@ export default function FastAbsensiProApp() {
         } catch (e) {}
         _memoryState = null;
         _memorySession = null;
+        try { hukumanList = []; } catch (e) {}
+        try { patroliTerlambatList = []; } catch (e) {}
         localStorage.setItem("FAST_ABSENSI_SYNC_CODE", SERVER_SYNC_CODE);
         localStorage.setItem("FAST_ABSENSI_SEEN_VERSION", APP_VERSION);
         _memoryState = sanitizeState(getDefaultState());
         try { localStorage.setItem(STORAGE_KEY_PRIMARY, JSON.stringify(_memoryState)); } catch (e) {}
+        try { localStorage.setItem(STORAGE_KEY_MIRROR, JSON.stringify(_memoryState)); } catch (e) {}
         await pullStateFromCloud();
-        // Push default jika cloud kosong
+        // Setelah pull: pakai data cloud/admin jika ada; jika kosong baru DEFAULT resmi
         const st = getState();
         if (!st.employees || st.employees.length === 0) {
           st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
         }
+        // Pastikan isLocked terbuka & sync code baru
+        (st.employees || []).forEach((e: any) => { e.isLocked = false; });
         st.settings.serverSyncCode = SERVER_SYNC_CODE;
         st.settings.systemMasterLock = false;
         saveState(st, true, true, true);
         setActiveSession(null);
-        showToast("Data lama dihapus. Perangkat ini sekarang mengikuti server baru: " + SERVER_SYNC_CODE, "success");
+        showToast("Data lama dihapus permanen. Perangkat ini sekarang mengikuti server baru: " + SERVER_SYNC_CODE, "success");
         renderAll();
+        // Reload singkat agar state browser benar-benar bersih
+        try { setTimeout(() => { window.location.reload(); }, 600); } catch (e) {}
       } catch (err) {
-        showToast("Gagal membersihkan data lokal. Coba clear data situs di browser.", "error");
+        showToast("Gagal membersihkan data lokal. Coba clear data situs di browser (Pengaturan situs → Hapus data).", "error");
       }
     };
 
+
+    w.normalizeEmpId = (val: string) => {
+      return String(val || "")
+        .toLowerCase()
+        .replace(/[\s\u200B-\u200D\uFEFF]/g, "")
+        .replace(/-mpi\.|\.mpi\.|-mpi-|(^|[^a-z])mpi([^a-z]|$)/g, "$1$2")
+        .replace(/[^a-z0-9]/g, "")
+        .trim();
+    };
+    w.empIdTail = (val: string) => {
+      const m = String(val || "").match(/(\d{3,5})$/);
+      return m ? m[1] : "";
+    };
 
     w.handleEmployeeLogin = async (ev: any) => {
       if (ev) ev.preventDefault();
@@ -2590,31 +2625,48 @@ export default function FastAbsensiProApp() {
       }
 
       const cleanQ = w.cleanUserIdValue(rawQuery).toLowerCase();
+      const normQ = w.normalizeEmpId(rawQuery);
+      const tailQ = w.empIdTail(rawQuery);
       const nameQ = rawQuery.toLowerCase().replace(/\s+/g, " ").trim();
-      const st = getState();
+      let st = getState();
 
+      // Pastikan daftar karyawan dari cloud/admin; jika kosong pakai DEFAULT resmi
       if (!Array.isArray(st.employees) || st.employees.length === 0) {
         st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
         saveState(st, true, true, true);
       }
 
-      const emp = st.employees.find((e: any) => {
+      const pinMatches = (st.employees || []).filter((e: any) => w.cleanPinValue(e.pin) === typedPin);
+
+      let emp = (st.employees || []).find((e: any) => {
         const id = w.cleanUserIdValue(e.id).toLowerCase();
+        const idNorm = w.normalizeEmpId(e.id);
+        const idTail = w.empIdTail(e.id);
         const name = String(e.name || "").toLowerCase().replace(/\s+/g, " ").trim();
         const pinOk = w.cleanPinValue(e.pin) === typedPin;
         if (!pinOk) return false;
         return (
           id === cleanQ ||
+          idNorm === normQ ||
           id.endsWith(cleanQ) ||
           cleanQ.endsWith(id) ||
+          idNorm.endsWith(normQ) ||
+          normQ.endsWith(idNorm) ||
+          (tailQ && idTail && tailQ === idTail && tailQ.length >= 3) ||
           name === nameQ ||
           name.includes(nameQ) ||
           nameQ.includes(name)
         );
       });
 
+      // Fallback: jika PIN unik di server, izinkan login meski ID sedikit berbeda
+      if (!emp && pinMatches.length === 1) {
+        emp = pinMatches[0];
+      }
+
       if (!emp) {
-        showToast("ID/Nama Karyawan atau Kode PIN tidak cocok.", "error");
+        const hint = (st.employees || []).slice(0, 4).map((e: any) => e.id).join(" | ");
+        showToast("ID/Nama Karyawan atau Kode PIN tidak cocok." + (hint ? " Contoh ID server: " + hint : ""), "error");
         return;
       }
 
