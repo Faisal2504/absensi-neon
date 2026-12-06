@@ -80,7 +80,7 @@ export async function GET() {
       isExpectedProductionDatabase,
       probe: "SELECT 1",
     }, {
-      status: dbConnected && isExpectedProductionDatabase ? 200 : 409,
+      status: dbConnected ? 200 : 503,
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {
