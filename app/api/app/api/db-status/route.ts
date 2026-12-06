@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "edge";
 
 const EXPECTED_PRODUCTION_HOST =
-  "fast-absensi-pro-mfr-faisal2504.aws-ap-southeast-1.turso.io";
+  "absensi-fast-faisal2504.aws-ap-southeast-1.turso.io";
 
 /**
  * Read-only production identity check. Exposes only the database hostname,
