@@ -1,8 +1,15 @@
 import { createClient } from "@libsql/client/web";
 
+type LegacyKv = {
+  get(key: string): Promise<string | null>;
+};
+
 export type TursoSyncEnv = {
   TURSO_DATABASE_URL?: string;
   TURSO_AUTH_TOKEN?: string;
+  // Hanya dibaca satu kali jika Turso belum memiliki row primary.
+  // Data KV lama tidak dihapus atau ditulis ulang.
+  ABSENSI_KV?: LegacyKv;
 };
 
 type StateObject = Record<string, any>;
@@ -123,6 +130,36 @@ export async function handleTursoSync(request: Request, env: TursoSyncEnv): Prom
       });
 
       if (result.rows.length === 0) {
+        // Migrasi aman satu kali: jika database Turso belum memiliki data,
+        // salin state lama dari KV (bila binding tersedia). KV tidak dihapus.
+        const legacyRaw = await env.ABSENSI_KV?.get("state");
+        if (legacyRaw) {
+          let legacyState: StateObject;
+          try {
+            const parsed = JSON.parse(legacyRaw);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+              throw new Error("Format state lama di KV tidak valid.");
+            }
+            legacyState = parsed as StateObject;
+          } catch {
+            throw new Error("State lama di KV tidak dapat dibaca; migrasi dihentikan untuk melindungi data.");
+          }
+
+          const legacyUpdatedAt = Number(await env.ABSENSI_KV?.get("updatedAt")) || Date.now();
+          await client.execute({
+            sql: "INSERT INTO fast_absensi_vault (id, data, version, updated_at) VALUES (?, ?, ?, ?)",
+            args: ["primary", JSON.stringify(legacyState), 1, legacyUpdatedAt],
+          });
+
+          return Response.json({
+            ok: true,
+            state: legacyState,
+            version: 1,
+            updatedAt: legacyUpdatedAt,
+            migratedFromLegacyKv: true,
+          }, { headers: HEADERS });
+        }
+
         return Response.json({
           ok: true,
           state: null,
@@ -184,6 +221,21 @@ export async function handleTursoSync(request: Request, env: TursoSyncEnv): Prom
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) currentState = parsed;
         } catch {
           throw new Error("Data state lama di Turso rusak; penulisan dihentikan untuk melindungi data.");
+        }
+      } else {
+        // Jika perangkat melakukan POST sebelum GET pertama, bawa data KV lama
+        // ke transaksi Turso terlebih dahulu agar tidak tertimpa oleh state lokal.
+        const legacyRaw = await env.ABSENSI_KV?.get("state");
+        if (legacyRaw) {
+          try {
+            const parsed = JSON.parse(legacyRaw);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+              throw new Error("Format state lama di KV tidak valid.");
+            }
+            currentState = parsed as StateObject;
+          } catch {
+            throw new Error("State lama di KV tidak dapat dibaca; penulisan dihentikan untuk melindungi data.");
+          }
         }
       }
 
