@@ -2677,61 +2677,33 @@ export default function FastAbsensiProApp() {
         return;
       }
 
-      const cleanQ = w.cleanUserIdValue(rawQuery).toLowerCase();
-      const normQ = w.normalizeEmpId(rawQuery);
-      const tailQ = w.empIdTail(rawQuery);
-      const nameQ = rawQuery.toLowerCase().replace(/\s+/g, " ").trim();
-      let st = getState();
-
-      // Daftar karyawan SELALU dari cloud/admin (sudah di-pull). Jika kosong baru DEFAULT.
-      if (!Array.isArray(st.employees) || st.employees.length === 0) {
-        st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
-        saveState(st, true, true, true);
-      }
-      // Pastikan tidak terkunci
-      (st.employees || []).forEach((e: any) => { e.isLocked = false; });
-
-      const pinMatches = (st.employees || []).filter((e: any) => w.cleanPinValue(e.pin) === typedPin);
-
-      let emp = (st.employees || []).find((e: any) => {
-        const id = w.cleanUserIdValue(e.id).toLowerCase();
-        const idNorm = w.normalizeEmpId(e.id);
-        const idTail = w.empIdTail(e.id);
-        const name = String(e.name || "").toLowerCase().replace(/\s+/g, " ").trim();
-        const pinOk = w.cleanPinValue(e.pin) === typedPin;
-        if (!pinOk) return false;
-        return (
-          id === cleanQ ||
-          idNorm === normQ ||
-          id.endsWith(cleanQ) ||
-          cleanQ.endsWith(id) ||
-          idNorm.endsWith(normQ) ||
-          normQ.endsWith(idNorm) ||
-          (tailQ && idTail && tailQ === idTail && tailQ.length >= 3) ||
-          name === nameQ ||
-          name.includes(nameQ) ||
-          nameQ.includes(name)
-        );
-      });
-
-      // Fallback: jika PIN unik di server, izinkan login meski ID sedikit berbeda
-      if (!emp && pinMatches.length === 1) {
-        emp = pinMatches[0];
-      }
-
-      if (!emp) {
-        const hint = (st.employees || []).slice(0, 4).map((e: any) => e.id).join(" | ");
-        showToast("ID/Nama Karyawan atau Kode PIN tidak cocok." + (hint ? " Contoh ID server: " + hint : ""), "error");
+      let authResponse: Response;
+      let authData: any;
+      try {
+        authResponse = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+          body: JSON.stringify({ role: "employee", identity: rawQuery, pin: typedPin })
+        });
+        authData = await authResponse.json().catch(() => null);
+      } catch {
+        showToast("Server login tidak dapat dihubungi. Periksa koneksi internet.", "error");
         return;
       }
-
+      if (!authResponse.ok || authData?.ok !== true || !authData.user?.empId) {
+        showToast(authData?.error || "ID/Nama Karyawan atau Kode PIN tidak cocok.", "error");
+        return;
+      }
+      const emp = authData.user;
       setActiveSession({
         role: "employee",
-        empId: emp.id,
-        empName: emp.name,
+        empId: emp.empId,
+        empName: emp.empName,
         loginAt: Date.now()
       });
-      showToast(`Selamat datang, ${emp.name} — Server Karyawan aktif.`, "success");
+      showToast(`Selamat datang, ${emp.empName} — Server Karyawan aktif.`, "success");
       renderAll();
       updateEmployeeAbsenButtons();
       w.refreshGpsPosition(false);
@@ -2744,15 +2716,34 @@ export default function FastAbsensiProApp() {
       await pullStateFromCloud();
       const pinInput = document.getElementById("admin-login-pin") as HTMLInputElement | null;
       const typedPin = w.cleanPinValue(pinInput?.value || "");
-      const st = getState();
-      const validId = w.cleanUserIdValue(st.settings.adminId || "ADMIN-0000");
-      // HANYA 1 PIN admin aktif (dari settings). Default awal 252325; jika admin ganti PIN, PIN lama mati.
-      const validPin = w.cleanPinValue(st.settings.adminPin || "252325");
-      if (!typedPin || typedPin !== validPin) {
-        showToast("PIN Admin salah. Hanya 1 PIN aktif yang berlaku.", "error");
+      if (!typedPin) {
+        showToast("Masukkan PIN Admin.", "warning");
         return;
       }
+      let authResponse: Response;
+      let authData: any;
+      try {
+        authResponse = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+          body: JSON.stringify({ role: "admin", pin: typedPin })
+        });
+        authData = await authResponse.json().catch(() => null);
+      } catch {
+        showToast("Server login tidak dapat dihubungi. Periksa koneksi internet.", "error");
+        return;
+      }
+      if (!authResponse.ok || authData?.ok !== true || !authData.user?.adminId) {
+        showToast(authData?.error || "PIN Admin salah.", "error");
+        return;
+      }
+      const validId = w.cleanUserIdValue(authData.user.adminId);
       setActiveSession({ role: "admin", adminId: validId, loginAt: Date.now() });
+      // Setelah cookie Admin terpasang, tarik state penuh (termasuk PIN) dari server.
+      // GET sebelum login sengaja menyamarkan PIN, sehingga tidak boleh dipakai untuk menulis state Admin.
+      await pullStateFromCloud();
       // Paksa data admin (daftar karyawan terbaru) naik ke cloud agar HP karyawan ikut dinamis
       try {
         const st2 = getState();
@@ -2772,6 +2763,7 @@ export default function FastAbsensiProApp() {
     };
 
     w.logoutUser = () => {
+      fetch("/api/auth/logout", { method: "POST", credentials: "same-origin", cache: "no-store" }).catch(() => {});
       w.closeCameraModal();
       setActiveSession(null);
       showToast("Anda telah keluar dari server.", "info");

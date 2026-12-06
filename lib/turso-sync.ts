@@ -1,4 +1,5 @@
 import { createClient } from "@libsql/client/web";
+import { getSessionFromRequest, type AuthSession } from "./auth-session";
 
 type LegacyKv = {
   get(key: string): Promise<string | null>;
@@ -7,6 +8,7 @@ type LegacyKv = {
 export type TursoSyncEnv = {
   TURSO_DATABASE_URL?: string;
   TURSO_AUTH_TOKEN?: string;
+  AUTH_SESSION_SECRET?: string;
   // Hanya dibaca satu kali jika Turso belum memiliki row primary.
   // Data KV lama tidak dihapus atau ditulis ulang.
   ABSENSI_KV?: LegacyKv;
@@ -89,6 +91,30 @@ function smartMergeStates(serverState: StateObject, clientState: StateObject): S
   return merged;
 }
 
+function publicState(state: StateObject): StateObject {
+  const safe: StateObject = { ...state };
+  if (Array.isArray(state.employees)) {
+    safe.employees = state.employees.map((employee: StateObject) => {
+      const copy = { ...employee };
+      delete copy.pin;
+      delete copy.pinCode;
+      delete copy.password;
+      delete copy.passcode;
+      return copy;
+    });
+  }
+  if (state.settings && typeof state.settings === "object") {
+    safe.settings = { ...state.settings };
+    delete safe.settings.adminPin;
+    delete safe.settings.adminPassword;
+  }
+  return safe;
+}
+
+function isOwnEmployeeItem(item: any, session: AuthSession): boolean {
+  return !!item && String(item.empId ?? item.id_karyawan ?? "") === String(session.empId ?? "");
+}
+
 export async function handleTursoSync(request: Request, env: TursoSyncEnv): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: HEADERS });
@@ -100,6 +126,9 @@ export async function handleTursoSync(request: Request, env: TursoSyncEnv): Prom
       headers: HEADERS,
     });
   }
+
+  const secret = env.AUTH_SESSION_SECRET?.trim();
+  const session = secret && secret.length >= 32 ? await getSessionFromRequest(request, secret) : null;
 
   const url = env.TURSO_DATABASE_URL?.trim();
   const authToken = env.TURSO_AUTH_TOKEN?.trim();
@@ -153,7 +182,7 @@ export async function handleTursoSync(request: Request, env: TursoSyncEnv): Prom
 
           return Response.json({
             ok: true,
-            state: legacyState,
+            state: session?.role === "admin" ? legacyState : publicState(legacyState),
             version: 1,
             updatedAt: legacyUpdatedAt,
             migratedFromLegacyKv: true,
@@ -179,7 +208,7 @@ export async function handleTursoSync(request: Request, env: TursoSyncEnv): Prom
 
       return Response.json({
         ok: true,
-        state,
+        state: session?.role === "admin" ? state : (state ? publicState(state) : null),
         version: Number(row.version || 1),
         updatedAt: Number(row.updated_at || 0),
       }, { headers: HEADERS });
@@ -201,6 +230,13 @@ export async function handleTursoSync(request: Request, env: TursoSyncEnv): Prom
         status: 400,
         headers: HEADERS,
       });
+    }
+
+    if (!session) {
+      return Response.json({ ok: false, error: "Sesi login diperlukan untuk menyimpan sinkronisasi." }, { status: 401, headers: HEADERS });
+    }
+    if (session.role !== "admin" && session.role !== "employee") {
+      return Response.json({ ok: false, error: "Akses ditolak." }, { status: 403, headers: HEADERS });
     }
 
     const tx = await client.transaction("write");
@@ -239,9 +275,27 @@ export async function handleTursoSync(request: Request, env: TursoSyncEnv): Prom
         }
       }
 
-      const nextState = body.forceReplace === true
-        ? incoming as StateObject
-        : smartMergeStates(currentState, incoming as StateObject);
+      let nextState: StateObject;
+      if (session.role === "admin") {
+        nextState = body.forceReplace === true
+          ? incoming as StateObject
+          : smartMergeStates(currentState, incoming as StateObject);
+      } else {
+        // Karyawan hanya boleh menambahkan/memperbarui catatan miliknya sendiri.
+        // Daftar karyawan, PIN, pengaturan, papan jadwal, dan data pegawai lain
+        // selalu dipertahankan dari state server.
+        const employeeRecords = Array.isArray(incoming.records)
+          ? incoming.records.filter((item: any) => isOwnEmployeeItem(item, session))
+          : [];
+        const employeeAlerts = Array.isArray(incoming.lateAlerts)
+          ? incoming.lateAlerts.filter((item: any) => isOwnEmployeeItem(item, session))
+          : [];
+        nextState = {
+          ...currentState,
+          records: mergeById(currentState.records, employeeRecords),
+          lateAlerts: mergeById(currentState.lateAlerts, employeeAlerts),
+        };
+      }
       const nextVersion = currentVersion + 1;
       const now = Date.now();
 
@@ -261,7 +315,7 @@ export async function handleTursoSync(request: Request, env: TursoSyncEnv): Prom
 
       return Response.json({
         ok: true,
-        state: nextState,
+        state: session.role === "admin" ? nextState : publicState(nextState),
         version: nextVersion,
         updatedAt: now,
       }, { headers: HEADERS });
