@@ -2741,6 +2741,9 @@ export default function FastAbsensiProApp() {
       }
       const validId = w.cleanUserIdValue(authData.user.adminId);
       setActiveSession({ role: "admin", adminId: validId, loginAt: Date.now() });
+      // Setelah cookie Admin terpasang, tarik state penuh (termasuk PIN) dari server.
+      // GET sebelum login sengaja menyamarkan PIN, sehingga tidak boleh dipakai untuk menulis state Admin.
+      await pullStateFromCloud();
       // Paksa data admin (daftar karyawan terbaru) naik ke cloud agar HP karyawan ikut dinamis
       try {
         const st2 = getState();
