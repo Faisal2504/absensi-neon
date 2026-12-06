@@ -1,10 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, ensureTable } from '@/lib/db';
+import { getRequestContext } from '@cloudflare/next-on-pages';
+import { getSessionFromRequest } from '@/lib/auth-session';
 
 export const runtime = 'edge';
 export const dynamic = 'force-dynamic';
 
+async function isAdminRequest(request: Request): Promise<boolean> {
+  try {
+    const env = getRequestContext().env as unknown as { AUTH_SESSION_SECRET?: string };
+    const secret = env.AUTH_SESSION_SECRET?.trim();
+    if (!secret || secret.length < 32) return false;
+    const session = await getSessionFromRequest(request, secret);
+    return session?.role === 'admin';
+  } catch { return false; }
+}
+
 export async function GET(req: NextRequest) {
+  if (!(await isAdminRequest(req))) return NextResponse.json({ success: false, error: 'Akses Admin diperlukan.' }, { status: 401 });
   try {
     const db = await ensureTable();
     const { searchParams } = new URL(req.url);
@@ -42,6 +55,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await isAdminRequest(req))) return NextResponse.json({ success: false, error: 'Akses Admin diperlukan.' }, { status: 401 });
   try {
     const db = await ensureTable();
     const body = await req.json();
@@ -86,6 +100,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  if (!(await isAdminRequest(req))) return NextResponse.json({ success: false, error: 'Akses Admin diperlukan.' }, { status: 401 });
   try {
     const db = await ensureTable();
     const { searchParams } = new URL(req.url);
