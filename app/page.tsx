@@ -254,11 +254,16 @@ export default function FastAbsensiProApp() {
 
     function saveHukumanData() {
       localStorage.setItem("mfr_hukuman_v1", JSON.stringify(hukumanList));
-      if (typeof pushToCloudImmediate === "function") pushToCloudImmediate();
+      // Data hukuman disimpan lokal; sinkron cloud via saveState/pushStateToCloud saat state utama berubah
+      try {
+        if (typeof (window as any).__mfrPushCloud === "function") (window as any).__mfrPushCloud();
+      } catch (e) {}
     }
     function savePatroliData() {
       localStorage.setItem("mfr_patroli_v1", JSON.stringify(patroliTerlambatList));
-      if (typeof pushToCloudImmediate === "function") pushToCloudImmediate();
+      try {
+        if (typeof (window as any).__mfrPushCloud === "function") (window as any).__mfrPushCloud();
+      } catch (e) {}
     }
 
     let editingHukumanIdx = -1;
@@ -1027,6 +1032,14 @@ export default function FastAbsensiProApp() {
         _cloudPushTimer = setTimeout(() => { pushStateToCloud(clean, forceReplace); }, 50);
       }
     }
+    // Hook opsional untuk modul hukuman/patroli agar bisa nudge cloud push
+    (window as any).__mfrPushCloud = function() {
+      try {
+        const st = _memoryState;
+        if (st) pushStateToCloud(st, false);
+      } catch (e) {}
+    };
+
 
     function getActiveSession() {
       if (_memorySession) return _memorySession;
