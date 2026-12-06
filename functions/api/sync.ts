@@ -1,17 +1,25 @@
 /**
  * Cloudflare Pages Function — sinkronisasi state Fast Absensi Pro
+ * Path wajib di GitHub: functions/api/sync.ts
  *
- * Letakkan file ini di: functions/api/sync.ts
+ * Binding di Cloudflare Pages → Settings → Functions → KV namespace bindings:
+ *   Variable name: ABSENSI_KV
+ *   KV namespace  : (pilih namespace Anda)
  *
- * Binding KV (wrangler.toml / Cloudflare Dashboard):
- *   [[kv_namespaces]]
- *   binding = "ABSENSI_KV"
- *   id = "<kv_namespace_id>"
- *
- * Endpoint yang dipanggil app:
- *   GET  /api/sync  → { ok: true, state: object|null }
- *   POST /api/sync  → body { state: object } → { ok: true }
+ * Endpoint: GET/POST /api/sync
  */
+
+type KvLike = {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string): Promise<void>;
+};
+
+type PagesContext = {
+  request: Request;
+  env: {
+    ABSENSI_KV?: KvLike;
+  };
+};
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -20,10 +28,7 @@ const CORS: Record<string, string> = {
   "Cache-Control": "no-store",
 };
 
-export async function onRequest(context: {
-  request: Request;
-  env: { ABSENSI_KV?: KVNamespace };
-}): Promise<Response> {
+export async function onRequest(context: PagesContext): Promise<Response> {
   const { request, env } = context;
 
   if (request.method === "OPTIONS") {
@@ -44,7 +49,7 @@ export async function onRequest(context: {
       if (!raw) {
         return Response.json({ ok: true, state: null }, { headers: CORS });
       }
-      let state = null;
+      let state: unknown = null;
       try {
         state = JSON.parse(raw);
       } catch {
@@ -54,7 +59,12 @@ export async function onRequest(context: {
     }
 
     if (request.method === "POST") {
-      const body = (await request.json().catch(() => null)) as { state?: unknown } | null;
+      let body: { state?: unknown } | null = null;
+      try {
+        body = (await request.json()) as { state?: unknown };
+      } catch {
+        body = null;
+      }
       if (!body || typeof body !== "object" || !body.state) {
         return Response.json(
           { ok: false, error: "body.state wajib" },
