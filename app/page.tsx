@@ -4,7 +4,8 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.3.0";
+const APP_VERSION = "V.1.0.3.1";
+const SERVER_SYNC_CODE = "MFR-SYNC-20261206-B";
 // ============================================================
 
 const CUSTOM_LUXURY_CSS = `
@@ -210,6 +211,9 @@ export default function FastAbsensiProApp() {
         version: APP_VERSION,
         date: "2026-12-06",
         notes: [
+          "Kode server MFR-SYNC di banner admin & karyawan (cek situs lama vs baru)",
+          "Cloud/admin sumber utama daftar karyawan — buang data lokal lama (Rizky dll)",
+          "Fitur kunci master & gembok akun dinonaktifkan (edit admin bebas)",
           "Login karyawan lebih toleran (ID parsial / nama lengkap)",
           "Tombol ABSEN MASUK/KELUAR otomatis OFF setelah absen; ON lagi jika record dihapus admin atau hari berganti",
           "Kunci master sistem & isLocked karyawan default TERBUKA (edit fleksibel)",
@@ -269,6 +273,7 @@ export default function FastAbsensiProApp() {
       customCompanyLogo: "",
       customCompanyLogoIsPdf: false,
       systemMasterLock: false,
+      serverSyncCode: SERVER_SYNC_CODE,
       lockedCoreSignature: SYSTEM_IMMUTABLE_CORE.engineVersion
     };
 
@@ -433,8 +438,27 @@ export default function FastAbsensiProApp() {
       if (!raw || typeof raw !== "object") return base;
       const mergedSettings = Object.assign({}, base.settings, raw.settings || {});
       mergedSettings.lockedCoreSignature = SYSTEM_IMMUTABLE_CORE.engineVersion;
+      mergedSettings.systemMasterLock = false;
+      mergedSettings.serverSyncCode = SERVER_SYNC_CODE;
+
+      let employees = Array.isArray(raw.employees) && raw.employees.length > 0
+        ? raw.employees.map((e: any) => ({ ...e, isLocked: false }))
+        : base.employees;
+
+      // Buang data karyawan usang yang sering tertinggal di HP lama
+      const staleNames = ["RIZKY", "RIZKI", "RIZKY PRATAMA"];
+      const defaultIds = new Set(DEFAULT_EMPLOYEES.map((e: any) => e.id));
+      employees = employees.filter((e: any) => {
+        const nm = String(e.name || "").toUpperCase();
+        const isStale = staleNames.some((s) => nm.includes(s));
+        if (isStale && !defaultIds.has(e.id)) return false;
+        return true;
+      }).map((e: any) => ({ ...e, isLocked: false }));
+
+      if (!employees.length) employees = base.employees;
+
       return {
-        employees: Array.isArray(raw.employees) && raw.employees.length > 0 ? raw.employees : base.employees,
+        employees,
         settings: mergedSettings,
         records: Array.isArray(raw.records) ? raw.records : [],
         lateAlerts: Array.isArray(raw.lateAlerts) ? raw.lateAlerts : [],
@@ -444,6 +468,56 @@ export default function FastAbsensiProApp() {
         deletedRecordIds: Array.isArray(raw.deletedRecordIds) ? raw.deletedRecordIds : []
       };
     }
+
+    
+    function wipeLocalVaultKeepSessionOptional() {
+      try { localStorage.removeItem(STORAGE_KEY_PRIMARY); } catch (e) {}
+      try { localStorage.removeItem(STORAGE_KEY_MIRROR); } catch (e) {}
+      try { localStorage.setItem("FAST_ABSENSI_SYNC_CODE", SERVER_SYNC_CODE); } catch (e) {}
+      _memoryState = null;
+    }
+
+    /** Saat kode server berubah / data lokal usang → buang vault lokal, pakai default, lalu tarik cloud */
+    function migrateLocalStateIfNeeded() {
+      try {
+        const seenCode = localStorage.getItem("FAST_ABSENSI_SYNC_CODE") || "";
+        const st = getState();
+        const names = (st.employees || []).map((e: any) => String(e.name || "").toUpperCase()).join("|");
+        const hasStale = names.includes("RIZKY") || names.includes("RIZKI PRATAMA");
+        const codeMismatch = seenCode !== SERVER_SYNC_CODE;
+
+        if (codeMismatch || hasStale) {
+          // Pertahankan records hanya jika code sama; jika code beda, reset total ke default lalu cloud
+          if (codeMismatch) {
+            wipeLocalVaultKeepSessionOptional();
+            _memoryState = getDefaultState();
+            const clean = sanitizeState(_memoryState);
+            clean.settings.serverSyncCode = SERVER_SYNC_CODE;
+            clean.settings.systemMasterLock = false;
+            (clean.employees || []).forEach((e: any) => { e.isLocked = false; });
+            _memoryState = clean;
+            try { localStorage.setItem(STORAGE_KEY_PRIMARY, JSON.stringify(clean)); } catch (e) {}
+            try { localStorage.setItem(STORAGE_KEY_MIRROR, JSON.stringify(clean)); } catch (e) {}
+            saveToIndexedDbVault(clean);
+          } else if (hasStale) {
+            st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
+            st.settings.systemMasterLock = false;
+            st.settings.serverSyncCode = SERVER_SYNC_CODE;
+            saveState(st, true, true, true);
+          }
+          try { localStorage.setItem("FAST_ABSENSI_SYNC_CODE", SERVER_SYNC_CODE); } catch (e) {}
+        } else {
+          // Pastikan kode tertanam di settings
+          if (st.settings.serverSyncCode !== SERVER_SYNC_CODE) {
+            st.settings.serverSyncCode = SERVER_SYNC_CODE;
+            st.settings.systemMasterLock = false;
+            (st.employees || []).forEach((e: any) => { e.isLocked = false; });
+            saveState(st, true, false, false);
+          }
+        }
+      } catch (e) {}
+    }
+
 
     function getState() {
       if (_memoryState) return _memoryState;
@@ -585,9 +659,21 @@ export default function FastAbsensiProApp() {
           const authoritativeBoards = useLocalBoards ? st.departureBoards : remote.departureBoards;
           const authoritativeBoardsTs = useLocalBoards ? _lastLocalBoardMutationAt : remote.departureBoardsUpdatedAt;
 
+          // Daftar karyawan: cloud/admin SELALU menang jika remote punya data
+          const authoritativeEmployees =
+            Array.isArray(remote.employees) && remote.employees.length > 0
+              ? remote.employees.map((e: any) => ({ ...e, isLocked: false }))
+              : st.employees;
+
+          const mergedSettings = Object.assign({}, remote.settings || {}, {
+            systemMasterLock: false,
+            serverSyncCode: SERVER_SYNC_CODE,
+            lockedCoreSignature: SYSTEM_IMMUTABLE_CORE.engineVersion
+          });
+
           const merged = sanitizeState({
-            employees: remote.employees,
-            settings: remote.settings,
+            employees: authoritativeEmployees,
+            settings: mergedSettings,
             records: mergeArrayById(st.records, remote.records, [...((st as any).deletedRecordIds || []), ...((remote as any).deletedRecordIds || [])]),
             lateAlerts: mergeArrayById(st.lateAlerts, remote.lateAlerts, (st as any).deletedRecordIds || []),
             departureBoards: authoritativeBoards,
@@ -602,7 +688,19 @@ export default function FastAbsensiProApp() {
             _memoryState = merged;
             try { localStorage.setItem(STORAGE_KEY_PRIMARY, afterStr); } catch (e) {}
             try { localStorage.setItem(STORAGE_KEY_MIRROR, afterStr); } catch (e) {}
+            try { localStorage.setItem("FAST_ABSENSI_SYNC_CODE", SERVER_SYNC_CODE); } catch (e) {}
             saveToIndexedDbVault(merged);
+            // Jika sesi karyawan lama (mis. Rizky) sudah tidak ada di data server baru → logout
+            try {
+              const sess = getActiveSession();
+              if (sess && sess.role === "employee") {
+                const still = (merged.employees || []).some((e: any) => e.id === sess.empId);
+                if (!still) {
+                  setActiveSession(null);
+                  showToast("Data karyawan diperbarui dari server. Silakan login ulang dengan ID/PIN terbaru.", "info");
+                }
+              }
+            } catch (e) {}
             renderAll();
           }
         } else if (data && data.ok && !data.state && (st.records.length > 0 || st.employees.length > 0)) {
@@ -796,16 +894,10 @@ export default function FastAbsensiProApp() {
     function requireAdminPrivilege(actionLabel = "Perubahan Sistem", checkMasterLockForDelete = false) {
       const sess = getActiveSession();
       if (!sess || sess.role !== "admin") {
-        showToast(`🔒 Akses Ditolak (${actionLabel}): Server Karyawan Mode Terbatas — Hanya Admin yang bisa edit/hapus!`, "error");
+        showToast(`Akses ditolak (${actionLabel}): hanya Admin yang bisa mengubah data.`, "error");
         return false;
       }
-      if (checkMasterLockForDelete) {
-        const st = getState();
-        if (st.settings.systemMasterLock) {
-          showToast(`🔒 Kunci Sistem Aktif! Klik tombol "🔒 TERKUNCI" di header Admin untuk membuka kunci penghapusan massal.`, "warning");
-          return false;
-        }
-      }
+      // Fitur kunci master dinonaktifkan — admin selalu bisa edit/hapus
       return true;
     }
 
@@ -2051,6 +2143,19 @@ export default function FastAbsensiProApp() {
         return;
       }
       setActiveSession({ role: "admin", adminId: validId, loginAt: Date.now() });
+      // Paksa data admin (daftar karyawan terbaru) naik ke cloud agar HP karyawan ikut
+      try {
+        const st = getState();
+        st.settings.systemMasterLock = false;
+        st.settings.serverSyncCode = SERVER_SYNC_CODE;
+        (st.employees || []).forEach((e: any) => { e.isLocked = false; });
+        // Jika masih data usang di vault admin, ganti ke default resmi
+        const names = (st.employees || []).map((e: any) => String(e.name || "").toUpperCase()).join("|");
+        if (!names.includes("ANGGAR") && names.includes("RIZKY")) {
+          st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
+        }
+        saveState(st, true, true, true);
+      } catch (e) {}
       showToast("Akses Diterima — Server Admin Gold 4K (Mode Full Akses) Aktif.", "success");
       renderAll();
       w.refreshGpsPosition(false);
@@ -2076,13 +2181,13 @@ export default function FastAbsensiProApp() {
     };
 
     w.toggleSystemMasterLock = () => {
-      if (!requireAdminPrivilege("Ubah Status Kunci Sistem")) return;
+      // Fitur kunci dihapus — selalu terbuka
       const st = getState();
-      st.settings.systemMasterLock = !st.settings.systemMasterLock;
+      st.settings.systemMasterLock = false;
       saveState(st, true, true, true);
       renderAll();
-      showToast(st.settings.systemMasterLock ? "🔒 Sistem dikunci kembali." : "🔓 Kunci penghapusan massal dibuka sementara.", "info");
-    };
+      showToast("Kunci sistem sudah dinonaktifkan. Admin bebas edit semua data.", "success");
+    }
 
     w.copyProductionUrl = () => {
       const url = "https://absensi-neon.pages.dev/";
@@ -2489,7 +2594,7 @@ export default function FastAbsensiProApp() {
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === empId);
       if (!emp) return;
-      if (emp.isLocked) { showToast(`🔒 Akun ${emp.name} masih terkunci! Buka gembok dulu untuk menghapus.`, "warning"); return; }
+      /* kunci akun dinonaktifkan */
       st.employees = st.employees.filter((e: any) => e.id !== empId);
       saveState(st, true, true, true);
       renderAll();
@@ -3719,6 +3824,18 @@ export default function FastAbsensiProApp() {
     
       showAppUpdateBanners();
       updateEmployeeAbsenButtons();
+      try {
+        const code = SERVER_SYNC_CODE;
+        const a = document.getElementById("server-sync-code-admin");
+        const b = document.getElementById("server-sync-code-emp");
+        if (a) a.textContent = code;
+        if (b) b.textContent = code;
+        const masterBtn = document.getElementById("btn-system-master-lock");
+        if (masterBtn) {
+          masterBtn.textContent = "🔓 BEBAS EDIT";
+          masterBtn.className = "px-2.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-[11px] font-black cursor-pointer";
+        }
+      } catch (e) {}
     }
 
     const devEl = document.getElementById("login-device-info");
@@ -3780,7 +3897,9 @@ export default function FastAbsensiProApp() {
       w.switchLoginTab("admin");
     }
     renderAll();
+    migrateLocalStateIfNeeded();
     restoreFromIndexedDbVault();
+    migrateLocalStateIfNeeded();
     pullStateFromCloud();
     w.refreshGpsPosition(false);
 
@@ -3940,6 +4059,7 @@ export default function FastAbsensiProApp() {
                     <div className="flex items-center gap-1.5 flex-wrap mt-1">
                       <span className="px-2 py-0.5 rounded-full bg-slate-200/15 border border-slate-300/45 text-slate-100 text-[9px] font-black">KARYAWAN</span>
                       <span id="emp-realtime-sync-indicator" className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black">● SYNC</span>
+                      <span id="server-sync-code-emp" className="px-2 py-0.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-200 text-[9px] font-black font-mono">SYNC-CODE</span>
                     </div>
                   </div>
                 </div>
@@ -4057,6 +4177,7 @@ export default function FastAbsensiProApp() {
                     <div className="flex items-center gap-1.5 flex-wrap mt-1">
                       <span className="px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-zinc-950 text-[9px] font-black">SERVER ADMIN</span>
                       <span id="realtime-sync-indicator" className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black">● SYNC</span>
+                      <span id="server-sync-code-admin" className="px-2 py-0.5 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/40 text-fuchsia-200 text-[9px] font-black font-mono">SYNC-CODE</span>
                     </div>
                   </div>
                 </div>
