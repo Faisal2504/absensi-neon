@@ -1,0 +1,27 @@
+{
+  "id": "/",
+  "name": "Fast Absensi Pro MFR",
+  "short_name": "Fast Absensi",
+  "version": "1.0.1.25.04.97",
+  "description": "Aplikasi Absensi Karyawan Fast Absensi Pro MFR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#210b35",
+  "theme_color": "#4c1d75",
+  "icons": [
+    {
+      "src": "/fast-absensi-pro-mfr-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/fast-absensi-pro-mfr-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
