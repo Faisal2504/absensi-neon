@@ -182,7 +182,7 @@ export async function handleTursoSync(request: Request, env: TursoSyncEnv): Prom
 
           return Response.json({
             ok: true,
-            state: legacyState,
+            state: session?.role === "admin" ? legacyState : publicState(legacyState),
             version: 1,
             updatedAt: legacyUpdatedAt,
             migratedFromLegacyKv: true,
@@ -208,7 +208,7 @@ export async function handleTursoSync(request: Request, env: TursoSyncEnv): Prom
 
       return Response.json({
         ok: true,
-        state: session?.role === "admin" ? state : publicState(state),
+        state: session?.role === "admin" ? state : (state ? publicState(state) : null),
         version: Number(row.version || 1),
         updatedAt: Number(row.updated_at || 0),
       }, { headers: HEADERS });
