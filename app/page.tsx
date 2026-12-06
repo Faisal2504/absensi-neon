@@ -890,14 +890,14 @@ export default function FastAbsensiProApp() {
       } catch (e) {}
     }
 
-    function getSyncEndpointUrl(stateObj: any) {
-      const custom = (stateObj?.settings?.cloudWorkerUrl || "").trim().replace(/\/$/, "");
-      if (custom) return `${custom}/api/sync`;
+    function getSyncEndpointUrl(_stateObj: any) {
+      // Semua perangkat memakai endpoint Cloudflare Pages yang sama.
+      // Endpoint ini tersambung langsung ke database utama Turso.
       return "/api/sync";
     }
 
     function updateRealtimeBadge(online: boolean, label?: string) {
-      const text = label || (online ? "● SYNC CEPAT" : "● DELAY / OFFLINE");
+      const text = label || (online ? "● TURSO SYNC AKTIF" : "● GAGAL SINKRON");
       ["realtime-sync-indicator", "emp-realtime-sync-indicator"].forEach((elId) => {
         const el = document.getElementById(elId);
         if (!el) return;
@@ -906,7 +906,6 @@ export default function FastAbsensiProApp() {
           ? "px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black"
           : "px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[9px] font-black";
       });
-      // Banner status di admin & karyawan
       ["admin-sync-status-banner", "emp-sync-status-banner"].forEach((id) => {
         const banner = document.getElementById(id);
         if (!banner) return;
@@ -914,7 +913,7 @@ export default function FastAbsensiProApp() {
           banner.classList.add("hidden");
         } else {
           banner.classList.remove("hidden");
-          banner.textContent = "⚠️ Koneksi lambat atau error. Data tetap tersimpan lokal. Coba refresh.";
+          banner.textContent = "⚠️ Server Turso belum mengonfirmasi sinkronisasi. Data lokal tetap ada; periksa koneksi server.";
         }
       });
     }
@@ -927,27 +926,32 @@ export default function FastAbsensiProApp() {
         const res = await fetch(syncUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          cache: "no-store",
           body: JSON.stringify({ state: stateObj, forceReplace })
         });
-        const data = await res.json();
-        if (data && data.ok && data.state) {
-          const synced = sanitizeState(data.state);
-          // Pastikan jika admin baru saja mengubah/menghapus papan jadwal, tidak tertimpa data lama
-          if (_lastLocalBoardMutationAt > synced.departureBoardsUpdatedAt) {
-            synced.departureBoards = stateObj.departureBoards;
-            synced.departureBoardsUpdatedAt = _lastLocalBoardMutationAt;
-          }
-          _memoryState = synced;
-          const s = JSON.stringify(synced);
-          try { localStorage.setItem(STORAGE_KEY_PRIMARY, s); } catch (e) {}
-          try { localStorage.setItem(STORAGE_KEY_MIRROR, s); } catch (e) {}
-          saveToIndexedDbVault(synced);
-          broadcastStateInstant(synced);
-          updateRealtimeBadge(true);
-          renderAll();
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || data.ok !== true || !data.state) {
+          throw new Error(data?.error || `HTTP ${res.status}: server tidak mengonfirmasi penyimpanan Turso`);
         }
+
+        const synced = sanitizeState(data.state);
+        if (_lastLocalBoardMutationAt > synced.departureBoardsUpdatedAt) {
+          synced.departureBoards = stateObj.departureBoards;
+          synced.departureBoardsUpdatedAt = _lastLocalBoardMutationAt;
+        }
+        _memoryState = synced;
+        const s = JSON.stringify(synced);
+        try { localStorage.setItem(STORAGE_KEY_PRIMARY, s); } catch (e) {}
+        try { localStorage.setItem(STORAGE_KEY_MIRROR, s); } catch (e) {}
+        saveToIndexedDbVault(synced);
+        broadcastStateInstant(synced);
+        updateRealtimeBadge(true);
+        renderAll();
+        return true;
       } catch (e) {
+        console.error("Turso sync POST failed:", e);
         updateRealtimeBadge(false);
+        return false;
       } finally {
         _isSyncingNow = false;
       }
@@ -957,21 +961,27 @@ export default function FastAbsensiProApp() {
       if (_isSyncingNow) return;
       const st = getState();
       const syncUrl = getSyncEndpointUrl(st);
+      _isSyncingNow = true;
       try {
-        const res = await fetch(`${syncUrl}?t=${Date.now()}`, { cache: "no-store" });
-        const data = await res.json();
-        if (data && data.ok && data.state) {
+        const res = await fetch(`${syncUrl}?t=${Date.now()}`, {
+          cache: "no-store",
+          headers: { "Cache-Control": "no-cache" }
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || data.ok !== true) {
+          throw new Error(data?.error || `HTTP ${res.status}: gagal membaca Turso`);
+        }
+
+        if (data.state && typeof data.state === "object") {
           const remote = sanitizeState(data.state);
-          // Papan Jadwal Keberangkatan & Pengumuman selalu mengikuti Server Admin secara otoritatif
-          // (sehingga saat gambar dihapus atau diedit di Admin, karyawan langsung mengikuti tanpa memunculkan ulang item yang dihapus)
           const useLocalBoards = _lastLocalBoardMutationAt > remote.departureBoardsUpdatedAt;
           const authoritativeBoards = useLocalBoards ? st.departureBoards : remote.departureBoards;
           const authoritativeBoardsTs = useLocalBoards ? _lastLocalBoardMutationAt : remote.departureBoardsUpdatedAt;
 
-          // Daftar karyawan: cloud/admin SELALU menang jika remote punya data
+          // Daftar karyawan dari server Admin menjadi sumber utama.
           const authoritativeEmployees =
             Array.isArray(remote.employees) && remote.employees.length > 0
-              ? remote.employees.map((e: any) => ({ ...e, isLocked: false }))
+              ? remote.employees
               : st.employees;
 
           const mergedSettings = Object.assign({}, remote.settings || {}, {
@@ -983,23 +993,39 @@ export default function FastAbsensiProApp() {
           const merged = sanitizeState({
             employees: authoritativeEmployees,
             settings: mergedSettings,
-            records: mergeArrayById(st.records, remote.records, [...((st as any).deletedRecordIds || []), ...((remote as any).deletedRecordIds || [])]),
+            records: mergeArrayById(st.records, remote.records, [
+              ...((st as any).deletedRecordIds || []),
+              ...((remote as any).deletedRecordIds || [])
+            ]),
             lateAlerts: mergeArrayById(st.lateAlerts, remote.lateAlerts, (st as any).deletedRecordIds || []),
             departureBoards: authoritativeBoards,
             departureBoardsUpdatedAt: authoritativeBoardsTs,
             bugLogs: mergeArrayById(st.bugLogs, remote.bugLogs),
-            deletedRecordIds: Array.from(new Set([...((st as any).deletedRecordIds || []), ...((remote as any).deletedRecordIds || [])]))
+            deletedRecordIds: Array.from(new Set([
+              ...((st as any).deletedRecordIds || []),
+              ...((remote as any).deletedRecordIds || [])
+            ]))
           });
+
+          // Status kunci HP disimpan di Turso agar Admin dapat membuka kunci dari perangkat lain.
+          if (remote.settings?.employeeDeviceLock === true) {
+            try { localStorage.setItem("FAST_ABSENSI_KIOSK_EMP_LOCK", "1"); } catch (e) {}
+            try { w.switchLoginTab?.("employee"); } catch (e) {}
+          } else {
+            try { localStorage.removeItem("FAST_ABSENSI_KIOSK_EMP_LOCK"); } catch (e) {}
+          }
+
           const beforeStr = JSON.stringify(_memoryState);
           const afterStr = JSON.stringify(merged);
           updateRealtimeBadge(true);
+
           if (beforeStr !== afterStr) {
             _memoryState = merged;
             try { localStorage.setItem(STORAGE_KEY_PRIMARY, afterStr); } catch (e) {}
             try { localStorage.setItem(STORAGE_KEY_MIRROR, afterStr); } catch (e) {}
             try { localStorage.setItem("FAST_ABSENSI_SYNC_CODE", SERVER_SYNC_CODE); } catch (e) {}
             saveToIndexedDbVault(merged);
-            // Jika sesi karyawan lama (mis. Rizky) sudah tidak ada di data server baru → logout
+
             try {
               const sess = getActiveSession();
               if (sess && sess.role === "employee") {
@@ -1010,13 +1036,34 @@ export default function FastAbsensiProApp() {
                 }
               }
             } catch (e) {}
+
             renderAll();
           }
-        } else if (data && data.ok && !data.state && (st.records.length > 0 || st.employees.length > 0)) {
-          pushStateToCloud(st, false);
+
+          // Kirim catatan lokal yang belum ada di Turso, agar absensi yang dibuat saat offline
+          // ikut masuk ke server tanpa mengganti seluruh database.
+          const remoteRecords = Array.isArray(remote.records) ? remote.records : [];
+          const localRecords = Array.isArray(st.records) ? st.records : [];
+          const hasLocalOnlyRecords = localRecords.some((localRecord: any) =>
+            !remoteRecords.some((remoteRecord: any) =>
+              (localRecord?.id && remoteRecord?.id && String(localRecord.id) === String(remoteRecord.id)) ||
+              JSON.stringify(localRecord) === JSON.stringify(remoteRecord)
+            )
+          );
+          if (hasLocalOnlyRecords) {
+            await pushStateToCloud(merged, false);
+          }
+        } else if (st.records.length > 0 || st.employees.length > 0) {
+          // Turso masih kosong: kirim state lokal sebagai seed pertama tanpa menghapus tabel lain.
+          await pushStateToCloud(st, false);
+        } else {
+          updateRealtimeBadge(true);
         }
       } catch (e) {
+        console.error("Turso sync GET failed:", e);
         updateRealtimeBadge(false);
+      } finally {
+        _isSyncingNow = false;
       }
     }
 
@@ -2732,14 +2779,19 @@ export default function FastAbsensiProApp() {
     };
 
     w.toggleKioskEmployeeDeviceLock = () => {
-      const isLocked = localStorage.getItem("FAST_ABSENSI_KIOSK_EMP_LOCK") === "1";
+      if (!requireAdminPrivilege("Kunci / Buka HP Karyawan")) return;
+      const st = getState();
+      const isLocked = st.settings?.employeeDeviceLock === true;
+      st.settings.employeeDeviceLock = !isLocked;
+      saveState(st, true, false, true);
+
       if (!isLocked) {
-        localStorage.setItem("FAST_ABSENSI_KIOSK_EMP_LOCK", "1");
+        try { localStorage.setItem("FAST_ABSENSI_KIOSK_EMP_LOCK", "1"); } catch (e) {}
         w.switchLoginTab("employee");
-        showToast("🔒 Mode HP Karyawan Dikunci — Portal otomatis dibuka ke Login Karyawan.", "success");
+        showToast("🔒 Kunci HP Karyawan disimpan ke Turso dan akan diterapkan pada perangkat yang tersinkron.", "success");
       } else {
-        localStorage.removeItem("FAST_ABSENSI_KIOSK_EMP_LOCK");
-        showToast("🔓 Kunci HP Karyawan dibuka kembali.", "info");
+        try { localStorage.removeItem("FAST_ABSENSI_KIOSK_EMP_LOCK"); } catch (e) {}
+        showToast("🔓 Perintah buka kunci HP Karyawan disimpan ke Turso.", "success");
       }
     };
 
