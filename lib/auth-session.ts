@@ -29,7 +29,7 @@ function fromBase64Url(value: string): Uint8Array {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
   const binary = atob(padded);
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0)).buffer as ArrayBuffer;
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
 async function signingKey(secret: string): Promise<CryptoKey> {
@@ -55,11 +55,11 @@ export async function readSessionToken(token: string, secret: string): Promise<A
     const valid = await crypto.subtle.verify(
       "HMAC",
       await signingKey(secret),
-      fromBase64Url(signature),
+      fromBase64Url(signature).buffer as ArrayBuffer,
       new TextEncoder().encode(payload),
     );
     if (!valid) return null;
-    const session = JSON.parse(new TextDecoder().decode(fromBase64Url(payload))) as AuthSession;
+    const session = JSON.parse(new TextDecoder().decode(fromBase64Url(payload).buffer as ArrayBuffer)) as AuthSession;
     if (!session || !["admin", "employee"].includes(session.role) ||
         !Number.isFinite(session.exp) || session.exp <= Math.floor(Date.now() / 1000)) return null;
     if (session.role === "employee" && (!session.empId || !session.empName)) return null;
