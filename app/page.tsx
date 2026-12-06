@@ -395,27 +395,27 @@ export default function FastAbsensiProApp() {
     }
 
     // Expose functions to window
-    window.__openHukumanForm = function() {
+    (window as any).__openHukumanForm = function() {
       editingHukumanIdx = -1;
       const box = document.getElementById("hukuman-form-box");
       if (box) box.classList.remove("hidden");
-      const n = document.getElementById("hukuman-nama"); if (n) n.value = "";
-      const t = document.getElementById("hukuman-tanggal"); if (t) t.value = new Date().toISOString().slice(0,10);
-      const p = document.getElementById("hukuman-pushup"); if (p) p.value = "10";
-      const l = document.getElementById("hukuman-lari"); if (l) l.value = "5";
-      const k = document.getElementById("hukuman-ket"); if (k) k.value = "";
+      const n = document.getElementById("hukuman-nama") as HTMLInputElement | null; if (n) n.value = "";
+      const t = document.getElementById("hukuman-tanggal") as HTMLInputElement | null; if (t) t.value = new Date().toISOString().slice(0,10);
+      const p = document.getElementById("hukuman-pushup") as HTMLInputElement | null; if (p) p.value = "10";
+      const l = document.getElementById("hukuman-lari") as HTMLInputElement | null; if (l) l.value = "5";
+      const k = document.getElementById("hukuman-ket") as HTMLInputElement | null; if (k) k.value = "";
     };
-    window.__closeHukumanForm = function() {
+    (window as any).__closeHukumanForm = function() {
       const box = document.getElementById("hukuman-form-box");
       if (box) box.classList.add("hidden");
       editingHukumanIdx = -1;
     };
-    window.__saveHukuman = function() {
-      const nama = (document.getElementById("hukuman-nama")?.value || "").trim();
-      const tanggal = document.getElementById("hukuman-tanggal")?.value || "";
-      const pushup = Number(document.getElementById("hukuman-pushup")?.value) || 0;
-      const lari = Number(document.getElementById("hukuman-lari")?.value) || 0;
-      const keterangan = (document.getElementById("hukuman-ket")?.value || "").trim();
+    (window as any).__saveHukuman = function() {
+      const nama = ((document.getElementById("hukuman-nama") as HTMLInputElement | null)?.value || "").trim();
+      const tanggal = (document.getElementById("hukuman-tanggal") as HTMLInputElement | null)?.value || "";
+      const pushup = Number((document.getElementById("hukuman-pushup") as HTMLInputElement | null)?.value) || 0;
+      const lari = Number((document.getElementById("hukuman-lari") as HTMLInputElement | null)?.value) || 0;
+      const keterangan = ((document.getElementById("hukuman-ket") as HTMLInputElement | null)?.value || "").trim();
       if (!nama || !tanggal) return alert("Nama dan tanggal wajib diisi");
       const item = { id: crypto.randomUUID(), nama, tanggal, pushup, lari, keterangan, jenis: "manual", created_at: new Date().toISOString() };
       if (editingHukumanIdx >= 0) {
@@ -424,62 +424,62 @@ export default function FastAbsensiProApp() {
         hukumanList.unshift(item);
       }
       saveHukumanData();
-      window.__closeHukumanForm();
+      (window as any).__closeHukumanForm();
       renderHukumanPanel(true);
       renderHukumanPanel(false);
     };
-    window.__editHukuman = function(idx) {
+    (window as any).__editHukuman = function(idx) {
       const item = hukumanList[idx];
       if (!item) return;
       editingHukumanIdx = idx;
       const box = document.getElementById("hukuman-form-box");
       if (box) box.classList.remove("hidden");
-      const n = document.getElementById("hukuman-nama"); if (n) n.value = item.nama || "";
-      const t = document.getElementById("hukuman-tanggal"); if (t) t.value = item.tanggal || "";
-      const p = document.getElementById("hukuman-pushup"); if (p) p.value = item.pushup || 0;
-      const l = document.getElementById("hukuman-lari"); if (l) l.value = item.lari || 0;
-      const k = document.getElementById("hukuman-ket"); if (k) k.value = item.keterangan || "";
+      const n = document.getElementById("hukuman-nama") as HTMLInputElement | null; if (n) n.value = item.nama || "";
+      const t = document.getElementById("hukuman-tanggal") as HTMLInputElement | null; if (t) t.value = item.tanggal || "";
+      const p = document.getElementById("hukuman-pushup") as HTMLInputElement | null; if (p) p.value = item.pushup || 0;
+      const l = document.getElementById("hukuman-lari") as HTMLInputElement | null; if (l) l.value = item.lari || 0;
+      const k = document.getElementById("hukuman-ket") as HTMLInputElement | null; if (k) k.value = item.keterangan || "";
     };
-    window.__deleteHukuman = function(idx) {
+    (window as any).__deleteHukuman = function(idx) {
       if (!confirm("Hapus data hukuman ini?")) return;
       hukumanList.splice(idx, 1);
       saveHukumanData();
       renderHukumanPanel(true);
       renderHukumanPanel(false);
     };
-    window.__downloadHukumanJPG = async function() {
+    (window as any).__downloadHukumanJPG = async function() {
       const el = document.getElementById("admin-hukuman-panel") || document.getElementById("emp-hukuman-list");
-      if (!el || !window.html2canvas) return alert("html2canvas belum siap, coba lagi");
-      const canvas = await window.html2canvas(el, { backgroundColor: "#0f0a1a", scale: 2 });
+      if (!el || !(window as any).html2canvas) return alert("html2canvas belum siap, coba lagi");
+      const canvas = await (window as any).html2canvas(el, { backgroundColor: "#0f0a1a", scale: 2 });
       const link = document.createElement("a");
       link.download = "hukuman-pushup-lari-" + new Date().toISOString().slice(0,10) + ".jpg";
       link.href = canvas.toDataURL("image/jpeg", 0.92);
       link.click();
     };
 
-    window.__openPatroliForm = function() {
+    (window as any).__openPatroliForm = function() {
       editingPatroliIdx = -1;
       const box = document.getElementById("patroli-form-box");
       if (box) box.classList.remove("hidden");
-      const n = document.getElementById("patroli-nama"); if (n) n.value = "";
-      const t = document.getElementById("patroli-tanggal"); if (t) t.value = new Date().toISOString().slice(0,10);
-      const l = document.getElementById("patroli-lokasi"); if (l) l.value = "";
-      const js = document.getElementById("patroli-jam-seharusnya"); if (js) js.value = "";
-      const ja = document.getElementById("patroli-jam-aktual"); if (ja) ja.value = "";
-      const k = document.getElementById("patroli-ket"); if (k) k.value = "";
+      const n = document.getElementById("patroli-nama") as HTMLInputElement | null; if (n) n.value = "";
+      const t = document.getElementById("patroli-tanggal") as HTMLInputElement | null; if (t) t.value = new Date().toISOString().slice(0,10);
+      const l = document.getElementById("patroli-lokasi") as HTMLInputElement | null; if (l) l.value = "";
+      const js = document.getElementById("patroli-jam-seharusnya") as HTMLInputElement | null; if (js) js.value = "";
+      const ja = document.getElementById("patroli-jam-aktual") as HTMLInputElement | null; if (ja) ja.value = "";
+      const k = document.getElementById("patroli-ket") as HTMLInputElement | null; if (k) k.value = "";
     };
-    window.__closePatroliForm = function() {
+    (window as any).__closePatroliForm = function() {
       const box = document.getElementById("patroli-form-box");
       if (box) box.classList.add("hidden");
       editingPatroliIdx = -1;
     };
-    window.__savePatroli = function() {
-      const nama = (document.getElementById("patroli-nama")?.value || "").trim();
-      const tanggal = document.getElementById("patroli-tanggal")?.value || "";
-      const lokasi = (document.getElementById("patroli-lokasi")?.value || "").trim();
-      const jam_seharusnya = (document.getElementById("patroli-jam-seharusnya")?.value || "").trim();
-      const jam_aktual = (document.getElementById("patroli-jam-aktual")?.value || "").trim();
-      const keterangan = (document.getElementById("patroli-ket")?.value || "").trim();
+    (window as any).__savePatroli = function() {
+      const nama = ((document.getElementById("patroli-nama") as HTMLInputElement | null)?.value || "").trim();
+      const tanggal = (document.getElementById("patroli-tanggal") as HTMLInputElement | null)?.value || "";
+      const lokasi = ((document.getElementById("patroli-lokasi") as HTMLInputElement | null)?.value || "").trim();
+      const jam_seharusnya = ((document.getElementById("patroli-jam-seharusnya") as HTMLInputElement | null)?.value || "").trim();
+      const jam_aktual = ((document.getElementById("patroli-jam-aktual") as HTMLInputElement | null)?.value || "").trim();
+      const keterangan = ((document.getElementById("patroli-ket") as HTMLInputElement | null)?.value || "").trim();
       if (!nama || !tanggal) return alert("Nama dan tanggal wajib diisi");
       const item = { id: crypto.randomUUID(), nama, tanggal, lokasi, jam_seharusnya, jam_aktual, keterangan, created_at: new Date().toISOString() };
       if (editingPatroliIdx >= 0) {
@@ -488,34 +488,34 @@ export default function FastAbsensiProApp() {
         patroliTerlambatList.unshift(item);
       }
       savePatroliData();
-      window.__closePatroliForm();
+      (window as any).__closePatroliForm();
       renderPatroliPanel(true);
       renderPatroliPanel(false);
     };
-    window.__editPatroli = function(idx) {
+    (window as any).__editPatroli = function(idx) {
       const item = patroliTerlambatList[idx];
       if (!item) return;
       editingPatroliIdx = idx;
       const box = document.getElementById("patroli-form-box");
       if (box) box.classList.remove("hidden");
-      const n = document.getElementById("patroli-nama"); if (n) n.value = item.nama || "";
-      const t = document.getElementById("patroli-tanggal"); if (t) t.value = item.tanggal || "";
-      const l = document.getElementById("patroli-lokasi"); if (l) l.value = item.lokasi || "";
-      const js = document.getElementById("patroli-jam-seharusnya"); if (js) js.value = item.jam_seharusnya || "";
-      const ja = document.getElementById("patroli-jam-aktual"); if (ja) ja.value = item.jam_aktual || "";
-      const k = document.getElementById("patroli-ket"); if (k) k.value = item.keterangan || "";
+      const n = document.getElementById("patroli-nama") as HTMLInputElement | null; if (n) n.value = item.nama || "";
+      const t = document.getElementById("patroli-tanggal") as HTMLInputElement | null; if (t) t.value = item.tanggal || "";
+      const l = document.getElementById("patroli-lokasi") as HTMLInputElement | null; if (l) l.value = item.lokasi || "";
+      const js = document.getElementById("patroli-jam-seharusnya") as HTMLInputElement | null; if (js) js.value = item.jam_seharusnya || "";
+      const ja = document.getElementById("patroli-jam-aktual") as HTMLInputElement | null; if (ja) ja.value = item.jam_aktual || "";
+      const k = document.getElementById("patroli-ket") as HTMLInputElement | null; if (k) k.value = item.keterangan || "";
     };
-    window.__deletePatroli = function(idx) {
+    (window as any).__deletePatroli = function(idx) {
       if (!confirm("Hapus data patroli ini?")) return;
       patroliTerlambatList.splice(idx, 1);
       savePatroliData();
       renderPatroliPanel(true);
       renderPatroliPanel(false);
     };
-    window.__downloadPatroliJPG = async function() {
+    (window as any).__downloadPatroliJPG = async function() {
       const el = document.getElementById("admin-patroli-panel") || document.getElementById("emp-patroli-list");
-      if (!el || !window.html2canvas) return alert("html2canvas belum siap, coba lagi");
-      const canvas = await window.html2canvas(el, { backgroundColor: "#0f0a1a", scale: 2 });
+      if (!el || !(window as any).html2canvas) return alert("html2canvas belum siap, coba lagi");
+      const canvas = await (window as any).html2canvas(el, { backgroundColor: "#0f0a1a", scale: 2 });
       const link = document.createElement("a");
       link.download = "patroli-terlambat-" + new Date().toISOString().slice(0,10) + ".jpg";
       link.href = canvas.toDataURL("image/jpeg", 0.92);
@@ -523,13 +523,13 @@ export default function FastAbsensiProApp() {
     };
 
     // Alias for buttons
-    window.openHukumanForm = window.__openHukumanForm;
-    window.downloadHukumanJPG = window.__downloadHukumanJPG;
-    window.openPatroliForm = window.__openPatroliForm;
-    window.downloadPatroliJPG = window.__downloadPatroliJPG;
+    (window as any).openHukumanForm = (window as any).__openHukumanForm;
+    (window as any).downloadHukumanJPG = (window as any).__downloadHukumanJPG;
+    (window as any).openPatroliForm = (window as any).__openPatroliForm;
+    (window as any).downloadPatroliJPG = (window as any).__downloadPatroliJPG;
 
     // Auto render when dashboard shown
-    const originalShowAdmin = window.showAdminDashboard;
+    const originalShowAdmin = (window as any).showAdminDashboard;
     // We will call render after DOM is ready
     setTimeout(() => {
       renderHukumanPanel(true);
