@@ -2703,7 +2703,7 @@ export default function FastAbsensiProApp() {
         empName: emp.empName,
         loginAt: Date.now()
       });
-      showToast(`Selamat datang, ${emp.name} — Server Karyawan aktif.`, "success");
+      showToast(`Selamat datang, ${emp.empName} — Server Karyawan aktif.`, "success");
       renderAll();
       updateEmployeeAbsenButtons();
       w.refreshGpsPosition(false);
