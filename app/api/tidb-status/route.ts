@@ -8,7 +8,7 @@ export async function GET() {
   try {
     const db = getTidb();
     const result = await db.execute("SELECT 1 AS ok");
-    const connected = Boolean(result.rows?.length);
+    const connected = Boolean(result.length);
     let snapshot: { updated_at?: unknown } | null = null;
     if (connected) {
       await db.execute(`
@@ -23,7 +23,7 @@ export async function GET() {
         "SELECT updated_at FROM fast_absensi_state_backup WHERE id = ? LIMIT 1",
         ["default"]
       );
-      snapshot = (backup.rows?.[0] as { updated_at?: unknown } | undefined) || null;
+      snapshot = (backup[0] as { updated_at?: unknown } | undefined) || null;
     }
     return NextResponse.json({
       ok: connected,
