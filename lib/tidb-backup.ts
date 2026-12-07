@@ -52,13 +52,13 @@ export async function readTidbBackup(): Promise<BackupSnapshot> {
       source VARCHAR(24) NOT NULL DEFAULT 'turso'
     )
   `);
-  const result = await db.execute(
+  const rows = await db.execute(
     "SELECT state_json, updated_at FROM fast_absensi_state_backup WHERE id = ? LIMIT 1",
     ["default"]
   );
-  if (!result.rows?.length) return { state: null, updatedAt: 0 };
+  if (!rows.length) return { state: null, updatedAt: 0 };
 
-  const row = result.rows[0] as Record<string, unknown>;
+  const row = rows[0] as Record<string, unknown>;
   const raw = row.state_json;
   let state: Record<string, unknown> | null = null;
   if (typeof raw === "string") {
