@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect } from "react";
+import { uploadImageKitFile, uploadImageKitDataUrl } from "@/lib/imagekit-upload";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
@@ -2132,11 +2133,18 @@ export default function FastAbsensiProApp() {
       );
       const photoDataUrl = await buildGpsMapPhotoDataUrl(video, _pendingAttendanceContext, authMarker);
       w.closeCameraModal();
+      let photoUrl = "";
+      try {
+        photoUrl = await uploadImageKitDataUrl(photoDataUrl, `attendance-${_pendingAttendanceContext.empId}-${Date.now()}.jpg`, "attendance");
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload foto absensi gagal. Silakan coba lagi.", "error");
+        return;
+      }
       processAttendanceSubmission({
         empId: _pendingAttendanceContext.empId,
         mode: _pendingAttendanceContext.mode,
         captureMethod: "FOTO GPS",
-        photoDataUrl,
+        photoDataUrl: photoUrl,
         authMarker
       });
     };
@@ -2152,7 +2160,7 @@ export default function FastAbsensiProApp() {
       processAttendanceSubmission({ empId: emp.id, mode: hasCheckedIn ? "KELUAR" : "MASUK", captureMethod: "QR CODE", photoDataUrl: "", authMarker: "" });
     };
 
-    w.submitQuickPermission = () => {
+    w.submitQuickPermission = async () => {
       const sess = getActiveSession();
       if (!sess || sess.role !== "employee") return;
       const noteEl = document.getElementById("emp-quick-note") as HTMLTextAreaElement | HTMLInputElement | null;
@@ -2184,9 +2192,12 @@ export default function FastAbsensiProApp() {
       };
 
       if (file) {
-        const reader = new FileReader();
-        reader.onload = () => finalizeIzinSubmit(String(reader.result || ""));
-        reader.readAsDataURL(file);
+        try {
+          const photoUrl = await uploadImageKitFile(file, "permission");
+          finalizeIzinSubmit(photoUrl);
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : "Upload bukti izin gagal.", "error");
+        }
       } else {
         finalizeIzinSubmit("");
       }
@@ -2207,7 +2218,7 @@ export default function FastAbsensiProApp() {
       reader.readAsDataURL(file);
     };
 
-    w.submitIzinProofPhoto = () => {
+    w.submitIzinProofPhoto = async () => {
       const sess = getActiveSession();
       if (!sess || sess.role !== "employee") return;
       const fileInp = document.getElementById("emp-izin-photo") as HTMLInputElement | null;
@@ -2226,9 +2237,8 @@ export default function FastAbsensiProApp() {
         showToast("Ajukan izin/cuti dulu, baru kirim bukti foto.", "warning");
         return;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        pending.izinPhoto = String(reader.result || "");
+      try {
+        pending.izinPhoto = await uploadImageKitFile(file, "permission");
         pending.izinPhotoName = file.name || "bukti-izin";
         saveState(st, true, false, true);
         if (fileInp) fileInp.value = "";
@@ -2236,8 +2246,9 @@ export default function FastAbsensiProApp() {
         if (prevEl) prevEl.innerHTML = "";
         showToast("✓ Bukti foto/PDF izin berhasil dikirim ke Server Admin.", "success");
         renderAll();
-      };
-      reader.readAsDataURL(file);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload bukti izin gagal.", "error");
+      }
     };
 
     w.speakIzinDecisionVoice = (approved: boolean, empName: string, adminNote: string) => {
@@ -2815,35 +2826,37 @@ export default function FastAbsensiProApp() {
       document.getElementById("apk-logo-upload")?.click();
     };
 
-    w.handleApkLogoUpload = (ev: any) => {
+    w.handleApkLogoUpload = async (ev: any) => {
       if (!requireAdminPrivilege("Ganti Logo APK")) return;
       const file = ev.target?.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
+      try {
+        const imageUrl = await uploadImageKitFile(file, "branding");
         const st = getState();
-        st.settings.customApkLogo = reader.result;
+        st.settings.customApkLogo = imageUrl;
         saveState(st, true, true, true);
         renderAll();
-        showToast("✓ Logo APK Fast Absensi Pro MFR dikunci permanen & tersinkron!", "success");
-      };
-      reader.readAsDataURL(file);
+        showToast("✓ Logo APK Fast Absensi Pro MFR tersimpan di ImageKit & tersinkron!", "success");
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload logo APK gagal.", "error");
+      }
     };
 
-    w.handleCompanyLogoUpload = (ev: any) => {
+    w.handleCompanyLogoUpload = async (ev: any) => {
       if (!requireAdminPrivilege("Ganti Logo Perusahaan")) return;
       const file = ev.target?.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
+      try {
+        const imageUrl = await uploadImageKitFile(file, "branding");
         const st = getState();
-        st.settings.customCompanyLogo = reader.result;
+        st.settings.customCompanyLogo = imageUrl;
         st.settings.customCompanyLogoIsPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
         saveState(st, true, true, true);
         renderAll();
-        showToast("✓ Logo Perusahaan diperbarui & otomatis dipakai pada stamp foto absen.", "success");
-      };
-      reader.readAsDataURL(file);
+        showToast("✓ Logo Perusahaan tersimpan di ImageKit & dipakai pada stamp foto absen.", "success");
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload logo perusahaan gagal.", "error");
+      }
     };
 
     w.resetCompanyLogo = () => {
@@ -2938,22 +2951,23 @@ export default function FastAbsensiProApp() {
       w.deleteAttendanceRecord(rec.id);
     };
 
-    w.adminAttachIzinPhoto = (recId: string, ev: any) => {
+    w.adminAttachIzinPhoto = async (recId: string, ev: any) => {
       if (!requireAdminPrivilege("Lampirkan Foto Izin")) return;
       const file = ev?.target?.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
+      try {
+        const imageUrl = await uploadImageKitFile(file, "permission");
         const st = getState();
         const rec = st.records.find((r: any) => r.id === recId);
         if (!rec) return;
-        rec.izinPhoto = String(reader.result || "");
+        rec.izinPhoto = imageUrl;
         rec.izinPhotoName = file.name || "lampiran";
         saveState(st, true, true, true);
         renderAll();
         showToast("✓ Lampiran foto/PDF izin berhasil ditambahkan.", "success");
-      };
-      reader.readAsDataURL(file);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload lampiran gagal.", "error");
+      }
     };
 
     w.cycleEmployeeDayShift = (empId: string, dayKey: string) => {
