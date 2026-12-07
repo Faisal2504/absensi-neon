@@ -18,11 +18,11 @@ function json(body: unknown, status = 200) {
   });
 }
 
-async function requireAdmin(request: NextRequest, env: ImageKitEnv) {
+async function requireUploadSession(request: NextRequest, env: ImageKitEnv) {
   const secret = env.AUTH_SESSION_SECRET?.trim();
   if (!secret || secret.length < 32) return null;
   const session = await getSessionFromRequest(request, secret);
-  return session?.role === "admin" ? session : null;
+  return session?.role === "admin" || session?.role === "employee" ? session : null;
 }
 
 export async function POST(request: NextRequest) {
@@ -33,8 +33,8 @@ export async function POST(request: NextRequest) {
       return json({ ok: false, error: "Permintaan lintas situs ditolak." }, 403);
     }
 
-    const session = await requireAdmin(request, env);
-    if (!session) return json({ ok: false, error: "Akses khusus Admin diperlukan." }, 401);
+    const session = await requireUploadSession(request, env);
+    if (!session) return json({ ok: false, error: "Sesi login diperlukan untuk upload." }, 401);
 
     const endpoint = env.IMAGEKIT_URL_ENDPOINT?.trim() || "";
     const publicKey = env.IMAGEKIT_PUBLIC_KEY?.trim() || "";
