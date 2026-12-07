@@ -4294,7 +4294,7 @@ export default function FastAbsensiProApp() {
     };
 
     let mfrIntroLastSession = "";
-    let mfrIntroTimer: ReturnType<typeof setTimeout> | null = null;
+    let mfrIntroTimer: number | null = null;
     let mfrIntroSoundEnabled = true;
 
     function playMfrLoginChime() {
