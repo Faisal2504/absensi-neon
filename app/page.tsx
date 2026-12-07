@@ -4,7 +4,7 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.3.4";
+const APP_VERSION = "V.1.0.3.7";
 const SERVER_SYNC_CODE = "MFR-SYNC-20261206-A";
 // ============================================================
 
@@ -220,8 +220,8 @@ export default function FastAbsensiProApp() {
         version: APP_VERSION,
         date: "2026-12-06",
         notes: [
-          "PIN Admin HANYA 1 yang aktif (default 252325); ganti PIN = PIN lama mati total",
-          "Kolom ID login karyawan otomatis HURUF BESAR (tidak ikut keyboard HP)",
+          "Keamanan akses admin diperkuat (satu kredensial aktif)",
+          "Input login karyawan distandarisasi otomatis",
           "Data karyawan login selalu mengikuti server admin secara dinamis (poll + pull sebelum login)",
           "Server/perangkat tidak terkunci saat pembaruan kode — systemMasterLock selalu terbuka",
           "Login karyawan super toleran: ID dengan/ tanpa MPI, parsial, nama, atau nomor akhir (0004) + PIN",
@@ -1824,24 +1824,57 @@ export default function FastAbsensiProApp() {
       }
     }
 
+    function isSensitiveUpdateNote(note: string) {
+      const s = String(note || "").toLowerCase();
+      return (
+        s.includes("pin admin") ||
+        s.includes("pin ") ||
+        s.includes("252325") ||
+        s.includes("password") ||
+        s.includes("token") ||
+        s.includes("secret") ||
+        s.includes("auth token") ||
+        s.includes("turso") ||
+        s.includes("database_url") ||
+        s.includes("credential")
+      );
+    }
+
     function showAppUpdateBanners() {
       try {
         const seen = localStorage.getItem("FAST_ABSENSI_SEEN_VERSION") || "";
         const latest = SYSTEM_CHANGELOG[0];
-        if (!latest || seen === latest.version) {
-          document.getElementById("system-update-banner")?.classList.add("hidden");
-          document.getElementById("emp-system-update-banner")?.classList.add("hidden");
+        const adminBanner = document.getElementById("system-update-banner");
+        const empBanner = document.getElementById("emp-system-update-banner");
+        const loginBanner = document.getElementById("login-system-update-banner");
+        // Login page: tidak pernah tampilkan detail changelog
+        if (loginBanner) loginBanner.classList.add("hidden");
+
+        if (!latest || seen === latest.version || seen === APP_VERSION) {
+          adminBanner?.classList.add("hidden");
+          empBanner?.classList.add("hidden");
           return;
         }
-        const notesHtml = (latest.notes || []).map((n: string) => `• ${escapeHtml(n)}`).join("<br/>");
-        const body = `<b>${escapeHtml(latest.version)}</b> (${escapeHtml(latest.date)})<br/>${notesHtml}`;
-        ["system-update-banner", "emp-system-update-banner"].forEach((id) => {
-          const el = document.getElementById(id);
-          if (!el) return;
-          el.classList.remove("hidden");
-          const notesEl = el.querySelector("[data-update-notes]") as HTMLElement | null;
-          if (notesEl) notesEl.innerHTML = body;
-        });
+
+        // --- ADMIN: detail non-sensitif + tombol Install/Update ---
+        if (adminBanner) {
+          adminBanner.classList.remove("hidden");
+          const notesEl = adminBanner.querySelector("[data-update-notes]") as HTMLElement | null;
+          if (notesEl) {
+            const safeNotes = (latest.notes || []).filter((n: string) => !isSensitiveUpdateNote(n));
+            const notesHtml = safeNotes.map((n: string) => `• ${escapeHtml(n)}`).join("<br/>");
+            notesEl.innerHTML = `<b>${escapeHtml(latest.version)}</b> (${escapeHtml(latest.date)})<br/>${notesHtml || "Pembaruan sistem tersedia."}`;
+          }
+        }
+
+        // --- KARYAWAN: hanya pemberitahuan generik + Install/Update (tanpa detail sensitif) ---
+        if (empBanner) {
+          empBanner.classList.remove("hidden");
+          const notesEl = empBanner.querySelector("[data-update-notes]") as HTMLElement | null;
+          if (notesEl) {
+            notesEl.innerHTML = `Versi baru aplikasi tersedia. Ketuk <b>Install / Update</b> untuk memasang pembaruan dan menyelaraskan data dengan server.`;
+          }
+        }
       } catch (e) {}
     }
 
@@ -1849,6 +1882,31 @@ export default function FastAbsensiProApp() {
       localStorage.setItem("FAST_ABSENSI_SEEN_VERSION", APP_VERSION);
       document.getElementById("system-update-banner")?.classList.add("hidden");
       document.getElementById("emp-system-update-banner")?.classList.add("hidden");
+      document.getElementById("login-system-update-banner")?.classList.add("hidden");
+    };
+
+    /** Install/Update: bersihkan cache lokal ringan + hard reload agar kode & data server terbaru */
+    w.installAppUpdate = async () => {
+      try {
+        showToast("Memasang pembaruan...", "info");
+        localStorage.setItem("FAST_ABSENSI_SEEN_VERSION", APP_VERSION);
+        localStorage.setItem("FAST_ABSENSI_SYNC_CODE", SERVER_SYNC_CODE);
+        // Tarik state cloud terbaru sebelum reload
+        try { await pullStateFromCloud(); } catch (e) {}
+        try {
+          if ("caches" in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          }
+        } catch (e) {}
+        // Hard reload (bypass cache)
+        const url = new URL(window.location.href);
+        url.searchParams.set("v", APP_VERSION.replace(/[^0-9]/g, ""));
+        url.searchParams.set("_", String(Date.now()));
+        window.location.replace(url.toString());
+      } catch (e) {
+        try { window.location.reload(); } catch (err) {}
+      }
     };
 
 
@@ -4724,10 +4782,13 @@ export default function FastAbsensiProApp() {
             </header>
 
 
-            <div id="emp-system-update-banner" className="hidden rounded-2xl bg-emerald-950/80 border border-emerald-400/40 p-3 text-xs">
-              <p className="font-black text-emerald-300">Pembaruan Aplikasi Tersedia</p>
-              <p data-update-notes className="text-emerald-100/90 mt-1 text-[11px]"></p>
-              <button type="button" onClick={() => (window as any).dismissAppUpdateBanner?.()} className="mt-2 px-3 py-1 rounded-lg bg-emerald-500 text-white text-[10px] font-black">Mengerti</button>
+            <div id="emp-system-update-banner" className="hidden rounded-2xl bg-sky-950/85 border border-sky-400/40 p-3 text-xs">
+              <p className="font-black text-sky-200">Pembaruan Aplikasi Tersedia</p>
+              <p data-update-notes className="text-sky-100/90 mt-1 text-[11px]">Versi baru tersedia. Ketuk Install / Update untuk memasang pembaruan.</p>
+              <div className="flex flex-wrap gap-2 mt-2">
+                <button type="button" onClick={() => (window as any).installAppUpdate?.()} className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-white text-[10px] font-black cursor-pointer">Install / Update</button>
+                <button type="button" onClick={() => (window as any).dismissAppUpdateBanner?.()} className="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-500/40 text-zinc-200 text-[10px] font-bold cursor-pointer">Nanti</button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
@@ -4856,9 +4917,12 @@ export default function FastAbsensiProApp() {
                 </div>
 
               <div id="system-update-banner" className="hidden rounded-2xl bg-emerald-950/80 border border-emerald-400/40 p-3 text-xs">
-                <p className="font-black text-emerald-300">Pembaruan Sistem Tersedia</p>
+                <p className="font-black text-emerald-300">Pembaruan Sistem Tersedia (Admin)</p>
                 <p data-update-notes className="text-emerald-100/90 mt-1 text-[11px]">Fitur baru telah ditambahkan.</p>
-                <button type="button" onClick={() => (window as any).dismissAppUpdateBanner?.()} className="mt-2 px-3 py-1 rounded-lg bg-emerald-500 text-white text-[10px] font-black">Mengerti</button>
+                <div className="flex flex-wrap gap-2 mt-2">
+                  <button type="button" onClick={() => (window as any).installAppUpdate?.()} className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white text-[10px] font-black cursor-pointer">Install / Update</button>
+                  <button type="button" onClick={() => (window as any).dismissAppUpdateBanner?.()} className="px-3 py-1.5 rounded-lg bg-zinc-800 border border-zinc-500/40 text-zinc-200 text-[10px] font-bold cursor-pointer">Nanti</button>
+                </div>
               </div>
               <div id="admin-sync-status-banner" className="hidden rounded-xl bg-rose-950/70 border border-rose-400/40 px-3 py-2 text-[11px] text-rose-200 font-bold" />
 
