@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ensureTable, ensureAppStateSchema, STATE_ROW_ID, getDb } from "@/lib/db";
+import { ensureTable } from "@/lib/db";
 
 export const runtime = "edge";
+
+/** ID baris state utama di tabel app_state */
+const STATE_ROW_ID = "primary";
 
 function corsHeaders() {
   return {
@@ -18,9 +21,9 @@ function json(body: any, status = 200) {
 
 function resolveEnv(): Record<string, any> | undefined {
   try {
-    // @ts-ignore
-    const { getRequestContext } = require("@cloudflare/next-on-pages");
-    const ctx = getRequestContext?.();
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require("@cloudflare/next-on-pages");
+    const ctx = mod?.getRequestContext?.();
     if (ctx?.env) return ctx.env as Record<string, any>;
   } catch (_) {}
   return undefined;
@@ -28,13 +31,28 @@ function resolveEnv(): Record<string, any> | undefined {
 
 async function getReadyDb() {
   const env = resolveEnv();
-  // Prefer ensureTable(env) agar secret Cloudflare ikut terbaca
-  const db = await ensureTable(env as any);
-  await ensureAppStateSchema(db);
-  return db;
+  if (env) {
+    try {
+      return await ensureTable(env as any);
+    } catch (_) {}
+  }
+  return await ensureTable();
+}
+
+async function ensureAppStateTable(db: any) {
+  try {
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS app_state (
+        id TEXT PRIMARY KEY NOT NULL,
+        data TEXT NOT NULL DEFAULT '{}',
+        updated_at INTEGER NOT NULL DEFAULT 0
+      )
+    `);
+  } catch (_) {}
 }
 
 async function readState(db: any) {
+  await ensureAppStateTable(db);
   const res = await db.execute({
     sql: `SELECT data, updated_at FROM app_state WHERE id = ? LIMIT 1`,
     args: [STATE_ROW_ID],
@@ -55,6 +73,7 @@ async function readState(db: any) {
 }
 
 async function writeState(db: any, state: any) {
+  await ensureAppStateTable(db);
   const now = Date.now();
   const payload = JSON.stringify(state ?? {});
   await db.execute({
@@ -113,7 +132,6 @@ export async function POST(req: NextRequest) {
     }
     const db = await getReadyDb();
     const updatedAt = await writeState(db, body.state);
-    // Baca ulang untuk konfirmasi; jika gagal tetap kembalikan state yang ditulis
     let state = body.state;
     try {
       const read = await readState(db);
