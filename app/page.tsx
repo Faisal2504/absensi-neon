@@ -3205,6 +3205,31 @@ export default function FastAbsensiProApp() {
       if (emp) { emp.isLocked = !emp.isLocked; saveState(st, true, true, true); renderAll(); }
     };
 
+    w.handleEmployeeProfileUpload = async (empId: string, ev: any) => {
+      if (!requireAdminPrivilege("Ganti Foto Profil Karyawan")) return;
+      const file = ev?.target?.files?.[0] as File | undefined;
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        showToast("Foto profil harus berupa file gambar.", "warning");
+        ev.target.value = "";
+        return;
+      }
+      try {
+        const imageUrl = await uploadImageKitFile(file, "employee-profiles");
+        const st = getState();
+        const emp = st.employees.find((e: any) => e.id === empId);
+        if (!emp) return;
+        emp.profilePhoto = imageUrl;
+        saveState(st, true, true, true);
+        showToast("Foto profil karyawan berhasil disimpan di ImageKit.", "success");
+        renderAll();
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload foto profil gagal.", "error");
+      } finally {
+        if (ev?.target) ev.target.value = "";
+      }
+    };
+
     w.saveEmployeeInlineEdit = (empId: string) => {
       if (!requireAdminPrivilege("Edit Akun Karyawan")) return;
       const st = getState();
@@ -4339,6 +4364,13 @@ export default function FastAbsensiProApp() {
         if (empList && !empList.contains(document.activeElement)) {
           empList.innerHTML = st.employees.map((e: any) => `
             <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-2.5 space-y-2 text-xs">
+              <div class="flex items-center gap-3">
+                <img src="${escapeHtml(e.profilePhoto || "")}" alt="Foto ${escapeHtml(e.name)}" class="w-14 h-14 rounded-xl object-cover border border-amber-400/40 bg-zinc-900 ${e.profilePhoto ? "" : "hidden"}" />
+                <div class="flex-1 min-w-0 space-y-1">
+                  <p class="text-[10px] font-bold text-amber-200">FOTO PROFIL • KHUSUS DASHBOARD ADMIN</p>
+                  <input id="employee-profile-photo-${e.id}" type="file" accept="image/jpeg,image/png,image/webp" onchange="handleEmployeeProfileUpload('${e.id}', event)" class="block w-full text-[10px] text-zinc-300 file:mr-2 file:rounded-lg file:border-0 file:bg-amber-500/20 file:px-2 file:py-1 file:text-amber-200" />
+                </div>
+              </div>
               <div class="space-y-1">
                 <input id="edit-emp-name-${e.id}" type="text" value="${escapeHtml(e.name)}" class="w-full px-2 py-1.5 rounded bg-zinc-900 border border-amber-400/25 text-xs font-bold text-amber-100" />
                 <div class="flex items-center gap-1.5 flex-wrap">
