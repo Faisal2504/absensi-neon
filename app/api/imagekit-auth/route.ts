@@ -18,13 +18,6 @@ function json(body: unknown, status = 200) {
   });
 }
 
-async function requireAdmin(request: NextRequest, env: ImageKitEnv) {
-  const secret = env.AUTH_SESSION_SECRET?.trim();
-  if (!secret || secret.length < 32) return null;
-  const session = await getSessionFromRequest(request, secret);
-  return session?.role === "admin" ? session : null;
-}
-
 export async function POST(request: NextRequest) {
   try {
     const env = getRequestContext().env as unknown as ImageKitEnv;
@@ -33,8 +26,14 @@ export async function POST(request: NextRequest) {
       return json({ ok: false, error: "Permintaan lintas situs ditolak." }, 403);
     }
 
-    const session = await requireAdmin(request, env);
-    if (!session) return json({ ok: false, error: "Akses khusus Admin diperlukan." }, 401);
+    const secret = env.AUTH_SESSION_SECRET?.trim();
+    if (!secret || secret.length < 32) {
+      return json({ ok: false, error: "Konfigurasi sesi server belum tersedia." }, 503);
+    }
+    const session = await getSessionFromRequest(request, secret);
+    if (session?.role !== "admin") {
+      return json({ ok: false, error: "Akses khusus Admin diperlukan." }, 401);
+    }
 
     const endpoint = env.IMAGEKIT_URL_ENDPOINT?.trim() || "";
     const publicKey = env.IMAGEKIT_PUBLIC_KEY?.trim() || "";
@@ -58,13 +57,7 @@ export async function POST(request: NextRequest) {
     );
     const signature = Array.from(signatureBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
-    return json({
-      token,
-      expire,
-      signature,
-      publicKey,
-      urlEndpoint: endpoint.replace(/\/$/, ""),
-    });
+    return json({ token, expire, signature, publicKey, urlEndpoint: endpoint.replace(/\/$/, "") });
   } catch {
     return json({ ok: false, error: "Gagal membuat otorisasi upload ImageKit." }, 500);
   }

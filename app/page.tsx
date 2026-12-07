@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect } from "react";
+import { uploadImageKitFile, uploadImageKitDataUrl } from "@/lib/imagekit-upload";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
@@ -176,6 +177,22 @@ const CUSTOM_LUXURY_CSS = `
     box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.18) !important;
     outline: none !important;
   }
+
+  .mfr-login-intro { position:fixed; inset:0; z-index:99999; display:flex; align-items:center; justify-content:center; overflow:hidden; background:radial-gradient(ellipse at 50% 55%,rgba(90,45,145,.42),transparent 48%),linear-gradient(145deg,#05040a,#10091b 55%,#050407); color:#fff; animation:mfrIntroFade .55s ease both; }
+  .mfr-login-intro::before,.mfr-login-intro::after { content:""; position:absolute; width:85vmax; height:85vmax; border:1px solid rgba(246,190,65,.26); border-radius:50%; box-shadow:0 0 40px rgba(245,184,55,.18),inset 0 0 50px rgba(147,80,255,.12); animation:mfrOrbit 5s linear infinite; }
+  .mfr-login-intro::after { width:65vmax;height:65vmax;border-color:rgba(164,111,255,.3);animation-duration:7s;animation-direction:reverse; }
+  .mfr-intro-particles { position:absolute; inset:0; opacity:.65; background-image:radial-gradient(#ffe8a1 1px,transparent 1.5px),radial-gradient(#b99aff 1px,transparent 1.5px);background-size:73px 73px,113px 113px;background-position:0 0,31px 47px;animation:mfrParticles 12s linear infinite; }
+  .mfr-intro-panel { position:relative;z-index:2;width:min(92vw,560px);padding:34px 22px;text-align:center;border:1px solid rgba(245,198,83,.48);border-radius:30px;background:linear-gradient(145deg,rgba(28,20,38,.88),rgba(5,6,13,.9));box-shadow:0 0 70px rgba(184,123,255,.2),0 0 36px rgba(245,190,65,.16),inset 0 1px rgba(255,255,255,.14);backdrop-filter:blur(18px);animation:mfrPanelIn .8s cubic-bezier(.2,.8,.2,1) both; }
+  .mfr-intro-mark { width:82px;height:82px;margin:0 auto 14px;border-radius:25px;display:grid;place-items:center;font-size:42px;color:#fff1b8;background:linear-gradient(145deg,#fff0a6,#c58a22 48%,#6d3c10);box-shadow:0 0 34px rgba(255,196,65,.48),inset 0 2px 5px #fff7d2;animation:mfrMarkPulse 1.8s ease-in-out infinite; }
+  .mfr-intro-title { font-weight:900;letter-spacing:.08em;font-size:clamp(22px,5vw,34px);background:linear-gradient(100deg,#fff4c5,#e6ad35,#fff0ad);background-clip:text;-webkit-background-clip:text;color:transparent;text-shadow:0 0 24px rgba(240,184,63,.22); }
+  .mfr-intro-status { display:inline-flex;align-items:center;gap:9px;margin:22px auto 10px;padding:11px 22px;border:1px solid #e8b94c;border-radius:999px;color:#ffe7a1;font-weight:900;letter-spacing:.12em;box-shadow:0 0 24px rgba(240,184,63,.2); }
+  .mfr-intro-status i { width:9px;height:9px;border-radius:50%;background:#ffd86d;box-shadow:0 0 14px #ffd86d; }
+  .mfr-intro-sub { color:#d8cce9;font-size:13px; }
+  .mfr-intro-progress { height:5px;margin:25px auto 0;max-width:310px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden; }
+  .mfr-intro-progress span { display:block;width:100%;height:100%;transform:scaleX(0);transform-origin:left;background:linear-gradient(90deg,#a66bff,#ffe08a,#d69a27);box-shadow:0 0 16px #f4c35d;animation:mfrProgress 3.25s linear forwards; }
+  .mfr-intro-sound { position:absolute;right:16px;bottom:16px;z-index:3;border:1px solid rgba(255,226,155,.4);border-radius:999px;background:rgba(10,8,18,.75);color:#f8e5b0;padding:9px 13px;font-size:12px; }
+  @keyframes mfrIntroFade { from{opacity:0}to{opacity:1} } @keyframes mfrOrbit { to{transform:rotate(360deg)} } @keyframes mfrParticles { to{background-position:0 -220px,31px -180px} } @keyframes mfrPanelIn { from{opacity:0;transform:translateY(24px) scale(.94)}to{opacity:1;transform:translateY(0) scale(1)} } @keyframes mfrMarkPulse { 50%{transform:scale(1.06);box-shadow:0 0 48px rgba(255,196,65,.72)} } @keyframes mfrProgress { to{transform:scaleX(1)} }
+  @media(prefers-reduced-motion:reduce){.mfr-login-intro *,.mfr-login-intro::before,.mfr-login-intro::after{animation-duration:.01ms!important;animation-iteration-count:1!important}}
 `;
 
 export default function FastAbsensiProApp() {
@@ -2425,11 +2442,18 @@ export default function FastAbsensiProApp() {
         if (up.ok && up.url) photoDataUrl = up.url;
       } catch (e) {}
       w.closeCameraModal();
+      let photoUrl = "";
+      try {
+        photoUrl = await uploadImageKitDataUrl(photoDataUrl, `attendance-${_pendingAttendanceContext.empId}-${Date.now()}.jpg`, "attendance");
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload foto absensi gagal. Silakan coba lagi.", "error");
+        return;
+      }
       processAttendanceSubmission({
         empId: _pendingAttendanceContext.empId,
         mode: _pendingAttendanceContext.mode,
         captureMethod: "FOTO GPS",
-        photoDataUrl,
+        photoDataUrl: photoUrl,
         authMarker
       });
     };
@@ -2445,7 +2469,7 @@ export default function FastAbsensiProApp() {
       processAttendanceSubmission({ empId: emp.id, mode: hasCheckedIn ? "KELUAR" : "MASUK", captureMethod: "QR CODE", photoDataUrl: "", authMarker: "" });
     };
 
-    w.submitQuickPermission = () => {
+    w.submitQuickPermission = async () => {
       const sess = getActiveSession();
       if (!sess || sess.role !== "employee") return;
       const noteEl = document.getElementById("emp-quick-note") as HTMLTextAreaElement | HTMLInputElement | null;
@@ -2477,9 +2501,12 @@ export default function FastAbsensiProApp() {
       };
 
       if (file) {
-        const reader = new FileReader();
-        reader.onload = () => finalizeIzinSubmit(String(reader.result || ""));
-        reader.readAsDataURL(file);
+        try {
+          const photoUrl = await uploadImageKitFile(file, "permission");
+          finalizeIzinSubmit(photoUrl);
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : "Upload bukti izin gagal.", "error");
+        }
       } else {
         finalizeIzinSubmit("");
       }
@@ -2500,7 +2527,7 @@ export default function FastAbsensiProApp() {
       reader.readAsDataURL(file);
     };
 
-    w.submitIzinProofPhoto = () => {
+    w.submitIzinProofPhoto = async () => {
       const sess = getActiveSession();
       if (!sess || sess.role !== "employee") return;
       const fileInp = document.getElementById("emp-izin-photo") as HTMLInputElement | null;
@@ -2519,9 +2546,8 @@ export default function FastAbsensiProApp() {
         showToast("Ajukan izin/cuti dulu, baru kirim bukti foto.", "warning");
         return;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        pending.izinPhoto = String(reader.result || "");
+      try {
+        pending.izinPhoto = await uploadImageKitFile(file, "permission");
         pending.izinPhotoName = file.name || "bukti-izin";
         saveState(st, true, false, true);
         if (fileInp) fileInp.value = "";
@@ -2529,8 +2555,9 @@ export default function FastAbsensiProApp() {
         if (prevEl) prevEl.innerHTML = "";
         showToast("✓ Bukti foto/PDF izin berhasil dikirim ke Server Admin.", "success");
         renderAll();
-      };
-      reader.readAsDataURL(file);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload bukti izin gagal.", "error");
+      }
     };
 
     w.speakIzinDecisionVoice = (approved: boolean, empName: string, adminNote: string) => {
@@ -3077,35 +3104,37 @@ export default function FastAbsensiProApp() {
       document.getElementById("apk-logo-upload")?.click();
     };
 
-    w.handleApkLogoUpload = (ev: any) => {
+    w.handleApkLogoUpload = async (ev: any) => {
       if (!requireAdminPrivilege("Ganti Logo APK")) return;
       const file = ev.target?.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
+      try {
+        const imageUrl = await uploadImageKitFile(file, "branding");
         const st = getState();
-        st.settings.customApkLogo = reader.result;
+        st.settings.customApkLogo = imageUrl;
         saveState(st, true, true, true);
         renderAll();
-        showToast("✓ Logo APK Fast Absensi Pro MFR dikunci permanen & tersinkron!", "success");
-      };
-      reader.readAsDataURL(file);
+        showToast("✓ Logo APK Fast Absensi Pro MFR tersimpan di ImageKit & tersinkron!", "success");
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload logo APK gagal.", "error");
+      }
     };
 
-    w.handleCompanyLogoUpload = (ev: any) => {
+    w.handleCompanyLogoUpload = async (ev: any) => {
       if (!requireAdminPrivilege("Ganti Logo Perusahaan")) return;
       const file = ev.target?.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
+      try {
+        const imageUrl = await uploadImageKitFile(file, "branding");
         const st = getState();
-        st.settings.customCompanyLogo = reader.result;
+        st.settings.customCompanyLogo = imageUrl;
         st.settings.customCompanyLogoIsPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
         saveState(st, true, true, true);
         renderAll();
-        showToast("✓ Logo Perusahaan diperbarui & otomatis dipakai pada stamp foto absen.", "success");
-      };
-      reader.readAsDataURL(file);
+        showToast("✓ Logo Perusahaan tersimpan di ImageKit & dipakai pada stamp foto absen.", "success");
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload logo perusahaan gagal.", "error");
+      }
     };
 
     w.resetCompanyLogo = () => {
@@ -3200,22 +3229,23 @@ export default function FastAbsensiProApp() {
       w.deleteAttendanceRecord(rec.id);
     };
 
-    w.adminAttachIzinPhoto = (recId: string, ev: any) => {
+    w.adminAttachIzinPhoto = async (recId: string, ev: any) => {
       if (!requireAdminPrivilege("Lampirkan Foto Izin")) return;
       const file = ev?.target?.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
+      try {
+        const imageUrl = await uploadImageKitFile(file, "permission");
         const st = getState();
         const rec = st.records.find((r: any) => r.id === recId);
         if (!rec) return;
-        rec.izinPhoto = String(reader.result || "");
+        rec.izinPhoto = imageUrl;
         rec.izinPhotoName = file.name || "lampiran";
         saveState(st, true, true, true);
         renderAll();
         showToast("✓ Lampiran foto/PDF izin berhasil ditambahkan.", "success");
-      };
-      reader.readAsDataURL(file);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload lampiran gagal.", "error");
+      }
     };
 
     w.cycleEmployeeDayShift = (empId: string, dayKey: string) => {
@@ -3440,6 +3470,31 @@ export default function FastAbsensiProApp() {
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === empId);
       if (emp) { emp.isLocked = !emp.isLocked; saveState(st, true, true, true); renderAll(); }
+    };
+
+    w.handleEmployeeProfileUpload = async (empId: string, ev: any) => {
+      if (!requireAdminPrivilege("Ganti Foto Profil Karyawan")) return;
+      const file = ev?.target?.files?.[0] as File | undefined;
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        showToast("Foto profil harus berupa file gambar.", "warning");
+        ev.target.value = "";
+        return;
+      }
+      try {
+        const imageUrl = await uploadImageKitFile(file, "employee-profiles");
+        const st = getState();
+        const emp = st.employees.find((e: any) => e.id === empId);
+        if (!emp) return;
+        emp.profilePhoto = imageUrl;
+        saveState(st, true, true, true);
+        showToast("Foto profil karyawan berhasil disimpan di ImageKit.", "success");
+        renderAll();
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : "Upload foto profil gagal.", "error");
+      } finally {
+        if (ev?.target) ev.target.value = "";
+      }
     };
 
     w.saveEmployeeInlineEdit = (empId: string) => {
@@ -4763,6 +4818,179 @@ export default function FastAbsensiProApp() {
       }
     };
 
+    let mfrIntroLastSession = "";
+let mfrIntroTimer: number | null = null;
+let mfrIntroExitTimer: number | null = null;
+let mfrIntroSoundEnabled = true;
+
+function playMfrLoginChime() {
+  try {
+    if (!mfrIntroSoundEnabled) return;
+
+    const AudioCtor =
+      window.AudioContext ||
+      (window as any).webkitAudioContext;
+
+    if (!AudioCtor) return;
+
+    const ctx = new AudioCtor();
+
+    const playSound = () => {
+      const master = ctx.createGain();
+
+      master.gain.setValueAtTime(0.0001, ctx.currentTime);
+      master.gain.exponentialRampToValueAtTime(
+        0.12,
+        ctx.currentTime + 0.08
+      );
+      master.gain.exponentialRampToValueAtTime(
+        0.0001,
+        ctx.currentTime + 1.65
+      );
+
+      master.connect(ctx.destination);
+
+      [523.25, 659.25, 783.99, 1046.5].forEach((hz, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+
+        osc.type = "sine";
+        osc.frequency.value = hz;
+
+        gain.gain.setValueAtTime(
+          0.0001,
+          ctx.currentTime + i * 0.11
+        );
+
+        gain.gain.exponentialRampToValueAtTime(
+          0.32 / (i + 1),
+          ctx.currentTime + i * 0.11 + 0.04
+        );
+
+        gain.gain.exponentialRampToValueAtTime(
+          0.0001,
+          ctx.currentTime + i * 0.11 + 0.62
+        );
+
+        osc.connect(gain);
+        gain.connect(master);
+
+        osc.start(ctx.currentTime + i * 0.11);
+        osc.stop(ctx.currentTime + i * 0.11 + 0.68);
+      });
+
+      window.setTimeout(() => {
+        ctx.close().catch(() => {});
+      }, 2200);
+    };
+
+    if (ctx.state === "suspended") {
+      ctx.resume().then(playSound).catch(() => {});
+    } else {
+      playSound();
+    }
+  } catch (error) {
+    console.warn("MFR Login Sound:", error);
+  }
+}
+
+function showMfrLoginIntro(role: string, displayName: string) {
+  document.getElementById("mfr-login-intro")?.remove();
+
+  if (mfrIntroTimer !== null) {
+    window.clearTimeout(mfrIntroTimer);
+    mfrIntroTimer = null;
+  }
+  if (mfrIntroExitTimer !== null) {
+    window.clearTimeout(mfrIntroExitTimer);
+    mfrIntroExitTimer = null;
+  }
+
+  const roleLabel =
+    role === "admin" ? "ADMINISTRATOR" : "KARYAWAN";
+
+  const overlay = document.createElement("div");
+  overlay.id = "mfr-login-intro";
+  overlay.className = "mfr-login-intro";
+
+  overlay.innerHTML = `
+    <div class="mfr-intro-particles"></div>
+    <div class="mfr-intro-panel">
+      <div class="mfr-intro-mark">MFR</div>
+
+      <div style="
+        font-size:12px;
+        letter-spacing:.35em;
+        color:#d9c7ff;
+        margin-top:12px
+      ">
+        FAST ABSENSI PRO
+      </div>
+
+      <div style="
+        font-size:20px;
+        font-weight:800;
+        margin:12px 0;
+        color:#fff
+      ">
+        ${roleLabel}
+      </div>
+
+      <div class="mfr-intro-sub" id="mfr-intro-name"></div>
+
+      <div class="mfr-intro-sub" style="margin-top:7px">
+        Menyiapkan dashboard aman Anda...
+      </div>
+
+      <div class="mfr-intro-progress">
+        <span></span>
+      </div>
+
+      <button
+        type="button"
+        class="mfr-intro-sound"
+        aria-label="Aktifkan atau matikan suara"
+      >
+        🔊 Suara Aktif
+      </button>
+    </div>
+  `;
+
+  overlay.querySelector("#mfr-intro-name")!.textContent =
+    `Selamat datang, ${displayName || roleLabel}`;
+
+  document.body.appendChild(overlay);
+
+  const soundButton =
+    overlay.querySelector<HTMLButtonElement>(".mfr-intro-sound");
+
+  soundButton?.addEventListener("click", () => {
+    mfrIntroSoundEnabled = !mfrIntroSoundEnabled;
+
+    soundButton.textContent = mfrIntroSoundEnabled
+      ? "🔊 Suara Aktif"
+      : "🔇 Suara Mati";
+
+    if (mfrIntroSoundEnabled) {
+      playMfrLoginChime();
+    }
+  });
+
+  playMfrLoginChime();
+
+  mfrIntroTimer = window.setTimeout(() => {
+    overlay.style.transition = "opacity .45s ease";
+    overlay.style.opacity = "0";
+
+    mfrIntroExitTimer = window.setTimeout(() => {
+      overlay.remove();
+      mfrIntroTimer = null;
+      mfrIntroExitTimer = null;
+    }, 480);
+  }, 2800);
+}
+
+
     let _renderAllRaf = 0;
     function renderAll() {
       // coalescing rAF: scroll / buka-tutup menu tetap mulus, state terakhir tetap ter-render
@@ -4816,6 +5044,15 @@ export default function FastAbsensiProApp() {
       updateDeviceAndFullscreenBadges();
 
       const sess = getActiveSession();
+      if (!sess) {
+        mfrIntroLastSession = "";
+      } else {
+        const sessionStamp = String(sess.role || "") + ":" + String((sess as any).id || (sess as any).employeeId || (sess as any).name || "");
+        if (sessionStamp !== mfrIntroLastSession) {
+          mfrIntroLastSession = sessionStamp;
+          showMfrLoginIntro(String(sess.role || "employee"), String((sess as any).name || (sess as any).employeeName || "Pengguna"));
+        }
+      }
       const loginGate = document.getElementById("login-gate");
       const empDash = document.getElementById("employee-dashboard");
       const adminDash = document.getElementById("admin-dashboard");
@@ -4859,6 +5096,13 @@ export default function FastAbsensiProApp() {
         if (empList && !empList.contains(document.activeElement)) {
           empList.innerHTML = st.employees.map((e: any) => `
             <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-2.5 space-y-2 text-xs">
+              <div class="flex items-center gap-3">
+                <img src="${escapeHtml(e.profilePhoto || "")}" alt="Foto ${escapeHtml(e.name)}" class="w-14 h-14 rounded-xl object-cover border border-amber-400/40 bg-zinc-900 ${e.profilePhoto ? "" : "hidden"}" />
+                <div class="flex-1 min-w-0 space-y-1">
+                  <p class="text-[10px] font-bold text-amber-200">FOTO PROFIL • KHUSUS DASHBOARD ADMIN</p>
+                  <input id="employee-profile-photo-${e.id}" type="file" accept="image/jpeg,image/png,image/webp" onchange="handleEmployeeProfileUpload('${e.id}', event)" class="block w-full text-[10px] text-zinc-300 file:mr-2 file:rounded-lg file:border-0 file:bg-amber-500/20 file:px-2 file:py-1 file:text-amber-200" />
+                </div>
+              </div>
               <div class="space-y-1">
                 <input id="edit-emp-name-${e.id}" type="text" value="${escapeHtml(e.name)}" class="w-full px-2 py-1.5 rounded bg-zinc-900 border border-amber-400/25 text-xs font-bold text-amber-100" />
                 <div class="flex items-center gap-1.5 flex-wrap">
