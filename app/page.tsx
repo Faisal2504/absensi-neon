@@ -1023,7 +1023,7 @@ export default function FastAbsensiProApp() {
       _isSyncingNow = true;
       let lastErr: any = null;
       try {
-        for (let attempt = 1; attempt <= 3; attempt++) {
+        for (let attempt = 1; attempt <= 5; attempt++) {
           try {
             const res = await fetch(syncUrl, {
               method: "POST",
@@ -1052,7 +1052,7 @@ export default function FastAbsensiProApp() {
             return true;
           } catch (e) {
             lastErr = e;
-            await new Promise((r) => setTimeout(r, 300 * attempt));
+            await new Promise((r) => setTimeout(r, 400 * attempt));
           }
         }
         console.error("Turso sync POST failed:", lastErr);
@@ -1071,7 +1071,7 @@ export default function FastAbsensiProApp() {
       try {
         let data: any = null;
         let lastErr: any = null;
-        for (let attempt = 1; attempt <= 3; attempt++) {
+        for (let attempt = 1; attempt <= 5; attempt++) {
           try {
             const res = await fetch(`${syncUrl}?t=${Date.now()}&v=1`, {
               cache: "no-store",
@@ -1086,7 +1086,7 @@ export default function FastAbsensiProApp() {
           } catch (e) {
             lastErr = e;
             data = null;
-            await new Promise((r) => setTimeout(r, 300 * attempt));
+            await new Promise((r) => setTimeout(r, 400 * attempt));
           }
         }
         if (lastErr || !data) {
@@ -2992,9 +2992,49 @@ export default function FastAbsensiProApp() {
         loginAt: Date.now()
       });
       showToast(`Selamat datang, ${emp.name} — Server Karyawan aktif.`, "success");
+      // Tampilkan animasi video selamat datang dengan audio
+      try { (window as any).playLoginSuccessVideo?.(); } catch (e) {}
       renderAll();
       updateEmployeeAbsenButtons();
       w.refreshGpsPosition(false);
+    };
+
+    // ========== ANIMASI VIDEO SELAMAT DATANG SETELAH LOGIN KARYAWAN ==========
+    w.playLoginSuccessVideo = function() {
+      const modal = document.getElementById("login-success-video-modal");
+      const video = document.getElementById("login-success-video") as HTMLVideoElement | null;
+      if (!modal || !video) return;
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      video.currentTime = 0;
+      video.muted = false;
+      video.volume = 1;
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {
+          // Jika autoplay dengan suara diblokir, coba muted dulu lalu unmute
+          video.muted = true;
+          video.play().then(() => {
+            setTimeout(() => { video.muted = false; }, 100);
+          }).catch(() => {});
+        });
+      }
+      video.onended = () => {
+        w.closeLoginSuccessVideo();
+      };
+    };
+
+    w.closeLoginSuccessVideo = function() {
+      const modal = document.getElementById("login-success-video-modal");
+      const video = document.getElementById("login-success-video") as HTMLVideoElement | null;
+      if (video) {
+        video.pause();
+        video.currentTime = 0;
+      }
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+      }
     };
 
     w.handleAdminLogin = async (ev: any) => {
@@ -5008,10 +5048,10 @@ export default function FastAbsensiProApp() {
     tick();
     const timer = setInterval(tick, 1000);
 
-    // REALTIME POLLING SUPER CEPAT SETIAP 2 DETIK + STORAGE EVENT + FOCUS + VISIBILITY
+    // REALTIME POLLING STABIL SETIAP 1.2 DETIK + STORAGE EVENT + FOCUS + VISIBILITY
     const syncPoller = setInterval(() => {
       pullStateFromCloud();
-    }, 600);
+    }, 1200);
 
     const onFocusSync = () => pullStateFromCloud();
     const onVisibilitySync = () => { if (!document.hidden) pullStateFromCloud(); };
@@ -5970,6 +6010,26 @@ export default function FastAbsensiProApp() {
               <button type="button" onClick={() => (window as any).submitManualQrPayload?.()} className="w-full py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Login dari Teks QR</button>
             </div>
           </div>
+        </div>
+
+        {/* MODAL ANIMASI SELAMAT DATANG SETELAH LOGIN KARYAWAN BERHASIL */}
+        <div id="login-success-video-modal" className="fixed inset-0 z-[200] bg-black/95 hidden items-center justify-center">
+          <video
+            id="login-success-video"
+            className="w-full h-full object-contain max-h-screen"
+            playsInline
+            preload="auto"
+          >
+            <source src="/login-success-animation.mp4" type="video/mp4" />
+            Browser Anda tidak mendukung video.
+          </video>
+          <button
+            type="button"
+            onClick={() => (window as any).closeLoginSuccessVideo?.()}
+            className="absolute top-4 right-4 px-3 py-1.5 rounded-xl bg-zinc-900/80 text-zinc-200 text-xs font-bold cursor-pointer z-10"
+          >
+            Lewati ✕
+          </button>
         </div>
 
       </div>
