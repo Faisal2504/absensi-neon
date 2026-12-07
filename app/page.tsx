@@ -573,10 +573,10 @@ export default function FastAbsensiProApp() {
     const DEFAULT_SETTINGS = {
       adminId: "ADMIN-0000",
       adminPin: "252325",
-      adminEmail: "",
+      adminEmail: "muhammadfaisal250497@gmail.com",
       gpsRadiusMeters: 150,
-      cooldownHours: 6,
-      lateToleranceMinutes: 15,
+      cooldownHours: 7,
+      lateToleranceMinutes: 1,
       cloudWorkerUrl: "",
       customApkLogo: "",
       customCompanyLogo: "",
