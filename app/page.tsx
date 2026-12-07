@@ -4,7 +4,7 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.3.7";
+const APP_VERSION = "V.1.0.3.8";
 const SERVER_SYNC_CODE = "MFR-SYNC-20261206-A";
 // ============================================================
 
@@ -563,11 +563,12 @@ export default function FastAbsensiProApp() {
     const MONTHS_ID = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
     const SHORT_MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 
+    // Jadwal sesuai dokumen resmi "JADWAL SECURITY DORMITORY" (Des 2026)
     const DEFAULT_EMPLOYEES = [
-      { id: "AP-SCRTY-22112026.0001", pin: "0001", name: "ANGGAR PERMADI", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" } },
-      { id: "DDS-SCRTY-22112026.0002", pin: "0002", name: "DANAR SEPTIAN SUGIYANTO", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "P", Sel: "P", Rab: "P", Kam: "S", Jum: "S", Sab: "OFF", Min: "M" } },
-      { id: "JRA-SCRTY-22112026.0003", pin: "0003", name: "JULDA REKSA ADI", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "S", Sel: "S", Rab: "M", Kam: "M", Jum: "OFF", Sab: "P", Min: "P" } },
-      { id: "LJ-SCRTY-22112026.0004", pin: "0004", name: "LATIF JUNIYANTON", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "M", Sel: "OFF", Rab: "P", Kam: "P", Jum: "S", Sab: "S", Min: "M" } }
+      { id: "AP-SCRTY-22112026.0001", pin: "0001", name: "ANGGAR PERMADI", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "M", Sel: "M", Rab: "S", Kam: "OFF", Jum: "M", Sab: "S", Min: "OFF" } },
+      { id: "DDS-SCRTY-22112026.0002", pin: "0002", name: "DANAR SEPTIAN SUGIYANTO", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "S", Sel: "S", Rab: "OFF", Kam: "S", Jum: "S", Sab: "OFF", Min: "S" } },
+      { id: "JRA-SCRTY-22112026.0003", pin: "0003", name: "JULDA REKSA ADI", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "P", Sel: "OFF", Rab: "P", Kam: "P/M", Jum: "OFF", Sab: "P", Min: "P" } },
+      { id: "LJ-SCRTY-22112026.0004", pin: "0004", name: "LATIF JUNIYANTON", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "OFF", Sel: "P", Rab: "M", Kam: "OFF", Jum: "P", Sab: "M", Min: "M" } }
     ];
 
     const DEFAULT_SETTINGS = {
@@ -727,6 +728,31 @@ export default function FastAbsensiProApp() {
       };
     }
 
+    function pickLongerStr(a: any, b: any) {
+      const sa = typeof a === "string" ? a : "";
+      const sb = typeof b === "string" ? b : "";
+      // foto kosong setelah hapus admin harus menang jika eksplisit ""
+      if (b === "" && sa.startsWith("data:")) return "";
+      if (a === "" && sb.startsWith("data:")) return sb;
+      return sb.length >= sa.length ? (b ?? a) : (a ?? b);
+    }
+
+    function mergeRecordPreferPhotos(prev: any, next: any) {
+      if (!prev) return next;
+      if (!next) return prev;
+      const out = { ...prev, ...next };
+      // Pertahankan foto lama jika data baru tidak membawa foto (upgrade coding / sync parsial)
+      out.photoIn = pickLongerStr(prev.photoIn, next.photoIn);
+      out.photoOut = pickLongerStr(prev.photoOut, next.photoOut);
+      out.izinPhoto = pickLongerStr(prev.izinPhoto, next.izinPhoto);
+      out.authMarkerIn = pickLongerStr(prev.authMarkerIn, next.authMarkerIn);
+      out.authMarkerOut = pickLongerStr(prev.authMarkerOut, next.authMarkerOut);
+      // Jika admin menghapus foto (flag), hormati
+      if (next._photoInDeleted) { out.photoIn = ""; out._photoInDeleted = true; }
+      if (next._photoOutDeleted) { out.photoOut = ""; out._photoOutDeleted = true; }
+      return out;
+    }
+
     function mergeArrayById(localArr: any[], remoteArr: any[], deletedIds: string[] = []) {
       const deleted = new Set(deletedIds.map(String));
       const map = new Map<string, any>();
@@ -736,7 +762,7 @@ export default function FastAbsensiProApp() {
       (Array.isArray(remoteArr) ? remoteArr : []).forEach((item) => {
         if (item && item.id && !deleted.has(String(item.id))) {
           const prev = map.get(String(item.id));
-          map.set(String(item.id), prev ? { ...prev, ...item } : item);
+          map.set(String(item.id), prev ? mergeRecordPreferPhotos(prev, item) : item);
         }
       });
       return Array.from(map.values());
@@ -1814,13 +1840,26 @@ export default function FastAbsensiProApp() {
         }
       }
       if (info) {
-        if (state.hasIn && !state.hasOut) {
-          info.textContent = "Sudah absen masuk. Silakan absen keluar setelah shift selesai.";
-        } else if (state.hasOut) {
-          info.textContent = "Siklus hari ini selesai. Tombol aktif lagi setelah admin hapus data atau ganti hari.";
+        const cdH = Number(getState().settings?.cooldownHours) || 0;
+        if (state.hasOut) {
+          info.textContent = `✓ Siklus hari ini selesai (MASUK+KELUAR). Tombol OFF. Aktif lagi besok atau jika admin hapus data.`;
+          info.className = "text-[11px] text-emerald-300 font-semibold";
+        } else if (state.hasIn && !state.hasOut) {
+          info.textContent = state.cooldownActive
+            ? `✓ Sudah absen MASUK. Tombol MASUK OFF. Cooldown ${state.cooldownLeftMin} mnt tersisa (aturan admin ${cdH} jam). Siap absen KELUAR.`
+            : `✓ Sudah absen MASUK. Tombol MASUK OFF. Silakan absen KELUAR setelah shift.`;
+          info.className = "text-[11px] text-amber-200 font-semibold";
+        } else if (state.cooldownActive) {
+          info.textContent = `⏳ Cooldown aktif ${state.cooldownLeftMin} menit (aturan admin ${cdH} jam). Tombol sementara OFF.`;
+          info.className = "text-[11px] text-rose-300 font-semibold";
         } else {
-          info.textContent = `Siap absen masuk. Cooldown pengaturan: ${Number(getState().settings?.cooldownHours) || 0} jam.`;
+          info.textContent = `Siap absen masuk. Cooldown server admin: ${cdH} jam setelah aksi.`;
+          info.className = "text-[11px] text-zinc-400";
         }
+      }
+      // Hormati cooldown: matikan kedua tombol jika cooldown aktif setelah aksi
+      if (state.cooldownActive && state.hasIn) {
+        // MASUK tetap off; KELUAR tetap mengikuti canKeluar
       }
     }
 
@@ -2431,10 +2470,11 @@ export default function FastAbsensiProApp() {
         }
         saveState(st, true, false, true);
         w.speakAttendanceVoice("MASUK", shiftDef.code, isLate);
+        const cdH = Number(st.settings?.cooldownHours) || 0;
         showToast(
           isLate
-            ? `Terlambat (${lateMinutes} menit) — Tersinkron ke Admin`
-            : `Absen Masuk Berhasil (${timeStr}) — Tersinkron ke Admin`,
+            ? `Terlambat (${lateMinutes} mnt). Foto tersimpan & sync. Tombol MASUK OFF.`
+            : `Absen Masuk OK (${timeStr}). Foto tersimpan. Tombol MASUK OFF` + (cdH > 0 ? ` · cooldown ${cdH} jam` : ""),
           isLate ? "warning" : "success"
         );
       } else if (mode === "KELUAR") {
@@ -2459,7 +2499,7 @@ export default function FastAbsensiProApp() {
         if (authMarker) rec.authMarkerOut = authMarker;
         saveState(st, true, false, true);
         w.speakAttendanceVoice("KELUAR", shiftDef.code, false);
-        showToast(`Absen Keluar Berhasil (${timeStr}) — Tersinkron ke Admin`, "success");
+        showToast(`Absen Keluar OK (${timeStr}). Foto tersimpan. Tombol KELUAR OFF · sync admin`, "success");
       }
       renderAll();
       updateEmployeeAbsenButtons();
@@ -3019,12 +3059,17 @@ export default function FastAbsensiProApp() {
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === empId);
       if (!emp) return;
+      if (!emp.schedule) emp.schedule = {};
       const order = ["P", "S", "M", "P/M", "OFF"];
       const curr = emp.schedule[dayKey] || "P";
-      emp.schedule[dayKey] = order[(order.indexOf(curr) + 1) % order.length];
+      const next = order[(order.indexOf(curr) + 1) % order.length];
+      emp.schedule[dayKey] = next;
       saveState(st, true, true, true);
+      showToast(`Jadwal ${emp.name} · ${dayKey}: ${curr} → ${next} (sync ke semua perangkat)`, "success");
       renderAll();
     };
+
+    const SHIFT_CYCLE = ["P", "S", "M", "P/M", "OFF"];
 
     w.applyManualShiftSchedule = () => {
       if (!requireAdminPrivilege("Kunci Jadwal Manual")) return;
@@ -3034,9 +3079,67 @@ export default function FastAbsensiProApp() {
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === empId);
       if (!emp) return;
+      if (!emp.schedule) emp.schedule = { Sen: "P", Sel: "P", Rab: "P", Kam: "P", Jum: "P", Sab: "P", Min: "OFF" };
       emp.schedule[dayKey] = code;
       saveState(st, true, true, true);
-      showToast(`✓ Jadwal ${emp.name} hari ${dayKey} dikunci ke shift ${code}.`, "success");
+      showToast(`✓ Jadwal ${emp.name} · ${dayKey} → ${code} (sync real-time ke semua HP)`, "success");
+      // Notifikasi admin
+      try {
+        st.bugLogs = st.bugLogs || [];
+        st.bugLogs.unshift({
+          id: "LOG-SCH-" + Date.now(),
+          type: "SCHEDULE_CHANGE",
+          message: `Jadwal diubah: ${emp.name} ${dayKey}=${code}`,
+          at: new Date().toISOString()
+        });
+        if (st.bugLogs.length > 50) st.bugLogs = st.bugLogs.slice(0, 50);
+        saveState(st, true, true, true);
+      } catch (e) {}
+      renderAll();
+    };
+
+    /** Klik sel jadwal di tabel admin: putar P→S→M→P/M→OFF */
+    w.cycleEmployeeShiftCell = (empId: string, dayKey: string) => {
+      if (!requireAdminPrivilege("Ubah Jadwal Sel")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      if (!emp.schedule) emp.schedule = {};
+      const cur = String(emp.schedule[dayKey] || "P");
+      const idx = SHIFT_CYCLE.indexOf(cur);
+      const next = SHIFT_CYCLE[(idx + 1) % SHIFT_CYCLE.length];
+      emp.schedule[dayKey] = next;
+      saveState(st, true, true, true);
+      showToast(`${emp.name} · ${dayKey}: ${cur} → ${next}`, "success");
+      renderAll();
+    };
+
+    /** Terapkan jadwal resmi dokumen (Des 2026) ke semua karyawan default */
+    w.applyOfficialDormitorySchedule = () => {
+      if (!requireAdminPrivilege("Terapkan Jadwal Resmi")) return;
+      const st = getState();
+      const map: Record<string, any> = {
+        "AP-SCRTY-22112026.0001": { Sen: "M", Sel: "M", Rab: "S", Kam: "OFF", Jum: "M", Sab: "S", Min: "OFF" },
+        "DDS-SCRTY-22112026.0002": { Sen: "S", Sel: "S", Rab: "OFF", Kam: "S", Jum: "S", Sab: "OFF", Min: "S" },
+        "JRA-SCRTY-22112026.0003": { Sen: "P", Sel: "OFF", Rab: "P", Kam: "P/M", Jum: "OFF", Sab: "P", Min: "P" },
+        "LJ-SCRTY-22112026.0004": { Sen: "OFF", Sel: "P", Rab: "M", Kam: "OFF", Jum: "P", Sab: "M", Min: "M" }
+      };
+      let n = 0;
+      st.employees.forEach((e: any) => {
+        const key = Object.keys(map).find((k) => e.id === k || String(e.name || "").toUpperCase().includes(String(map[k] && "")));
+        // match by id or name
+        const byId = map[e.id];
+        let byName = null as any;
+        const nm = String(e.name || "").toUpperCase();
+        if (nm.includes("ANGGAR")) byName = map["AP-SCRTY-22112026.0001"];
+        else if (nm.includes("DANAR")) byName = map["DDS-SCRTY-22112026.0002"];
+        else if (nm.includes("JULDA")) byName = map["JRA-SCRTY-22112026.0003"];
+        else if (nm.includes("LATIF")) byName = map["LJ-SCRTY-22112026.0004"];
+        const sch = byId || byName;
+        if (sch) { e.schedule = { ...sch }; n++; }
+      });
+      saveState(st, true, true, true);
+      showToast(`✓ Jadwal resmi Dormitory diterapkan ke ${n} karyawan · sync real-time`, "success");
       renderAll();
     };
 
@@ -3432,10 +3535,10 @@ export default function FastAbsensiProApp() {
       const rec = st.records.find((r: any) => r.id === recId);
       if (rec) {
         if (side === "out") {
-          rec.photoOut = "";
+          rec.photoOut = ""; rec._photoOutDeleted = true;
           rec.authMarkerOut = "";
         } else {
-          rec.photoIn = "";
+          rec.photoIn = ""; rec._photoInDeleted = true;
           rec.authMarkerIn = "";
         }
         saveState(st, true, true, true);
@@ -3558,8 +3661,8 @@ export default function FastAbsensiProApp() {
         const side = cb.dataset.side;
         const rec = st.records.find((r: any) => r.id === recId);
         if (rec) {
-          if (side === "in") rec.photoIn = "";
-          if (side === "out") rec.photoOut = "";
+          if (side === "in") rec.photoIn = ""; rec._photoInDeleted = true;
+          if (side === "out") rec.photoOut = ""; rec._photoOutDeleted = true;
           if (side === "izin") rec.izinPhoto = "";
         }
       });
@@ -5096,7 +5199,11 @@ export default function FastAbsensiProApp() {
                         <option value="OFF">OFF — Libur</option>
                       </select>
                     </div>
-                    <button type="button" onClick={() => (window as any).applyManualShiftSchedule?.()} className="w-full py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Kunci Jadwal Shift</button>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <button type="button" onClick={() => (window as any).applyManualShiftSchedule?.()} className="w-full py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Kunci Jadwal Shift</button>
+                      <button type="button" onClick={() => (window as any).applyOfficialDormitorySchedule?.()} className="w-full py-2.5 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-xs font-black cursor-pointer">Terapkan Jadwal Resmi Dokumen</button>
+                    </div>
+                    <p className="text-[10px] text-zinc-400">Klik sel Sen–Min di tabel untuk putar kode <b>P → S → M → P/M → OFF</b>. Perubahan sync real-time ke dashboard karyawan.</p>
                   </div>
                   <div className="overflow-x-auto rounded-2xl border border-amber-400/25">
                     <table className="w-full text-left text-[10px] whitespace-nowrap">
