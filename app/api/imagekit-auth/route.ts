@@ -18,13 +18,6 @@ function json(body: unknown, status = 200) {
   });
 }
 
-async function requireUploadSession(request: NextRequest, env: ImageKitEnv) {
-  const secret = env.AUTH_SESSION_SECRET?.trim();
-  if (!secret || secret.length < 32) return null;
-  const session = await getSessionFromRequest(request, secret);
-  return session?.role === "admin" || session?.role === "employee" ? session : null;
-}
-
 export async function POST(request: NextRequest) {
   try {
     const env = getRequestContext().env as unknown as ImageKitEnv;
@@ -33,19 +26,13 @@ export async function POST(request: NextRequest) {
       return json({ ok: false, error: "Permintaan lintas situs ditolak." }, 403);
     }
 
-    const session = await requireUploadSession(request, env);
-    if (!session) return json({ ok: false, error: "Sesi login diperlukan untuk upload." }, 401);
-
-    // Folder authorization is enforced on the server, not trusted from the browser.
-    const body = await request.json().catch(() => null) as { folder?: unknown } | null;
-    const folder = typeof body?.folder === "string" ? body.folder : "";
-    const employeeFolders = new Set(["attendance", "permission"]);
-    const adminFolders = new Set(["attendance", "permission", "branding", "employee-profiles"]);
-    if (!adminFolders.has(folder)) {
-      return json({ ok: false, error: "Tujuan upload tidak valid." }, 400);
+    const secret = env.AUTH_SESSION_SECRET?.trim();
+    if (!secret || secret.length < 32) {
+      return json({ ok: false, error: "Konfigurasi sesi server belum tersedia." }, 503);
     }
-    if (session.role !== "admin" && !employeeFolders.has(folder)) {
-      return json({ ok: false, error: "Karyawan tidak memiliki izin untuk tujuan upload ini." }, 403);
+    const session = await getSessionFromRequest(request, secret);
+    if (session?.role !== "admin") {
+      return json({ ok: false, error: "Akses khusus Admin diperlukan." }, 401);
     }
 
     const endpoint = env.IMAGEKIT_URL_ENDPOINT?.trim() || "";
@@ -70,13 +57,7 @@ export async function POST(request: NextRequest) {
     );
     const signature = Array.from(signatureBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
-    return json({
-      token,
-      expire,
-      signature,
-      publicKey,
-      urlEndpoint: endpoint.replace(/\/$/, ""),
-    });
+    return json({ token, expire, signature, publicKey, urlEndpoint: endpoint.replace(/\/$/, "") });
   } catch {
     return json({ ok: false, error: "Gagal membuat otorisasi upload ImageKit." }, 500);
   }
