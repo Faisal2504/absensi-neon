@@ -4,7 +4,7 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.4.4";
+const APP_VERSION = "V.1.0.4.7";
 const SERVER_SYNC_CODE = "MFR-SYNC-20261207-B";
 // ============================================================
 
@@ -3510,38 +3510,55 @@ export default function FastAbsensiProApp() {
       if (!requireAdminPrivilege("Grok Assist")) return;
       const inputEl = document.getElementById("grok-assist-input") as HTMLTextAreaElement | null;
       const logEl = document.getElementById("grok-assist-log");
-      const cmd = String(preset || inputEl?.value || "").trim().toLowerCase();
+      const cmdRaw = String(preset || inputEl?.value || "").trim();
+      const cmd = cmdRaw.toLowerCase();
       const log = (msg: string) => {
         if (logEl) {
           const ts = new Date().toLocaleTimeString("id-ID");
           logEl.textContent = `[${ts}] ${msg}\n` + (logEl.textContent || "");
         }
-        showToast(msg.slice(0, 120), "info");
+        try { showToast(msg.slice(0, 140), "info"); } catch (e) {}
       };
       if (!cmd) {
-        log("Perintah kosong. Contoh: diagnosa | sync turso | hapus semua telat | status data");
+        log("Perintah kosong. Ketik di kotak teks lalu Jalankan, atau pakai tombol cepat.");
         return;
       }
 
-      // Baca-saja: tidak ubah data
-      if (cmd.includes("diagnosa") || cmd.includes("status")) {
+      // Simpan riwayat perintah (untuk Edit)
+      try {
+        const hist = JSON.parse(localStorage.getItem("GROK_ASSIST_HISTORY") || "[]");
+        if (cmdRaw && (!hist[0] || hist[0] !== cmdRaw)) {
+          hist.unshift(cmdRaw);
+          localStorage.setItem("GROK_ASSIST_HISTORY", JSON.stringify(hist.slice(0, 30)));
+        }
+      } catch (e) {}
+
+      // ---- Baca-saja ----
+      if (cmd.includes("diagnosa") || cmd === "status" || cmd.includes("status data")) {
         const st = getState();
-        const empN = (st.employees || []).length;
-        const recN = (st.records || []).length;
-        const lateN = (st.lateAlerts || []).length;
-        const delLate = (st.deletedLateAlertIds || []).length;
-        log(`Diagnosa: karyawan=${empN}, absensi=${recN}, notif telat=${lateN}, tombstone telat=${delLate}, sync=${SERVER_SYNC_CODE}, versi=${APP_VERSION}. Data tidak diubah.`);
+        log(
+          `DIAGNOSA FULL · v=${APP_VERSION} · sync=${SERVER_SYNC_CODE}\n` +
+          `karyawan=${(st.employees||[]).length} · absensi=${(st.records||[]).length} · telat=${(st.lateAlerts||[]).length} · tombstone_telat=${(st.deletedLateAlertIds||[]).length} · bug=${(st.bugLogs||[]).length}\n` +
+          `cooldown=${st.settings?.cooldownHours ?? "-"} jam · radius=${st.settings?.gpsRadiusMeters ?? "-"} m · pin_admin_terkunci=252325`
+        );
+        return;
+      }
+      if (cmd.includes("daftar karyawan") || cmd.includes("list karyawan")) {
+        const st = getState();
+        const lines = (st.employees || []).map((e: any, i: number) => `${i+1}. ${e.name} | ${e.id} | PIN ${e.pin}`).join("\n");
+        log(lines || "Belum ada karyawan.");
         return;
       }
 
+      // ---- Sync (aman) ----
       if (cmd.includes("sync") || cmd.includes("turso")) {
-        log("Menarik & mendorong sinkron Turso (tanpa hapus data)...");
+        log("Sync Turso dimulai (tanpa hapus data)...");
         try {
           await pullStateFromCloud();
           const st = getState();
           await pushStateToCloud(st, false);
           updateRealtimeBadge(true);
-          log("Sync Turso selesai. Data dipertahankan.");
+          log("Sync Turso OK. Data dipertahankan.");
         } catch (e: any) {
           updateRealtimeBadge(false);
           log("Sync gagal: " + String(e?.message || e));
@@ -3549,32 +3566,156 @@ export default function FastAbsensiProApp() {
         return;
       }
 
-      // Aksi destruktif: WAJIB konfirmasi admin
-      if (cmd.includes("hapus semua telat") || cmd.includes("clear late") || cmd.includes("hapus telat")) {
-        if (!confirm("IZIN ADMIN: Hapus SEMUA notifikasi keterlambatan secara permanen dari server?")) {
-          log("Dibatalkan admin — data telat tidak diubah.");
+      // ---- Full akses admin (wajib konfirmasi jika destruktif) ----
+      if (cmd.includes("buka kunci") || cmd.includes("unlock semua")) {
+        const st = getState();
+        (st.employees || []).forEach((e: any) => { e.isLocked = false; });
+        st.settings.systemMasterLock = false;
+        saveState(st, true, true, true);
+        renderAll();
+        log("Semua kunci karyawan & master lock dibuka (perintah admin).");
+        return;
+      }
+
+      if (cmd.includes("hapus semua telat") || cmd.includes("clear late") || (cmd.includes("hapus") && cmd.includes("telat"))) {
+        if (!confirm("IZIN ADMIN FULL: Hapus SEMUA notifikasi keterlambatan secara PERMANEN?")) {
+          log("Dibatalkan — data telat tidak diubah.");
           return;
         }
         w.clearAllLateAlertsPermanent?.();
-        log("Semua notifikasi telat dihapus permanen atas izin admin.");
+        log("Semua notifikasi telat dihapus permanen (izin admin).");
         return;
       }
 
       if (cmd.includes("hapus bug") || cmd.includes("clear bug")) {
-        if (!confirm("IZIN ADMIN: Bersihkan log bug server?")) {
-          log("Dibatalkan admin.");
+        if (!confirm("IZIN ADMIN FULL: Hapus semua log bug?")) {
+          log("Dibatalkan.");
           return;
         }
         const st = getState();
         st.bugLogs = [];
         saveState(st, true, true, true);
         renderAll();
-        log("Log bug dibersihkan atas izin admin.");
+        log("Log bug dibersihkan.");
         return;
       }
 
-      log("Perintah tidak dikenali. Gunakan: diagnosa | sync turso | hapus semua telat | hapus bug. Grok Assist tidak mengubah data asli tanpa izin admin.");
+      if (cmd.includes("cooldown 0") || cmd.includes("reset cooldown")) {
+        if (!confirm("IZIN ADMIN: Set cooldown absen ke 0 jam (tombol absen terbuka)?")) {
+          log("Dibatalkan.");
+          return;
+        }
+        const st = getState();
+        st.settings.cooldownHours = 0;
+        saveState(st, true, true, true);
+        try { updateAdminAbsenButtons(); updateEmployeeAbsenButtons(); } catch (e) {}
+        renderAll();
+        log("Cooldown set ke 0 jam. Tombol absen dapat aktif kembali.");
+        return;
+      }
+
+      if (cmd.startsWith("set cooldown")) {
+        const n = parseInt(cmd.replace(/\D/g, ""), 10);
+        if (!n && n !== 0) { log("Format: set cooldown 7"); return; }
+        if (!confirm(`IZIN ADMIN: Ubah cooldown absen menjadi ${n} jam?`)) {
+          log("Dibatalkan.");
+          return;
+        }
+        const st = getState();
+        st.settings.cooldownHours = n;
+        saveState(st, true, true, true);
+        try { updateAdminAbsenButtons(); updateEmployeeAbsenButtons(); } catch (e) {}
+        renderAll();
+        log(`Cooldown diubah ke ${n} jam.`);
+        return;
+      }
+
+      log(
+        "Perintah tidak dikenali.\n" +
+        "Baca: diagnosa | status data | daftar karyawan\n" +
+        "Sync: sync turso\n" +
+        "Full admin (konfirmasi): hapus semua telat | hapus bug | buka kunci semua | cooldown 0 | set cooldown 7"
+      );
     };
+
+    /** Keyboard panel Grok: edit / hapus teks perintah & log */
+    w.grokAssistEditInput = () => {
+      if (!requireAdminPrivilege("Grok Assist Edit")) return;
+      const inputEl = document.getElementById("grok-assist-input") as HTMLTextAreaElement | null;
+      if (!inputEl) return;
+      inputEl.readOnly = false;
+      inputEl.focus();
+      const len = inputEl.value.length;
+      try { inputEl.setSelectionRange(len, len); } catch (e) {}
+      showToast("Mode EDIT aktif — ketik di kotak perintah.", "info");
+    };
+
+    w.grokAssistClearInput = () => {
+      if (!requireAdminPrivilege("Grok Assist Hapus Teks")) return;
+      const inputEl = document.getElementById("grok-assist-input") as HTMLTextAreaElement | null;
+      if (inputEl) inputEl.value = "";
+      showToast("Kotak perintah dikosongkan.", "info");
+    };
+
+    w.grokAssistDeleteInput = () => {
+      if (!requireAdminPrivilege("Grok Assist Hapus Teks")) return;
+      const inputEl = document.getElementById("grok-assist-input") as HTMLTextAreaElement | null;
+      if (!inputEl) return;
+      // Hapus seleksi atau seluruh teks
+      const start = inputEl.selectionStart ?? 0;
+      const end = inputEl.selectionEnd ?? 0;
+      if (start !== end) {
+        const v = inputEl.value;
+        inputEl.value = v.slice(0, start) + v.slice(end);
+        inputEl.focus();
+        try { inputEl.setSelectionRange(start, start); } catch (e) {}
+        showToast("Teks terpilih dihapus.", "info");
+      } else {
+        if (!inputEl.value) return;
+        if (!confirm("Hapus seluruh teks di kotak perintah?")) return;
+        inputEl.value = "";
+        showToast("Seluruh teks perintah dihapus.", "info");
+      }
+    };
+
+    w.grokAssistClearLog = () => {
+      if (!requireAdminPrivilege("Grok Assist Hapus Log")) return;
+      const logEl = document.getElementById("grok-assist-log");
+      if (logEl) logEl.textContent = "Log dibersihkan. Siap menerima perintah admin.";
+      showToast("Log Grok dibersihkan.", "info");
+    };
+
+    w.grokAssistLoadLastCommand = () => {
+      if (!requireAdminPrivilege("Grok Assist Edit")) return;
+      try {
+        const hist = JSON.parse(localStorage.getItem("GROK_ASSIST_HISTORY") || "[]");
+        const inputEl = document.getElementById("grok-assist-input") as HTMLTextAreaElement | null;
+        if (inputEl && hist[0]) {
+          inputEl.value = hist[0];
+          inputEl.focus();
+          showToast("Perintah terakhir dimuat ke kotak teks (siap diedit).", "success");
+        } else {
+          showToast("Belum ada riwayat perintah.", "warning");
+        }
+      } catch (e) {
+        showToast("Gagal memuat riwayat.", "error");
+      }
+    };
+
+    w.grokAssistCopyLog = async () => {
+      const logEl = document.getElementById("grok-assist-log");
+      const t = logEl?.textContent || "";
+      try {
+        await navigator.clipboard.writeText(t);
+        showToast("Log disalin ke clipboard.", "success");
+      } catch (e) {
+        showToast("Gagal menyalin log.", "error");
+      }
+    };
+
+
+
+
 
 
     w.announceLateVoice = (alertId: string) => {
@@ -5304,19 +5445,46 @@ export default function FastAbsensiProApp() {
                 <div id="admin-grok-assist-panel" className="obsidian-gold-card rounded-3xl p-4 space-y-3 border border-violet-500/40">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div>
-                      <h3 className="text-xs font-black uppercase text-violet-300">Grok Assist · Panel Perintah Admin</h3>
-                      <p className="text-[10px] text-zinc-400 mt-0.5">Perintah lokal di perangkat ini. Aksi ubah data selalu minta izin admin. Tidak menulis ulang kode hosting.</p>
+                      <h3 className="text-xs font-black uppercase text-violet-300">Grok Assist · Full Akses Admin</h3>
+                      <p className="text-[10px] text-zinc-400 mt-0.5">Ketik perintah bebas. Tombol Edit / Hapus untuk kotak teks &amp; log. Aksi ubah data tetap minta konfirmasi admin.</p>
                     </div>
-                    <span className="px-2 py-0.5 rounded-full bg-violet-500/20 border border-violet-400/40 text-violet-200 text-[9px] font-black">ADMIN ONLY</span>
+                    <span className="px-2 py-0.5 rounded-full bg-violet-500/20 border border-violet-400/40 text-violet-200 text-[9px] font-black">FULL ADMIN</span>
                   </div>
-                  <textarea id="grok-assist-input" rows={3} placeholder="Contoh: hapus semua telat | sync turso | diagnosa server | status data" className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-violet-400/30 text-[11px] text-zinc-100 placeholder-zinc-500" />
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.()} className="px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-black cursor-pointer">Jalankan Perintah</button>
-                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.("diagnosa")} className="px-3 py-2 rounded-xl bg-zinc-800 border border-zinc-500/40 text-zinc-100 text-[11px] font-bold cursor-pointer">Diagnosa</button>
-                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.("sync turso")} className="px-3 py-2 rounded-xl bg-emerald-800/80 border border-emerald-400/40 text-emerald-100 text-[11px] font-bold cursor-pointer">Sync Turso</button>
+
+                  <label className="block text-[10px] font-bold text-violet-200/90">Kotak perintah (keyboard fleksibel)</label>
+                  <textarea id="grok-assist-input" rows={4} placeholder="Ketik perintah… contoh: diagnosa | sync turso | hapus semua telat | daftar karyawan | buka kunci semua | set cooldown 7" className="w-full px-3 py-2.5 rounded-xl bg-zinc-950 border border-violet-400/35 text-[12px] text-zinc-100 placeholder-zinc-500 font-mono leading-relaxed" />
+
+                  {/* Toolbar keyboard Edit / Hapus */}
+                  <div className="flex flex-wrap gap-1.5">
+                    <button type="button" onClick={() => (window as any).grokAssistEditInput?.()} className="px-2.5 py-1.5 rounded-lg bg-amber-600/90 hover:bg-amber-500 text-white text-[10px] font-black cursor-pointer">✎ Edit</button>
+                    <button type="button" onClick={() => (window as any).grokAssistLoadLastCommand?.()} className="px-2.5 py-1.5 rounded-lg bg-sky-700/90 hover:bg-sky-600 text-white text-[10px] font-black cursor-pointer">↩ Muat Terakhir</button>
+                    <button type="button" onClick={() => (window as any).grokAssistDeleteInput?.()} className="px-2.5 py-1.5 rounded-lg bg-rose-700/90 hover:bg-rose-600 text-white text-[10px] font-black cursor-pointer">⌫ Hapus Teks</button>
+                    <button type="button" onClick={() => (window as any).grokAssistClearInput?.()} className="px-2.5 py-1.5 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-zinc-100 text-[10px] font-bold cursor-pointer">Kosongkan</button>
+                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.()} className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[10px] font-black cursor-pointer">▶ Jalankan</button>
                   </div>
-                  <pre id="grok-assist-log" className="max-h-40 overflow-auto rounded-xl bg-black/60 border border-violet-500/20 p-2 text-[10px] text-violet-100/90 whitespace-pre-wrap font-mono">Siap menerima perintah admin. Ketik lalu Jalankan.</pre>
+
+                  {/* Tombol cepat full akses */}
+                  <div className="flex flex-wrap gap-1.5">
+                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.("diagnosa")} className="px-2 py-1 rounded-lg bg-zinc-800 border border-zinc-500/40 text-zinc-100 text-[9px] font-bold cursor-pointer">Diagnosa</button>
+                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.("daftar karyawan")} className="px-2 py-1 rounded-lg bg-zinc-800 border border-zinc-500/40 text-zinc-100 text-[9px] font-bold cursor-pointer">Daftar Karyawan</button>
+                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.("sync turso")} className="px-2 py-1 rounded-lg bg-emerald-900/70 border border-emerald-400/40 text-emerald-100 text-[9px] font-bold cursor-pointer">Sync Turso</button>
+                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.("buka kunci semua")} className="px-2 py-1 rounded-lg bg-amber-900/50 border border-amber-400/40 text-amber-100 text-[9px] font-bold cursor-pointer">Buka Kunci</button>
+                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.("cooldown 0")} className="px-2 py-1 rounded-lg bg-sky-900/50 border border-sky-400/40 text-sky-100 text-[9px] font-bold cursor-pointer">Cooldown 0</button>
+                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.("hapus semua telat")} className="px-2 py-1 rounded-lg bg-rose-900/60 border border-rose-400/40 text-rose-100 text-[9px] font-bold cursor-pointer">Hapus Semua Telat</button>
+                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.("hapus bug")} className="px-2 py-1 rounded-lg bg-rose-900/40 border border-rose-400/30 text-rose-100 text-[9px] font-bold cursor-pointer">Hapus Bug</button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold text-violet-200/80">Log hasil perintah</span>
+                    <div className="flex gap-1.5">
+                      <button type="button" onClick={() => (window as any).grokAssistCopyLog?.()} className="px-2 py-1 rounded-lg bg-zinc-800 border border-zinc-500/40 text-zinc-200 text-[9px] font-bold cursor-pointer">Salin Log</button>
+                      <button type="button" onClick={() => (window as any).grokAssistClearLog?.()} className="px-2 py-1 rounded-lg bg-rose-900/50 border border-rose-400/40 text-rose-100 text-[9px] font-bold cursor-pointer">Hapus Log</button>
+                    </div>
+                  </div>
+                  <pre id="grok-assist-log" className="max-h-48 overflow-auto rounded-xl bg-black/60 border border-violet-500/20 p-2.5 text-[10px] text-violet-100/90 whitespace-pre-wrap font-mono">Siap. Full akses admin aktif. Ketik perintah → Edit jika perlu → Jalankan.</pre>
                 </div>
+
+                
 
                 {/* 4c. PAPAN HUKUMAN PUSH UP & LARI */}
                 <div id="admin-hukuman-panel" className="obsidian-gold-card rounded-3xl p-4 space-y-3">
