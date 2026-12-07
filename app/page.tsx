@@ -4,8 +4,8 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.3.9";
-const SERVER_SYNC_CODE = "MFR-SYNC-20261206-A";
+const APP_VERSION = "V.1.0.4.0";
+const SERVER_SYNC_CODE = "MFR-SYNC-20261207-B";
 // ============================================================
 
 const CUSTOM_LUXURY_CSS = `
@@ -727,7 +727,9 @@ export default function FastAbsensiProApp() {
         lateAlerts: [],
         departureBoards: [],
         departureBoardsUpdatedAt: 0,
-        bugLogs: []
+        bugLogs: [],
+        deletedRecordIds: [],
+        deletedLateAlertIds: []
       };
     }
 
@@ -808,7 +810,8 @@ export default function FastAbsensiProApp() {
         departureBoards: Array.isArray(raw.departureBoards) ? raw.departureBoards : [],
         departureBoardsUpdatedAt: Number(raw.departureBoardsUpdatedAt) || 0,
         bugLogs: Array.isArray(raw.bugLogs) ? raw.bugLogs : [],
-        deletedRecordIds: Array.isArray(raw.deletedRecordIds) ? raw.deletedRecordIds : []
+        deletedRecordIds: Array.isArray(raw.deletedRecordIds) ? raw.deletedRecordIds : [],
+        deletedLateAlertIds: Array.isArray(raw.deletedLateAlertIds) ? raw.deletedLateAlertIds : []
       };
     }
 
@@ -1086,13 +1089,24 @@ export default function FastAbsensiProApp() {
               ...((st as any).deletedRecordIds || []),
               ...((remote as any).deletedRecordIds || [])
             ]),
-            lateAlerts: mergeArrayById(st.lateAlerts, remote.lateAlerts, (st as any).deletedRecordIds || []),
+            lateAlerts: mergeArrayById(
+              st.lateAlerts,
+              remote.lateAlerts,
+              [
+                ...((st as any).deletedLateAlertIds || []),
+                ...((remote as any).deletedLateAlertIds || [])
+              ]
+            ),
             departureBoards: authoritativeBoards,
             departureBoardsUpdatedAt: authoritativeBoardsTs,
             bugLogs: mergeArrayById(st.bugLogs, remote.bugLogs),
             deletedRecordIds: Array.from(new Set([
               ...((st as any).deletedRecordIds || []),
               ...((remote as any).deletedRecordIds || [])
+            ])),
+            deletedLateAlertIds: Array.from(new Set([
+              ...((st as any).deletedLateAlertIds || []),
+              ...((remote as any).deletedLateAlertIds || [])
             ]))
           });
 
@@ -1168,7 +1182,7 @@ export default function FastAbsensiProApp() {
       if (immediatePush) {
         pushStateToCloud(clean, forceReplace);
       } else {
-        _cloudPushTimer = setTimeout(() => { pushStateToCloud(clean, forceReplace); }, 50);
+        _cloudPushTimer = setTimeout(() => { pushStateToCloud(clean, forceReplace); }, 120);
       }
     }
     // Hook opsional untuk modul hukuman/patroli agar bisa nudge cloud push
@@ -1876,8 +1890,8 @@ export default function FastAbsensiProApp() {
     function startAbsenButtonWatcher() {
       try { if (_absenBtnTimer) clearInterval(_absenBtnTimer); } catch (e) {}
       _absenBtnTimer = setInterval(() => {
-        try { updateEmployeeAbsenButtons(); } catch (e) {}
-      }, 15000);
+        try { updateEmployeeAbsenButtons(); updateAdminAbsenButtons(); } catch (e) {}
+      }, 10000);
     }
 
     function setAbsenBtnOff(btn: HTMLButtonElement | null, label: string) {
@@ -1903,44 +1917,67 @@ export default function FastAbsensiProApp() {
 
     function updateEmployeeAbsenButtons() {
       const sess = getActiveSession();
-      if (!sess || sess.role !== "employee") return;
+      if (!sess || sess.role !== "employee") {
+        updateAdminAbsenButtons();
+        return;
+      }
       const state = getEmployeeTodayAttendanceState(sess.empId);
       const btnIn = document.getElementById("btn-emp-absen-masuk") as HTMLButtonElement | null;
       const btnOut = document.getElementById("btn-emp-absen-keluar") as HTMLButtonElement | null;
       const info = document.getElementById("emp-absen-cooldown-info");
+      const cdH = Number(getState().settings?.cooldownHours) || 0;
 
-      // MASUK: OFF jika sudah absen masuk (sampai admin hapus / ganti hari)
+      // Cooldown 0 = tidak mengunci pasangan tombol; record dihapus admin = hasIn/hasOut false = buka lagi
       if (btnIn) {
         if (!state.canMasuk) setAbsenBtnOff(btnIn, "SUDAH ABSEN MASUK");
+        else if (state.cooldownActive) setAbsenBtnOff(btnIn, "COOLDOWN");
         else setAbsenBtnOn(btnIn, "ABSEN MASUK", "in");
       }
-      // KELUAR: OFF jika belum masuk ATAU sudah keluar
       if (btnOut) {
         if (state.hasOut) setAbsenBtnOff(btnOut, "SUDAH ABSEN KELUAR");
         else if (!state.hasIn) setAbsenBtnOff(btnOut, "ABSEN KELUAR");
+        else if (state.cooldownActive) setAbsenBtnOff(btnOut, "COOLDOWN " + state.cooldownLeftMin + "m");
         else setAbsenBtnOn(btnOut, "ABSEN KELUAR", "out");
       }
       if (info) {
-        const cdH = Number(getState().settings?.cooldownHours) || 0;
         if (state.hasOut) {
           info.textContent = `✓ Siklus hari ini selesai (MASUK+KELUAR). Tombol OFF. Aktif lagi besok atau jika admin hapus data.`;
           info.className = "text-[11px] text-emerald-300 font-semibold";
-        } else if (state.hasIn && !state.hasOut) {
-          info.textContent = state.cooldownActive
-            ? `✓ Sudah absen MASUK. Tombol MASUK OFF. Cooldown ${state.cooldownLeftMin} mnt tersisa (aturan admin ${cdH} jam). Siap absen KELUAR.`
-            : `✓ Sudah absen MASUK. Tombol MASUK OFF. Silakan absen KELUAR setelah shift.`;
-          info.className = "text-[11px] text-amber-200 font-semibold";
         } else if (state.cooldownActive) {
-          info.textContent = `⏳ Cooldown aktif ${state.cooldownLeftMin} menit (aturan admin ${cdH} jam). Tombol sementara OFF.`;
+          info.textContent = `⏳ Cooldown aktif ${state.cooldownLeftMin} menit (aturan admin ${cdH} jam). Kedua tombol terkunci abu-abu.`;
           info.className = "text-[11px] text-rose-300 font-semibold";
+        } else if (state.hasIn && !state.hasOut) {
+          info.textContent = `✓ Sudah absen MASUK. Tombol MASUK OFF. Silakan absen KELUAR.`;
+          info.className = "text-[11px] text-amber-200 font-semibold";
         } else {
-          info.textContent = `Siap absen masuk. Cooldown server admin: ${cdH} jam setelah aksi.`;
+          info.textContent = `Siap absen masuk. Cooldown server admin: ${cdH} jam setelah aksi (0 = tanpa kunci).`;
           info.className = "text-[11px] text-zinc-400";
         }
       }
-      // Hormati cooldown: matikan kedua tombol jika cooldown aktif setelah aksi
-      if (state.cooldownActive && state.hasIn) {
-        // MASUK tetap off; KELUAR tetap mengikuti canKeluar
+    }
+
+    function updateAdminAbsenButtons() {
+      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement | null;
+      const empId = sel?.value || "";
+      const btnIn = document.getElementById("btn-admin-absen-masuk") as HTMLButtonElement | null;
+      const btnOut = document.getElementById("btn-admin-absen-keluar") as HTMLButtonElement | null;
+      if (!btnIn && !btnOut) return;
+      if (!empId) {
+        if (btnIn) setAbsenBtnOn(btnIn, "ABSEN MASUK", "in");
+        if (btnOut) setAbsenBtnOn(btnOut, "ABSEN KELUAR", "out");
+        return;
+      }
+      const state = getEmployeeTodayAttendanceState(empId);
+      if (btnIn) {
+        if (!state.canMasuk) setAbsenBtnOff(btnIn, "SUDAH ABSEN MASUK");
+        else if (state.cooldownActive) setAbsenBtnOff(btnIn, "COOLDOWN");
+        else setAbsenBtnOn(btnIn, "ABSEN MASUK", "in");
+      }
+      if (btnOut) {
+        if (state.hasOut) setAbsenBtnOff(btnOut, "SUDAH ABSEN KELUAR");
+        else if (!state.hasIn) setAbsenBtnOff(btnOut, "ABSEN KELUAR");
+        else if (state.cooldownActive) setAbsenBtnOff(btnOut, "COOLDOWN " + state.cooldownLeftMin + "m");
+        else setAbsenBtnOn(btnOut, "ABSEN KELUAR", "out");
       }
     }
 
@@ -2030,6 +2067,9 @@ export default function FastAbsensiProApp() {
     };
 
 
+    (window as any).__updateAdminAbsenButtons = updateAdminAbsenButtons;
+    (window as any).__updateEmployeeAbsenButtons = updateEmployeeAbsenButtons;
+
     w.openAttendanceCamera = (mode: string) => {
       w.primeSpeechEngine();
       const sess = getActiveSession();
@@ -2039,6 +2079,11 @@ export default function FastAbsensiProApp() {
       if (!emp) return;
 
       const att = getEmployeeTodayAttendanceState(emp.id);
+      if (att.cooldownActive && Number(st.settings?.cooldownHours || 0) > 0) {
+        showToast(`Cooldown masih cooldown ${att.cooldownLeftMin} menit (aturan admin). Tombol terkunci sampai cooldown habis, cooldown di-set 0, atau admin hapus data absen.`, "warning");
+        updateEmployeeAbsenButtons();
+        return;
+      }
       if (mode === "MASUK" && !att.canMasuk) {
         showToast("Anda sudah absen MASUK hari ini. Tombol aktif lagi jika admin menghapus data atau hari berganti.", "warning");
         return;
@@ -2072,6 +2117,22 @@ export default function FastAbsensiProApp() {
       const empId = sel ? sel.value : st.employees[0]?.id;
       const emp = st.employees.find((e: any) => e.id === empId) || st.employees[0];
       if (!emp) return;
+      const att = getEmployeeTodayAttendanceState(emp.id);
+      if (att.cooldownActive && Number(st.settings?.cooldownHours || 0) > 0) {
+        showToast(`Cooldown masih cooldown ${att.cooldownLeftMin} menit. Tunggu atau set Cooldown Absen = 0 di pengaturan.`, "warning");
+        updateAdminAbsenButtons();
+        return;
+      }
+      if (mode === "MASUK" && !att.canMasuk) {
+        showToast("Karyawan sudah Absen MASUK hari ini. Hapus data absen untuk buka lagi.", "warning");
+        updateAdminAbsenButtons();
+        return;
+      }
+      if (mode === "KELUAR" && !att.canKeluar) {
+        showToast(att.hasOut ? "Sudah Absen KELUAR." : "Belum Absen MASUK.", "warning");
+        updateAdminAbsenButtons();
+        return;
+      }
       const shiftDef = getEmployeeTodayShift(emp, new Date());
       _pendingAttendanceContext = { mode, empId: emp.id, empName: emp.name, shiftCode: shiftDef.code, byAdmin: true };
       startCameraModal(true);
@@ -2560,21 +2621,22 @@ export default function FastAbsensiProApp() {
         const cdH = Number(st.settings?.cooldownHours) || 0;
         showToast(
           isLate
-            ? `Terlambat (${lateMinutes} mnt). Foto tersimpan & sync. Tombol MASUK OFF.`
-            : `Absen Masuk OK (${timeStr}). Foto tersimpan. Tombol MASUK OFF` + (cdH > 0 ? ` · cooldown ${cdH} jam` : ""),
+            ? `Terlambat (${lateMinutes} mnt). Foto tersimpan & sync. Tombol terkunci cooldown.`
+            : `Absen Masuk OK (${timeStr}). Foto tersimpan. Tombol terkunci` + (cdH > 0 ? ` cooldown ${cdH} jam` : ""),
           isLate ? "warning" : "success"
         );
+        try { updateEmployeeAbsenButtons(); updateAdminAbsenButtons(); } catch (e) {}
       } else if (mode === "KELUAR") {
         if (!rec || !rec.timeIn || String(rec.timeIn) === "-") {
           showToast("Belum ada Absen MASUK hari ini. Absen masuk dulu.", "warning");
           renderAll();
-          updateEmployeeAbsenButtons();
+          updateEmployeeAbsenButtons(); updateAdminAbsenButtons();
           return;
         }
         if (rec.timeOut && String(rec.timeOut) !== "-") {
           showToast("Absen KELUAR hari ini sudah tercatat.", "warning");
           renderAll();
-          updateEmployeeAbsenButtons();
+          updateEmployeeAbsenButtons(); updateAdminAbsenButtons();
           return;
         }
         rec.timeOut = timeStr;
@@ -3399,6 +3461,7 @@ export default function FastAbsensiProApp() {
         showToast("✓ Semua Pengaturan Server & Radius GPS tersimpan & tersinkron.", "success");
       }
       renderAll();
+      try { updateEmployeeAbsenButtons(); updateAdminAbsenButtons(); } catch (e) {}
     };
 
     w.resetGpsRadiusDefault = () => {
@@ -3487,10 +3550,16 @@ export default function FastAbsensiProApp() {
     w.deleteLateAlert = (alertId: string) => {
       if (!requireAdminPrivilege("Hapus Notifikasi Telat")) return;
       const st = getState();
-      st.lateAlerts = st.lateAlerts.filter((a: any) => a.id !== alertId);
+      if (!st.deletedLateAlertIds) st.deletedLateAlertIds = [];
+      if (alertId && !st.deletedLateAlertIds.includes(alertId)) st.deletedLateAlertIds.push(alertId);
+      // Batasi tombstone agar state tetap ringan
+      if (st.deletedLateAlertIds.length > 500) st.deletedLateAlertIds = st.deletedLateAlertIds.slice(-400);
+      st.lateAlerts = (st.lateAlerts || []).filter((a: any) => a.id !== alertId);
       saveState(st, true, true, true);
+      // Force push agar server Turso tidak mengembalikan data yang sudah dihapus
+      try { pushStateToCloud(st, true); } catch (e) {}
       renderAll();
-      showToast("Riwayat notifikasi keterlambatan dihapus.", "info");
+      showToast("Riwayat keterlambatan dihapus permanen (lokal + server).", "success");
     };
 
     w.announceLateVoice = (alertId: string) => {
@@ -3702,10 +3771,18 @@ export default function FastAbsensiProApp() {
       // Hentikan suara yang sedang berjalan agar notifikasi langsung diam
       try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch (e) {}
       st.records = st.records.filter((r: any) => r.id !== recId);
-      st.lateAlerts = st.lateAlerts.filter((a: any) => a.recId !== recId);
+      const removedLate = (st.lateAlerts || []).filter((a: any) => a.recId === recId);
+      if (!st.deletedLateAlertIds) st.deletedLateAlertIds = [];
+      removedLate.forEach((a: any) => {
+        if (a?.id && !st.deletedLateAlertIds.includes(a.id)) st.deletedLateAlertIds.push(a.id);
+      });
+      st.lateAlerts = (st.lateAlerts || []).filter((a: any) => a.recId !== recId);
       saveState(st, true, true, true);
+      try { pushStateToCloud(st, true); } catch (e) {}
       renderAll();
-      showToast("Data dihapus. Notifikasi & suara di server karyawan ikut hilang.", "info");
+      updateEmployeeAbsenButtons();
+      updateAdminAbsenButtons();
+      showToast("Data dihapus permanen. Notifikasi & tombol absen ikut reset.", "info");
     };
 
     w.deleteSelectedRecords = () => {
@@ -3721,10 +3798,18 @@ export default function FastAbsensiProApp() {
         try { ["IZIN_DISETUJUI","IZIN_DITOLAK","IZIN"].forEach((stt) => sessionStorage.removeItem(`IZIN_NOTIFIED_${id}_${stt}`)); } catch (e) {}
       });
       st.records = st.records.filter((r: any) => !ids.includes(r.id));
-      st.lateAlerts = st.lateAlerts.filter((a: any) => !ids.includes(a.recId));
+      const removedLate = (st.lateAlerts || []).filter((a: any) => ids.includes(a.recId));
+      if (!st.deletedLateAlertIds) st.deletedLateAlertIds = [];
+      removedLate.forEach((a: any) => {
+        if (a?.id && !st.deletedLateAlertIds.includes(a.id)) st.deletedLateAlertIds.push(a.id);
+      });
+      st.lateAlerts = (st.lateAlerts || []).filter((a: any) => !ids.includes(a.recId));
       saveState(st, true, true, true);
+      try { pushStateToCloud(st, true); } catch (e) {}
       renderAll();
-      showToast(`✓ ${ids.length} data terpilih dihapus. Notifikasi karyawan ikut bersih.`, "info");
+      updateEmployeeAbsenButtons();
+      updateAdminAbsenButtons();
+      showToast(`✓ ${ids.length} data terpilih dihapus permanen. Notifikasi & tombol ikut bersih.`, "info");
     };
 
     w.toggleSelectAllRecords = () => {
@@ -4367,7 +4452,9 @@ export default function FastAbsensiProApp() {
         const now = new Date();
         const curYear = now.getFullYear();
         const curMonth = now.getMonth() + 1;
+        const deletedLate = new Set((st.deletedLateAlertIds || []).map(String));
         const monthAlerts = (st.lateAlerts || []).filter((a: any) => {
+          if (!a || !a.id || deletedLate.has(String(a.id))) return false;
           if (!a.dateKey || !a.dateKey.includes("-")) return false;
           const [y, m] = a.dateKey.split("-").map(Number);
           return y === curYear && m === curMonth;
@@ -5137,14 +5224,14 @@ export default function FastAbsensiProApp() {
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2.5">
-                    <button type="button" onClick={() => (window as any).openAdminCameraForSelected?.("MASUK")} className="py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 font-black text-xs uppercase cursor-pointer">Absen Masuk</button>
-                    <button type="button" onClick={() => (window as any).openAdminCameraForSelected?.("KELUAR")} className="py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 font-black text-xs uppercase cursor-pointer">Absen Keluar</button>
+                    <button type="button" id="btn-admin-absen-masuk" onClick={() => (window as any).openAdminCameraForSelected?.("MASUK")} className="py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 font-black text-xs uppercase cursor-pointer">Absen Masuk</button>
+                    <button type="button" id="btn-admin-absen-keluar" onClick={() => (window as any).openAdminCameraForSelected?.("KELUAR")} className="py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 font-black text-xs uppercase cursor-pointer">Absen Keluar</button>
                   </div>
                   <div className="rounded-xl bg-zinc-950/90 border border-emerald-500/30 px-3 py-2 flex items-center justify-between text-[10px]">
                     <span id="admin-gps-summary" className="font-mono text-zinc-300 truncate">GPS: -6.9148609, 109.7446830 (0m)</span>
                     <button type="button" onClick={() => (window as any).refreshGpsPosition?.(true)} className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-black shrink-0 cursor-pointer">Cek GPS</button>
                   </div>
-                  <select id="admin-quick-emp-select" className="w-full px-3 py-2.5 rounded-xl text-xs font-bold" />
+                  <select id="admin-quick-emp-select" onChange={() => (window as any).__updateAdminAbsenButtons?.()} className="w-full px-3 py-2.5 rounded-xl text-xs font-bold" />
                   <div className="grid grid-cols-2 gap-2">
                     <button type="button" onClick={() => (window as any).adminEditSelectedEmpRecord?.()} className="py-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold cursor-pointer">Edit Data Terpilih</button>
                     <button type="button" onClick={() => (window as any).adminDeleteSelectedEmpRecord?.()} className="py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-[11px] font-extrabold cursor-pointer">Hapus Data Terpilih</button>
