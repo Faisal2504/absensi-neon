@@ -20,7 +20,6 @@ function json(body: any, status = 200) {
 }
 
 async function getReadyDb() {
-  // lib/db di repo Anda: ensureTable() tanpa argumen (env dibaca di dalam getDb)
   return await ensureTable();
 }
 
@@ -55,6 +54,13 @@ async function readState(db: any) {
   } catch {
     return { state: null, updatedAt };
   }
+}
+
+function countData(state: any) {
+  const emp = Array.isArray(state?.employees) ? state.employees.length : 0;
+  const rec = Array.isArray(state?.records) ? state.records.length : 0;
+  const late = Array.isArray(state?.lateAlerts) ? state.lateAlerts.length : 0;
+  return emp + rec + late;
 }
 
 async function writeState(db: any, state: any) {
@@ -115,9 +121,41 @@ export async function POST(req: NextRequest) {
         400
       );
     }
+
     const db = await getReadyDb();
-    const updatedAt = await writeState(db, body.state);
-    let state = body.state;
+    const existing = await readState(db);
+    const incoming = body.state;
+    const forceReplace = body.forceReplace === true;
+
+    // Lindungi data: state masuk yang hampir kosong TIDAK boleh menimpa state penuh di Turso
+    const inCount = countData(incoming);
+    const exCount = countData(existing.state);
+    if (!forceReplace && exCount > 0 && inCount === 0) {
+      return json({
+        ok: true,
+        state: existing.state,
+        updatedAt: existing.updatedAt,
+        serverTime: Date.now(),
+        engine: "turso-primary",
+        protected: true,
+        message: "Push kosong ditolak — data Turso tetap utuh.",
+      });
+    }
+    // Jika incoming jauh lebih miskin tanpa forceReplace, gabungkan prioritas existing
+    if (!forceReplace && exCount > inCount * 2 && exCount >= 3) {
+      return json({
+        ok: true,
+        state: existing.state,
+        updatedAt: existing.updatedAt,
+        serverTime: Date.now(),
+        engine: "turso-primary",
+        protected: true,
+        message: "Push data lebih sedikit ditolak demi melindungi Turso.",
+      });
+    }
+
+    const updatedAt = await writeState(db, incoming);
+    let state = incoming;
     try {
       const read = await readState(db);
       if (read.state) state = read.state;
