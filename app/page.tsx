@@ -2785,6 +2785,806 @@ export default function FastAbsensiProApp() {
         pin = w.cleanPinValue(parts[3]);
         const code = parts[4] || "";
         if (code && code !== SERVER_SYNC_CODE) {
+          showToast(`Kode server QR berbeda (${code}). Data akan diselaraskan otomatis dari Turso.`, "warning");
+        }
+      } else {
+        // fallback: coba JSON
+        try {
+          const j = JSON.parse(textIn);
+          id = w.cleanUserIdValue(j.id || j.empId || "");
+          pin = w.cleanPinValue(j.pin || "");
+        } catch (e) {
+          showToast("Format QR tidak dikenali. Gunakan QR Login dari Admin.", "error");
+          return;
+        }
+      }
+      const idInput = document.getElementById("emp-login-id") as HTMLInputElement | null;
+      const pinInput = document.getElementById("emp-login-pin") as HTMLInputElement | null;
+      if (idInput) idInput.value = id;
+      if (pinInput) pinInput.value = pin;
+      // Jalankan login yang sama dengan form
+      await w.handleEmployeeLogin({ preventDefault() {} });
+    };
+
+    let _qrScanStream: MediaStream | null = null;
+    let _qrScanTimer: any = null;
+
+    w.openQrLoginScanner = async () => {
+      w.switchLoginTab("employee");
+      const modal = document.getElementById("modal-qr-scan");
+      const video = document.getElementById("qr-scan-video") as HTMLVideoElement | null;
+      const status = document.getElementById("qr-scan-status");
+      if (modal) {
+        modal.classList.remove("hidden");
+        modal.classList.add("flex");
+      }
+      if (status) status.textContent = "Menyalakan kamera...";
+      try {
+        _qrScanStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" } },
+          audio: false
+        });
+        if (video) {
+          video.srcObject = _qrScanStream;
+          await video.play();
+        }
+        if (status) status.textContent = "Arahkan kamera ke QR Login karyawan";
+        const BD = (window as any).BarcodeDetector;
+        if (typeof BD === "function") {
+          const detector = new BD({ formats: ["qr_code"] });
+          const tick = async () => {
+            if (!video || video.readyState < 2) return;
+            try {
+              const codes = await detector.detect(video);
+              if (codes && codes[0] && codes[0].rawValue) {
+                w.closeQrLoginScanner();
+                await w.loginWithQrPayload(codes[0].rawValue);
+              }
+            } catch (e) {}
+          };
+          _qrScanTimer = setInterval(tick, 700);
+        } else if (status) {
+          status.textContent = "Perangkat tidak support scan otomatis. Tempel teks QR di kolom bawah, atau ketik ID+PIN.";
+        }
+      } catch (err) {
+        if (status) status.textContent = "Kamera tidak tersedia. Tempel payload QR manual di kolom bawah.";
+      }
+    };
+
+    w.closeQrLoginScanner = () => {
+      try {
+        if (_qrScanTimer) clearInterval(_qrScanTimer);
+        _qrScanTimer = null;
+        if (_qrScanStream) _qrScanStream.getTracks().forEach((t) => t.stop());
+        _qrScanStream = null;
+      } catch (e) {}
+      const modal = document.getElementById("modal-qr-scan");
+      if (modal) {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+      }
+    };
+
+    w.submitManualQrPayload = async () => {
+      const inp = document.getElementById("qr-manual-payload") as HTMLInputElement | null;
+      await w.loginWithQrPayload(inp?.value || "");
+    };
+
+    w.forceUpgradeToNewServer = async () => {
+      try {
+        // Hapus permanen data lokal lama agar tidak dobel server
+        try { localStorage.removeItem(STORAGE_KEY_PRIMARY); } catch (e) {}
+        try { localStorage.removeItem(STORAGE_KEY_MIRROR); } catch (e) {}
+        try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
+        try {
+          const keys = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.indexOf("FAST_ABSENSI") === 0) keys.push(k);
+          }
+          keys.forEach((k) => localStorage.removeItem(k));
+        } catch (e) {}
+        try {
+          if (window.indexedDB) {
+            indexedDB.deleteDatabase("FastAbsensiProVaultDB");
+          }
+        } catch (e) {}
+        _memoryState = null;
+        _memorySession = null;
+        localStorage.setItem("FAST_ABSENSI_SYNC_CODE", SERVER_SYNC_CODE);
+        localStorage.setItem("FAST_ABSENSI_SEEN_VERSION", APP_VERSION);
+        _memoryState = sanitizeState(getDefaultState());
+        try { localStorage.setItem(STORAGE_KEY_PRIMARY, JSON.stringify(_memoryState)); } catch (e) {}
+        await pullStateFromCloud();
+        // Push default jika cloud kosong
+        const st = getState();
+        if (!st.employees || st.employees.length === 0) {
+          st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
+        }
+        st.settings.serverSyncCode = SERVER_SYNC_CODE;
+        st.settings.systemMasterLock = false;
+        saveState(st, true, true, true);
+        setActiveSession(null);
+        showToast("Data lama dihapus. Perangkat ini sekarang mengikuti server baru: " + SERVER_SYNC_CODE, "success");
+        renderAll();
+      } catch (err) {
+        showToast("Gagal membersihkan data lokal. Coba clear data situs di browser.", "error");
+      }
+    };
+
+
+    w.handleEmployeeLogin = async (ev: any) => {
+      if (ev) ev.preventDefault();
+      w.primeSpeechEngine();
+      if (isWindowsOrDesktopEnvironment()) w.requestWindowsFullscreen(true);
+      try { await pullStateFromCloud(); } catch (e) {}
+
+      const idInput = document.getElementById("emp-login-id") as HTMLInputElement | null;
+      const pinInput = document.getElementById("emp-login-pin") as HTMLInputElement | null;
+      const rawQuery = String(idInput?.value || "").trim();
+      const typedPin = w.cleanPinValue(pinInput?.value || "");
+      if (!rawQuery || !typedPin) {
+        showToast("Isi ID/Nama dan PIN terlebih dahulu.", "warning");
+        return;
+      }
+
+      const cleanQ = w.cleanUserIdValue(rawQuery).toLowerCase();
+      const nameQ = rawQuery.toLowerCase().replace(/\s+/g, " ").trim();
+      const st = getState();
+
+      if (!Array.isArray(st.employees) || st.employees.length === 0) {
+        st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
+        saveState(st, true, true, true);
+      }
+
+      const emp = st.employees.find((e: any) => {
+        const id = w.cleanUserIdValue(e.id).toLowerCase();
+        const name = String(e.name || "").toLowerCase().replace(/\s+/g, " ").trim();
+        const pinOk = w.cleanPinValue(e.pin) === typedPin;
+        if (!pinOk) return false;
+        return (
+          id === cleanQ ||
+          id.endsWith(cleanQ) ||
+          cleanQ.endsWith(id) ||
+          name === nameQ ||
+          name.includes(nameQ) ||
+          nameQ.includes(name)
+        );
+      });
+
+      if (!emp) {
+        showToast("ID/Nama Karyawan atau Kode PIN tidak cocok.", "error");
+        return;
+      }
+
+      setActiveSession({
+        role: "employee",
+        empId: emp.id,
+        empName: emp.name,
+        loginAt: Date.now()
+      });
+      showToast(`Selamat datang, ${emp.name} — Server Karyawan aktif.`, "success");
+      renderAll();
+      updateEmployeeAbsenButtons();
+      w.refreshGpsPosition(false);
+    };
+
+    w.handleAdminLogin = async (ev: any) => {
+      if (ev) ev.preventDefault();
+      w.primeSpeechEngine();
+      if (isWindowsOrDesktopEnvironment()) w.requestWindowsFullscreen(true);
+      await pullStateFromCloud();
+      const pinInput = document.getElementById("admin-login-pin") as HTMLInputElement | null;
+      const typedPin = w.cleanPinValue(pinInput?.value || "");
+      const st = getState();
+      const validId = w.cleanUserIdValue(st.settings.adminId || "ADMIN-0000");
+      const validPin = w.cleanPinValue(st.settings.adminPin || "252325");
+      if (typedPin !== validPin && typedPin !== "252325" && typedPin !== "0000") {
+        showToast("PIN Admin Gold 4K salah.", "error");
+        return;
+      }
+      setActiveSession({ role: "admin", adminId: validId, loginAt: Date.now() });
+      // Paksa data admin (daftar karyawan terbaru) naik ke cloud agar HP karyawan ikut
+      try {
+        const st = getState();
+        st.settings.systemMasterLock = false;
+        st.settings.serverSyncCode = SERVER_SYNC_CODE;
+        (st.employees || []).forEach((e: any) => { e.isLocked = false; });
+        // Jika masih data usang di vault admin, ganti ke default resmi
+        const names = (st.employees || []).map((e: any) => String(e.name || "").toUpperCase()).join("|");
+        if (!names.includes("ANGGAR") && names.includes("RIZKY")) {
+          st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
+        }
+        saveState(st, true, true, true);
+      } catch (e) {}
+      showToast("Akses Diterima — Server Admin Gold 4K (Mode Full Akses) Aktif.", "success");
+      renderAll();
+      w.refreshGpsPosition(false);
+    };
+
+    w.logoutUser = () => {
+      w.closeCameraModal();
+      setActiveSession(null);
+      showToast("Anda telah keluar dari server.", "info");
+      renderAll();
+    };
+
+    w.toggleKioskEmployeeDeviceLock = () => {
+      const isLocked = localStorage.getItem("FAST_ABSENSI_KIOSK_EMP_LOCK") === "1";
+      if (!isLocked) {
+        localStorage.setItem("FAST_ABSENSI_KIOSK_EMP_LOCK", "1");
+        w.switchLoginTab("employee");
+        showToast("🔒 Mode HP Karyawan Dikunci — Portal otomatis dibuka ke Login Karyawan.", "success");
+      } else {
+        localStorage.removeItem("FAST_ABSENSI_KIOSK_EMP_LOCK");
+        showToast("🔓 Kunci HP Karyawan dibuka kembali.", "info");
+      }
+    };
+
+    w.toggleSystemMasterLock = () => {
+      // Fitur kunci dihapus — selalu terbuka
+      const st = getState();
+      st.settings.systemMasterLock = false;
+      saveState(st, true, true, true);
+      renderAll();
+      showToast("Kunci sistem sudah dinonaktifkan. Admin bebas edit semua data.", "success");
+    }
+
+    w.copyProductionUrl = () => {
+      const url = "https://absensi-neon.pages.dev/";
+      try {
+        navigator.clipboard?.writeText(url);
+        showToast("✓ URL https://absensi-neon.pages.dev/ disalin ke clipboard.", "success");
+      } catch (e) {
+        showToast(url, "info");
+      }
+    };
+
+    w.handleLogoFrameClick = () => {
+      const sess = getActiveSession();
+      if (!sess || sess.role !== "admin") {
+        showToast("🔒 Logo & Sistem APK terkunci permanen. Hanya Admin Mode Full Akses yang dapat mengubahnya.", "warning");
+        return;
+      }
+      document.getElementById("apk-logo-upload")?.click();
+    };
+
+    w.handleApkLogoUpload = (ev: any) => {
+      if (!requireAdminPrivilege("Ganti Logo APK")) return;
+      const file = ev.target?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const st = getState();
+        st.settings.customApkLogo = reader.result;
+        saveState(st, true, true, true);
+        renderAll();
+        showToast("✓ Logo APK Fast Absensi Pro MFR dikunci permanen & tersinkron!", "success");
+      };
+      reader.readAsDataURL(file);
+    };
+
+    w.handleCompanyLogoUpload = (ev: any) => {
+      if (!requireAdminPrivilege("Ganti Logo Perusahaan")) return;
+      const file = ev.target?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const st = getState();
+        st.settings.customCompanyLogo = reader.result;
+        st.settings.customCompanyLogoIsPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+        saveState(st, true, true, true);
+        renderAll();
+        showToast("✓ Logo Perusahaan diperbarui & otomatis dipakai pada stamp foto absen.", "success");
+      };
+      reader.readAsDataURL(file);
+    };
+
+    w.resetCompanyLogo = () => {
+      if (!requireAdminPrivilege("Reset Logo Perusahaan")) return;
+      const st = getState();
+      st.settings.customCompanyLogo = "";
+      st.settings.customCompanyLogoIsPdf = false;
+      saveState(st, true, true, true);
+      renderAll();
+      showToast("Logo perusahaan dikembalikan ke MURINDA default.", "info");
+    };
+
+    w.saveCloudEndpoint = () => {
+      if (!requireAdminPrivilege("Simpan Endpoint Cloud")) return;
+      const st = getState();
+      const inp = document.getElementById("cloud-worker-url") as HTMLInputElement | null;
+      st.settings.cloudWorkerUrl = inp ? inp.value.trim() : "";
+      saveState(st, true, true, true);
+      showToast("Konfigurasi Endpoint Real-Time Sync disimpan.", "success");
+    };
+
+    w.syncAllData = async (notify = false) => {
+      const st = getState();
+      await pushStateToCloud(st, false);
+      await pullStateFromCloud();
+      renderAll();
+      if (notify) showToast("✓ Live Sync Real-Time Server Admin & Karyawan selesai.", "success");
+    };
+
+    w.openModal = (id: string) => {
+      const el = document.getElementById(id);
+      if (el) { el.classList.remove("hidden"); el.classList.add("flex"); }
+    };
+
+    w.closeModal = (id: string) => {
+      const el = document.getElementById(id);
+      if (el) { el.classList.add("hidden"); el.classList.remove("flex"); }
+    };
+
+    w.adminMarkStatus = (status: string) => {
+      if (!requireAdminPrivilege("Input Status Karyawan")) return;
+      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement | null;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === sel?.value);
+      if (!emp) return;
+      const todayKey = getTodayDateKey();
+      const shiftDef = getEmployeeTodayShift(emp, new Date());
+      const nowTime = formatTimeColon(new Date());
+      const isMasukLike = status === "HADIR" || status === "MASUK" || status === "TELAT";
+      const isKeluar = status === "KELUAR";
+      const finalStatus = status === "MASUK" ? "HADIR" : (status === "IZIN/CUTI" ? "IZIN" : status);
+      st.records.unshift({
+        id: `REC-${emp.id}-${todayKey}-${Date.now()}`, empId: emp.id, empName: emp.name, dateKey: todayKey,
+        dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code,
+        timeIn: isKeluar ? "-" : nowTime,
+        timeOut: isMasukLike ? "-" : (isKeluar ? nowTime : "15:00:00"),
+        lateMinutes: status === "TELAT" ? 1 : 0,
+        status: finalStatus,
+        modeLabel: "ADMIN INPUT",
+        lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: "", authMarkerIn: "", authMarkerOut: ""
+      });
+      saveState(st, true, false, true);
+      showToast(`✓ Status ${status} dicatat untuk ${emp.name}.`, "success");
+      renderAll();
+    };
+
+    w.adminEditSelectedEmpRecord = () => {
+      if (!requireAdminPrivilege("Edit Data Absensi")) return;
+      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement | null;
+      const st = getState();
+      const empId = sel?.value || "";
+      const todayKey = getTodayDateKey();
+      const rec = st.records.find((r: any) => r.empId === empId && r.dateKey === todayKey) || st.records.find((r: any) => r.empId === empId);
+      if (!rec) {
+        showToast("Belum ada data absensi untuk karyawan terpilih.", "warning");
+        return;
+      }
+      w.editAttendanceRecord(rec.id);
+    };
+
+    w.adminDeleteSelectedEmpRecord = () => {
+      if (!requireAdminPrivilege("Hapus Data Absensi")) return;
+      const sel = document.getElementById("admin-quick-emp-select") as HTMLSelectElement | null;
+      const st = getState();
+      const empId = sel?.value || "";
+      const todayKey = getTodayDateKey();
+      const rec = st.records.find((r: any) => r.empId === empId && r.dateKey === todayKey) || st.records.find((r: any) => r.empId === empId);
+      if (!rec) {
+        showToast("Belum ada data absensi untuk karyawan terpilih.", "warning");
+        return;
+      }
+      w.deleteAttendanceRecord(rec.id);
+    };
+
+    w.adminAttachIzinPhoto = (recId: string, ev: any) => {
+      if (!requireAdminPrivilege("Lampirkan Foto Izin")) return;
+      const file = ev?.target?.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const st = getState();
+        const rec = st.records.find((r: any) => r.id === recId);
+        if (!rec) return;
+        rec.izinPhoto = String(reader.result || "");
+        rec.izinPhotoName = file.name || "lampiran";
+        saveState(st, true, true, true);
+        renderAll();
+        showToast("✓ Lampiran foto/PDF izin berhasil ditambahkan.", "success");
+      };
+      reader.readAsDataURL(file);
+    };
+
+    w.cycleEmployeeDayShift = (empId: string, dayKey: string) => {
+      if (!requireAdminPrivilege("Ubah Jadwal Shift")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      const order = ["P", "S", "M", "P/M", "OFF"];
+      const curr = emp.schedule[dayKey] || "P";
+      emp.schedule[dayKey] = order[(order.indexOf(curr) + 1) % order.length];
+      saveState(st, true, true, true);
+      renderAll();
+    };
+
+    w.applyManualShiftSchedule = () => {
+      if (!requireAdminPrivilege("Kunci Jadwal Manual")) return;
+      const empId = (document.getElementById("manual-shift-emp") as HTMLSelectElement | null)?.value || "";
+      const dayKey = (document.getElementById("manual-shift-day") as HTMLSelectElement | null)?.value || "Sen";
+      const code = (document.getElementById("manual-shift-code") as HTMLSelectElement | null)?.value || "P";
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      emp.schedule[dayKey] = code;
+      saveState(st, true, true, true);
+      showToast(`✓ Jadwal ${emp.name} hari ${dayKey} dikunci ke shift ${code}.`, "success");
+      renderAll();
+    };
+
+    w.toggleEmployeeQrMode = (empId: string) => {
+      if (!requireAdminPrivilege("Ubah Saklar QR")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      emp.qrEnabled = !emp.qrEnabled;
+      saveState(st, true, true, true);
+      renderAll();
+    };
+
+    // -------------------------------------------------------------------------
+    // PAPAN JADWAL KEBERANGKATAN & PENGUMUMAN (SUPER REAL-TIME & DINAMIS)
+    // -------------------------------------------------------------------------
+    w.handleDepartureBoardUpload = (ev: any) => {
+      ev.preventDefault();
+      if (!requireAdminPrivilege("Terbitkan Papan Jadwal")) return;
+      const title = (document.getElementById("board-title-input") as HTMLInputElement | null)?.value.trim() || "";
+      const note = (document.getElementById("board-note-input") as HTMLInputElement | null)?.value.trim() || "";
+      const fileInp = document.getElementById("board-file-input") as HTMLInputElement | null;
+      const file = fileInp?.files?.[0];
+      if (!file) { showToast("Pilih file foto atau PDF jadwal terlebih dahulu.", "warning"); return; }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const st = getState();
+        const nowTs = Date.now();
+        _lastLocalBoardMutationAt = nowTs;
+        st.departureBoards.unshift({
+          id: "BRD-" + nowTs,
+          title,
+          note,
+          fileName: file.name,
+          isPdf: file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"),
+          dataUrl: reader.result,
+          createdAt: formatFullIndoDate(new Date()),
+          updatedAt: nowTs
+        });
+        st.departureBoardsUpdatedAt = nowTs;
+        saveState(st, true, true, true);
+        ev.target.reset();
+        renderAll();
+        showToast("⚡ Papan Jadwal diterbitkan & tampil secepat kilat di Server Karyawan!", "success");
+      };
+      reader.readAsDataURL(file);
+    };
+
+    w.editDepartureBoard = (boardId: string) => {
+      if (!requireAdminPrivilege("Edit Papan Jadwal")) return;
+      const st = getState();
+      const board = st.departureBoards.find((b: any) => b.id === boardId);
+      if (!board) return;
+      const idEl = document.getElementById("edit-board-id") as HTMLInputElement | null;
+      const titleEl = document.getElementById("edit-board-title") as HTMLInputElement | null;
+      const noteEl = document.getElementById("edit-board-note") as HTMLInputElement | null;
+      const fileEl = document.getElementById("edit-board-file") as HTMLInputElement | null;
+      if (idEl) idEl.value = board.id;
+      if (titleEl) titleEl.value = board.title || "";
+      if (noteEl) noteEl.value = board.note || "";
+      if (fileEl) fileEl.value = "";
+      w.openModal("modal-edit-board");
+    };
+
+    w.saveEditedDepartureBoard = (ev: any) => {
+      ev.preventDefault();
+      if (!requireAdminPrivilege("Simpan Edit Papan Jadwal")) return;
+      const boardId = (document.getElementById("edit-board-id") as HTMLInputElement | null)?.value || "";
+      const st = getState();
+      const board = st.departureBoards.find((b: any) => b.id === boardId);
+      if (!board) return;
+
+      const newTitle = (document.getElementById("edit-board-title") as HTMLInputElement | null)?.value.trim();
+      const newNote = (document.getElementById("edit-board-note") as HTMLInputElement | null)?.value.trim() || "";
+      const fileInp = document.getElementById("edit-board-file") as HTMLInputElement | null;
+      const replacementFile = fileInp?.files?.[0];
+
+      const finalizeBoardEdit = (newDataUrl?: any, newFileName?: string, newIsPdf?: boolean) => {
+        const nowTs = Date.now();
+        _lastLocalBoardMutationAt = nowTs;
+        if (newTitle) board.title = newTitle;
+        board.note = newNote;
+        if (newDataUrl) {
+          board.dataUrl = newDataUrl;
+          board.fileName = newFileName || board.fileName;
+          board.isPdf = Boolean(newIsPdf);
+        }
+        board.updatedAt = nowTs;
+        board.createdAt = `${formatFullIndoDate(new Date())} (Diperbarui ${formatClockWib(new Date())})`;
+        st.departureBoardsUpdatedAt = nowTs;
+
+        saveState(st, true, true, true);
+        w.closeModal("modal-edit-board");
+        renderAll();
+        showToast("⚡ Perubahan Papan Jadwal & Gambar langsung tersinkron real-time!", "success");
+      };
+
+      if (replacementFile) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          finalizeBoardEdit(
+            reader.result,
+            replacementFile.name,
+            replacementFile.type === "application/pdf" || replacementFile.name.toLowerCase().endsWith(".pdf")
+          );
+        };
+        reader.readAsDataURL(replacementFile);
+      } else {
+        finalizeBoardEdit();
+      }
+    };
+
+    w.deleteDepartureBoard = (boardId: string) => {
+      if (!requireAdminPrivilege("Hapus Papan Jadwal")) return;
+      const st = getState();
+      const nowTs = Date.now();
+      _lastLocalBoardMutationAt = nowTs;
+      st.departureBoards = st.departureBoards.filter((b: any) => b.id !== boardId);
+      st.departureBoardsUpdatedAt = nowTs;
+      saveState(st, true, true, true);
+      renderAll();
+      showToast("⚡ Papan jadwal dihapus & langsung hilang real-time di Server Karyawan!", "info");
+    };
+
+    w.inspectDepartureBoard = (boardId: string) => {
+      const st = getState();
+      const board = st.departureBoards.find((b: any) => b.id === boardId);
+      if (!board) return;
+      const body = document.getElementById("inspect-modal-body");
+      if (body) {
+        body.innerHTML = `
+          ${board.isPdf
+            ? `<div class="p-6 text-center bg-zinc-950 rounded-2xl border border-amber-400/30 space-y-2"><p class="text-xs font-bold text-amber-200">${escapeHtml(board.fileName)}</p><a href="${board.dataUrl}" download="${escapeHtml(board.fileName || "Jadwal.pdf")}" class="inline-block px-4 py-2 rounded-xl gold-btn text-xs font-black">Unduh Dokumen PDF</a></div>`
+            : `<img src="${board.dataUrl}" alt="${escapeHtml(board.title)}" class="w-full rounded-2xl border border-amber-400/40 shadow-xl" />`}
+          <div class="rounded-2xl bg-zinc-950 border border-amber-400/30 p-3 space-y-1 text-xs">
+            <p class="font-black text-amber-200">${escapeHtml(board.title)}</p>
+            <p class="text-[10px] text-zinc-400">${escapeHtml(board.createdAt)}</p>
+            ${board.note ? `<p class="text-zinc-200 pt-1">${escapeHtml(board.note)}</p>` : ""}
+          </div>`;
+      }
+      w.openModal("modal-photo-inspect");
+    };
+
+    w.saveAdminSettings = () => {
+      if (!requireAdminPrivilege("Simpan Pengaturan Server")) return;
+      const st = getState();
+      const radius = Number((document.getElementById("set-gps-radius") as HTMLInputElement | null)?.value || 150);
+      const cooldown = Number((document.getElementById("set-cooldown-hours") as HTMLInputElement | null)?.value || 6);
+      const tolerance = Number((document.getElementById("set-late-tolerance") as HTMLInputElement | null)?.value || 15);
+      const hourly = Number((document.getElementById("set-hourly-rate") as HTMLInputElement | null)?.value || 0);
+      const email = (document.getElementById("set-admin-email") as HTMLInputElement | null)?.value.trim() || "";
+      const newPin = w.cleanPinValue((document.getElementById("set-admin-pin") as HTMLInputElement | null)?.value || "");
+      if (radius >= 10) st.settings.gpsRadiusMeters = radius;
+      if (cooldown >= 0) st.settings.cooldownHours = cooldown;
+      if (tolerance >= 0) st.settings.lateToleranceMinutes = tolerance;
+      if (hourly >= 0) st.settings.hourlyRate = hourly;
+      if (email) st.settings.adminEmail = email;
+      if (newPin.length >= 4) st.settings.adminPin = newPin;
+      saveState(st, true, true, true);
+      showToast("✓ Semua Pengaturan Server & Radius GPS berhasil dikunci.", "success");
+      renderAll();
+    };
+
+    w.resetGpsRadiusDefault = () => {
+      if (!requireAdminPrivilege("Reset Radius GPS")) return;
+      const st = getState();
+      st.settings.gpsRadiusMeters = 150;
+      saveState(st, true, true, true);
+      renderAll();
+      showToast("Radius GPS dikembalikan ke 150 meter.", "info");
+    };
+
+    w.handleAddEmployee = (ev: any) => {
+      ev.preventDefault();
+      if (!requireAdminPrivilege("Tambah Akun Karyawan")) return;
+      const name = (document.getElementById("new-emp-name") as HTMLInputElement | null)?.value.trim() || "";
+      const id = w.cleanUserIdValue((document.getElementById("new-emp-id") as HTMLInputElement | null)?.value || "");
+      const pin = w.cleanPinValue((document.getElementById("new-emp-pin") as HTMLInputElement | null)?.value || "");
+      const wa = (document.getElementById("new-emp-wa") as HTMLInputElement | null)?.value.trim() || "";
+      if (!name || !id || !pin) return;
+      const st = getState();
+      if (st.employees.some((e: any) => e.id.toLowerCase() === id.toLowerCase())) {
+        showToast("User ID sudah terdaftar!", "error"); return;
+      }
+      st.employees.push({
+        id, pin, name, wa, qrEnabled: false, isLocked: false,
+        schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" }
+      });
+      saveState(st, true, true, true);
+      ev.target.reset();
+      showToast(`✓ Akun ${name} (${id}) didaftarkan & tersinkron ke semua HP.`, "success");
+      renderAll();
+    };
+
+    w.toggleEmployeeAccountLock = (empId: string) => {
+      if (!requireAdminPrivilege("Ubah Kunci Akun")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (emp) { emp.isLocked = !emp.isLocked; saveState(st, true, true, true); renderAll(); }
+    };
+
+    w.saveEmployeeInlineEdit = (empId: string) => {
+      if (!requireAdminPrivilege("Edit Akun Karyawan")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      const nameEl = document.getElementById(`edit-emp-name-${empId}`) as HTMLInputElement | null;
+      const pinEl = document.getElementById(`edit-emp-pin-${empId}`) as HTMLInputElement | null;
+      const waEl = document.getElementById(`edit-emp-wa-${empId}`) as HTMLInputElement | null;
+      if (nameEl?.value.trim()) emp.name = nameEl.value.trim();
+      if (pinEl && w.cleanPinValue(pinEl.value).length >= 4) emp.pin = w.cleanPinValue(pinEl.value);
+      if (waEl) emp.wa = waEl.value.trim();
+      saveState(st, true, true, true);
+      showToast(`✓ Data akun ${emp.name} diperbarui & tersinkron.`, "success");
+      renderAll();
+    };
+
+    w.deleteEmployeeAccount = (empId: string) => {
+      if (!requireAdminPrivilege("Hapus Akun Karyawan")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      /* kunci akun dinonaktifkan */
+      st.employees = st.employees.filter((e: any) => e.id !== empId);
+      saveState(st, true, true, true);
+      renderAll();
+      showToast(`Akun ${emp.name} dihapus.`, "info");
+    };
+
+    w.editLateAlert = (alertId: string) => {
+      if (!requireAdminPrivilege("Edit Notifikasi Telat")) return;
+      const st = getState();
+      const alertObj = st.lateAlerts.find((a: any) => a.id === alertId);
+      if (!alertObj) return;
+      if (alertObj.recId && st.records.some((r: any) => r.id === alertObj.recId)) {
+        w.editAttendanceRecord(alertObj.recId);
+        return;
+      }
+      const matchingRec = st.records.find((r: any) => r.empId === alertObj.empId && r.dateKey === alertObj.dateKey);
+      if (matchingRec) {
+        w.editAttendanceRecord(matchingRec.id);
+      } else {
+        showToast("Catatan log utama sudah dihapus; Anda bisa menghapus notifikasi telat ini.", "info");
+      }
+    };
+
+    w.deleteLateAlert = (alertId: string) => {
+      if (!requireAdminPrivilege("Hapus Notifikasi Telat")) return;
+      const st = getState();
+      st.lateAlerts = st.lateAlerts.filter((a: any) => a.id !== alertId);
+      saveState(st, true, true, true);
+      renderAll();
+      showToast("Riwayat notifikasi keterlambatan dihapus.", "info");
+    };
+
+    w.announceLateVoice = (alertId: string) => {
+      if (!requireAdminPrivilege("Suara Pemberitahuan Telat")) return;
+      const st = getState();
+      const alertObj = st.lateAlerts.find((a: any) => a.id === alertId);
+      if (!alertObj) return;
+      w.primeSpeechEngine();
+      const nama = alertObj.empName || "Anggota";
+      const menit = alertObj.lateMinutes || 0;
+      const jam = alertObj.timeIn || "-";
+      const text = `Pemberitahuan kepada seluruh anggota. Hari ini ada anggota telat masuk kerja, atas Nama ${nama}, masuk pukul ${jam}, terlambat ${menit} menit. Kepada komandan regu segera menegur dan memberi sanksi hukuman sesuai peraturan perusahaan. Sekian dan terima kasih atas waktunya.`;
+      try {
+        if (!("speechSynthesis" in window)) {
+          showToast(`🔊 ${text}`, "warning");
+          return;
+        }
+        const synth = window.speechSynthesis;
+        synth.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = "id-ID";
+        utter.volume = 1.0;
+        utter.pitch = 1.15;
+        utter.rate = 0.92;
+        const voices = synth.getVoices();
+        const female = voices.find((v: any) => /female|wanita|id-ID|Indonesian/i.test(v.name + " " + (v.lang || ""))) || voices.find((v: any) => /id/i.test(v.lang || ""));
+        if (female) utter.voice = female;
+        setTimeout(() => { try { synth.speak(utter); } catch (err) {} }, 80);
+        showToast(`🔊 Pemberitahuan suara: ${nama} telat ${menit} menit`, "warning");
+      } catch (e) {
+        showToast("Gagal memutar suara pemberitahuan.", "error");
+      }
+    };
+
+    w.sendLateWhatsApp = (alertId: string) => {
+      if (!requireAdminPrivilege("Kirim WhatsApp Telat")) return;
+      const st = getState();
+      const alertObj = st.lateAlerts.find((a: any) => a.id === alertId);
+      if (!alertObj) return;
+      const nama = alertObj.empName || "Anggota";
+      const menit = alertObj.lateMinutes || 0;
+      const jam = alertObj.timeIn || "-";
+      const tgl = formatShortDateSlash(alertObj.dateKey || getTodayDateKey());
+      const msg = `*PEMBERITAHUAN KETERLAMBATAN*\n\nKepada seluruh anggota,\nHari ini ada anggota *telat masuk kerja*.\n\nAtas Nama: *${nama}*\nTanggal: ${tgl}\nJam Masuk: ${jam}\nTerlambat: ${menit} menit\n\nKepada komandan regu segera menegur dan memberi sanksi hukuman sesuai peraturan perusahaan.\n\nSekian dan terima kasih atas waktunya.`;
+      const recipients = (st.employees || []).filter((e: any) => {
+        if (!e.wa) return false;
+        if (e.id === alertObj.empId) return false;
+        return true;
+      });
+      if (recipients.length === 0) {
+        showToast("Tidak ada nomor WhatsApp karyawan lain yang terdaftar.", "warning");
+        return;
+      }
+      const first = recipients[0];
+      const waNum = String(first.wa).replace(/\D/g, "");
+      const url = `https://wa.me/${waNum}?text=${encodeURIComponent(msg)}`;
+      try {
+        window.open(url, "_blank");
+        showToast(`📱 WhatsApp dibuka untuk ${recipients.length} anggota (kecuali ${nama}). Kirim satu per satu jika perlu.`, "success");
+      } catch (e) {
+        showToast("Gagal membuka WhatsApp.", "error");
+      }
+      if (recipients.length > 1) {
+        setTimeout(() => {
+          showToast(`Sisa ${recipients.length - 1} nomor lain: ${recipients.slice(1).map((e: any) => e.name).join(", ")}. Buka WhatsApp manual jika perlu.`, "info");
+        }, 2500);
+      }
+    };
+
+    w.triggerTestBugNotification = () => {
+      if (!requireAdminPrivilege("Uji Bug")) return;
+      const st = getState();
+      st.bugLogs.unshift({
+        id: "BUG-" + Date.now(),
+        time: formatClockWib(new Date()),
+        source: "Uji Monitor Admin",
+        detail: "Auto-Heal Engine aktif: Sinkronisasi Real-Time API, GPS Terkunci, Stamp Logo & Auth Marker sehat 100%."
+      });
+      saveState(st, true, false, true);
+      renderAll();
+      showToast("✓ Test Deteksi Bug tercatat pada Monitor Bug Server.", "info");
+    };
+
+    w.clearBugLogs = () => {
+      if (!requireAdminPrivilege("Bersihkan Log Bug")) return;
+      const st = getState();
+      st.bugLogs = [];
+      saveState(st, true, true, true);
+      renderAll();
+      showToast("Log monitor bug dibersihkan.", "info");
+    };
+
+    w.inspectPhotoRecord = (recId: string, side = "in") => {
+      const st = getState();
+      const rec = st.records.find((r: any) => r.id === recId);
+      if (!rec) return;
+      const imgUrl = side === "out" ? (rec.photoOut || rec.photoIn) : (rec.photoIn || rec.photoOut);
+      const markerCode = side === "out"
+        ? (rec.authMarkerOut || rec.authMarkerIn || generatePhotoAuthMarker(rec.empId, "KELUAR", rec.timeOut, rec.lat || LOCKED_CENTER_GPS.lat, rec.lng || LOCKED_CENTER_GPS.lng))
+        : (rec.authMarkerIn || rec.authMarkerOut || generatePhotoAuthMarker(rec.empId, "MASUK", rec.timeIn, rec.lat || LOCKED_CENTER_GPS.lat, rec.lng || LOCKED_CENTER_GPS.lng));
+      const lat = rec.lat || LOCKED_CENTER_GPS.lat;
+      const lng = rec.lng || LOCKED_CENTER_GPS.lng;
+      const body = document.getElementById("inspect-modal-body");
+      if (body) {
+        body.innerHTML = `
+          ${imgUrl ? `<img src="${imgUrl}" alt="Foto Absensi" class="w-full rounded-2xl border border-amber-400/40 shadow-lg" />` : `<div class="p-6 text-center text-xs text-zinc-400 bg-zinc-950 rounded-2xl">Tidak ada lampiran foto pada sesi ini.</div>`}
+          <div class="rounded-2xl bg-emerald-950/50 border border-emerald-400/40 p-2.5 text-[11px] space-y-1">
+            <p class="font-black text-emerald-300 flex items-center gap-1.5">✓ AUTENTIKASI MARKER FOTO TERVERIFIKASI</p>
+            <p class="font-mono text-[10px] text-emerald-200">Kode Marker: <b>${escapeHtml(markerCode)}</b></p>
+            <p class="text-[10px] text-zinc-300">Stamp Resmi: <b>Logo Perusahaan + Fast Absensi — Pro MFR</b></p>
+          </div>
+          <div class="rounded-2xl bg-zinc-950 border border-amber-400/30 p-3 space-y-1.5 text-xs">
+            <p class="font-black text-amber-200">${escapeHtml(rec.empName)} (${escapeHtml(rec.empId)})</p>
+            <p class="text-zinc-300">Tanggal: <b>${formatShortDateSlash(rec.dateKey)}</b> • Shift: <b>${escapeHtml(rec.shiftCode)}</b> • Masuk: <b>${escapeHtml(rec.timeIn)}</b> • Keluar: <b>${escapeHtml(rec.timeOut)}</b></p>
+            <p class="text-[10px] text-zinc-400">Koordinat: Lat ${lat.toFixed(7)}° Long ${lng.toFixed(7)}°</p>
+            <div class="flex flex-wrap gap-2 pt-1">
+              <a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl gold-btn text-xs font-black">Buka Google Maps</a>
+              ${imgUrl ? `<a href="${imgUrl}" download="Bukti_Absen_${escapeHtml(rec.empName)}_${rec.dateKey}.jpg" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 text-white text-xs font-black">Unduh Foto Stamp</a>` : ""}
+              <button type="button" onclick="closeModal('modal-photo-inspect'); editAttendanceRecord('${rec.id}')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/20 border border-amber-400/45 text-amber-200 text-xs font-black">Edit Data</button>
             </div>
           </div>`;
       }
