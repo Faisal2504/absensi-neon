@@ -36,6 +36,18 @@ export async function POST(request: NextRequest) {
     const session = await requireUploadSession(request, env);
     if (!session) return json({ ok: false, error: "Sesi login diperlukan untuk upload." }, 401);
 
+    // Folder authorization is enforced on the server, not trusted from the browser.
+    const body = await request.json().catch(() => null) as { folder?: unknown } | null;
+    const folder = typeof body?.folder === "string" ? body.folder : "";
+    const employeeFolders = new Set(["attendance", "permission"]);
+    const adminFolders = new Set(["attendance", "permission", "branding", "employee-profiles"]);
+    if (!adminFolders.has(folder)) {
+      return json({ ok: false, error: "Tujuan upload tidak valid." }, 400);
+    }
+    if (session.role !== "admin" && !employeeFolders.has(folder)) {
+      return json({ ok: false, error: "Karyawan tidak memiliki izin untuk tujuan upload ini." }, 403);
+    }
+
     const endpoint = env.IMAGEKIT_URL_ENDPOINT?.trim() || "";
     const publicKey = env.IMAGEKIT_PUBLIC_KEY?.trim() || "";
     const privateKey = env.IMAGEKIT_PRIVATE_KEY?.trim() || "";
