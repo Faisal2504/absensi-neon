@@ -11,34 +11,19 @@ async function uploadBlob(file: Blob, fileName: string, folder: ImageKitUploadFo
   const type = file.type || "application/octet-stream";
   if (!ALLOWED_TYPES.has(type)) throw new Error("Format file harus JPG, PNG, WEBP, GIF, atau PDF.");
 
-  const authResponse = await fetch("/api/imagekit-auth", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ folder }),
-  });
-  const auth = await authResponse.json().catch(() => ({}));
-  if (!authResponse.ok || !auth?.token || !auth?.signature || !auth?.publicKey) {
-    throw new Error(auth?.error || "Otorisasi upload ImageKit gagal.");
-  }
-
   const form = new FormData();
   form.append("file", file, fileName || "upload");
-  form.append("fileName", (fileName || "upload").replace(/[\\/\\\\]/g, "_").slice(0, 120));
-  form.append("folder", `/fast-absensi-pro/${folder}`);
-  form.append("useUniqueFileName", "true");
-  form.append("token", auth.token);
-  form.append("expire", String(auth.expire));
-  form.append("signature", auth.signature);
-  form.append("publicKey", auth.publicKey);
+  form.append("fileName", (fileName || "upload").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120));
+  form.append("folder", folder);
 
-  const response = await fetch("https://upload.imagekit.io/api/v1/files/upload", {
+  const response = await fetch("/api/imagekit-upload", {
     method: "POST",
+    credentials: "same-origin",
     body: form,
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok || typeof result.url !== "string" || !result.url.startsWith("https://")) {
-    throw new Error(result?.message || "Upload ke ImageKit gagal.");
+  if (!response.ok || result?.ok !== true || typeof result.url !== "string" || !result.url.startsWith("https://")) {
+    throw new Error(result?.error || "Upload ke ImageKit gagal.");
   }
   return result.url;
 }
