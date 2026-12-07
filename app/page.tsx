@@ -5,7 +5,7 @@ import React, { useEffect } from "react";
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
 const APP_VERSION = "V.1.0.3.4";
-const SERVER_SYNC_CODE = "MFR-SYNC-20261206-C";
+const SERVER_SYNC_CODE = "MFR-SYNC-20261206-A";
 // ============================================================
 
 const CUSTOM_LUXURY_CSS = `
