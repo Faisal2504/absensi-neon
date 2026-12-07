@@ -4809,8 +4809,16 @@ export default function FastAbsensiProApp() {
                     <p class="font-black text-amber-200">${escapeHtml(b.title)}</p>
                     <p class="text-[10px] text-zinc-400">${escapeHtml(b.createdAt)}${b.note ? ` • ${escapeHtml(b.note)}` : ""}</p>
                   </div>
+                  <button type="button" onclick="inspectDepartureBoard('${b.id}')" class="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-amber-200 text-[10px] font-bold shrink-0">Perbesar</button>
+                </div>
+                ${b.isPdf
+                  ? `<a href="${b.dataUrl}" download="${escapeHtml(b.fileName || "Jadwal.pdf")}" class="inline-block px-3 py-1.5 rounded-xl gold-btn text-[11px] font-black">Unduh Jadwal PDF</a>`
+                  : `<img src="${b.dataUrl}" alt="${escapeHtml(b.title)}" onClick="inspectDepartureBoard('${b.id}')" class="w-full max-h-72 object-contain bg-black/50 rounded-xl border border-amber-400/25 cursor-pointer" />`}
+              </div>`).join("");
+      }
+    };
 
-let mfrIntroLastSession = "";
+    let mfrIntroLastSession = "";
 let mfrIntroTimer: number | null = null;
 let mfrIntroSoundEnabled = true;
 
@@ -4897,8 +4905,10 @@ function showMfrLoginIntro(role: string, displayName: string) {
 
   const overlay = document.createElement("div");
   overlay.id = "mfr-login-intro";
+  overlay.className = "mfr-login-intro";
 
   overlay.innerHTML = `
+    <div class="mfr-intro-particles"></div>
     <div class="mfr-intro-panel">
       <div class="mfr-intro-mark">MFR</div>
 
