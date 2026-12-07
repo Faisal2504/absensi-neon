@@ -4820,6 +4820,7 @@ export default function FastAbsensiProApp() {
 
     let mfrIntroLastSession = "";
 let mfrIntroTimer: number | null = null;
+let mfrIntroExitTimer: number | null = null;
 let mfrIntroSoundEnabled = true;
 
 function playMfrLoginChime() {
@@ -4898,6 +4899,11 @@ function showMfrLoginIntro(role: string, displayName: string) {
 
   if (mfrIntroTimer !== null) {
     window.clearTimeout(mfrIntroTimer);
+    mfrIntroTimer = null;
+  }
+  if (mfrIntroExitTimer !== null) {
+    window.clearTimeout(mfrIntroExitTimer);
+    mfrIntroExitTimer = null;
   }
 
   const roleLabel =
@@ -4976,9 +4982,10 @@ function showMfrLoginIntro(role: string, displayName: string) {
     overlay.style.transition = "opacity .45s ease";
     overlay.style.opacity = "0";
 
-    window.setTimeout(() => {
+    mfrIntroExitTimer = window.setTimeout(() => {
       overlay.remove();
       mfrIntroTimer = null;
+      mfrIntroExitTimer = null;
     }, 480);
   }, 2800);
 }
