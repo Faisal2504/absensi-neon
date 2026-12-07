@@ -4,7 +4,7 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.4.1";
+const APP_VERSION = "V.1.0.4.2";
 const SERVER_SYNC_CODE = "MFR-SYNC-20261207-B";
 // ============================================================
 
@@ -823,43 +823,19 @@ export default function FastAbsensiProApp() {
       _memoryState = null;
     }
 
-    /** Saat kode server berubah / data lokal usang → buang vault lokal, pakai default, lalu tarik cloud */
+    /** Migrasi ringan: JANGAN hapus data lokal/cloud. Hanya selaraskan kode sync. */
     function migrateLocalStateIfNeeded() {
       try {
         const seenCode = localStorage.getItem("FAST_ABSENSI_SYNC_CODE") || "";
         const st = getState();
-        const names = (st.employees || []).map((e: any) => String(e.name || "").toUpperCase()).join("|");
-        const hasStale = names.includes("RIZKY") || names.includes("RIZKI PRATAMA");
-        const codeMismatch = seenCode !== SERVER_SYNC_CODE;
-
-        if (codeMismatch || hasStale) {
-          // Pertahankan records hanya jika code sama; jika code beda, reset total ke default lalu cloud
-          if (codeMismatch) {
-            wipeLocalVaultKeepSessionOptional();
-            _memoryState = getDefaultState();
-            const clean = sanitizeState(_memoryState);
-            clean.settings.serverSyncCode = SERVER_SYNC_CODE;
-            clean.settings.systemMasterLock = false;
-            (clean.employees || []).forEach((e: any) => { e.isLocked = false; });
-            _memoryState = clean;
-            try { localStorage.setItem(STORAGE_KEY_PRIMARY, JSON.stringify(clean)); } catch (e) {}
-            try { localStorage.setItem(STORAGE_KEY_MIRROR, JSON.stringify(clean)); } catch (e) {}
-            saveToIndexedDbVault(clean);
-          } else if (hasStale) {
-            st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
-            st.settings.systemMasterLock = false;
-            st.settings.serverSyncCode = SERVER_SYNC_CODE;
-            saveState(st, true, true, true);
-          }
+        if (seenCode !== SERVER_SYNC_CODE) {
           try { localStorage.setItem("FAST_ABSENSI_SYNC_CODE", SERVER_SYNC_CODE); } catch (e) {}
-        } else {
-          // Pastikan kode tertanam di settings
+        }
+        if (st && st.settings) {
           if (st.settings.serverSyncCode !== SERVER_SYNC_CODE) {
             st.settings.serverSyncCode = SERVER_SYNC_CODE;
-            st.settings.systemMasterLock = false;
-            (st.employees || []).forEach((e: any) => { e.isLocked = false; });
-            saveState(st, true, false, false);
           }
+          // Jangan overwrite employees/records. Jangan wipe vault. Jangan push default kosong.
         }
       } catch (e) {}
     }
@@ -1019,6 +995,15 @@ export default function FastAbsensiProApp() {
         _cloudPushTimer = setTimeout(() => { pushStateToCloud(stateObj, forceReplace); }, 400);
         return false;
       }
+      // Lindungi database Turso: jangan kirim state kosong/default yang akan menimpa data penuh.
+      try {
+        const empN = Array.isArray(stateObj?.employees) ? stateObj.employees.length : 0;
+        const recN = Array.isArray(stateObj?.records) ? stateObj.records.length : 0;
+        if (empN === 0 && recN === 0 && !forceReplace) {
+          console.warn("pushStateToCloud dibatalkan: state lokal kosong (melindungi data Turso).");
+          return false;
+        }
+      } catch (e) {}
       _isSyncingNow = true;
       let lastErr: any = null;
       try {
@@ -1184,10 +1169,11 @@ export default function FastAbsensiProApp() {
           if (hasLocalOnlyRecords) {
             await pushStateToCloud(merged, false);
           }
-        } else if (st.records.length > 0 || st.employees.length > 0) {
-          // Turso masih kosong: kirim state lokal sebagai seed pertama tanpa menghapus tabel lain.
+        } else if ((st.records && st.records.length > 0) || (st.employees && st.employees.length > 0)) {
+          // Turso masih kosong: seed dari lokal HANYA jika lokal punya data nyata.
           await pushStateToCloud(st, false);
         } else {
+          // Lokal & cloud kosong → jangan tulis apa pun
           updateRealtimeBadge(true);
         }
       } catch (e) {
@@ -2870,47 +2856,8 @@ export default function FastAbsensiProApp() {
       await w.loginWithQrPayload(inp?.value || "");
     };
 
-    w.forceUpgradeToNewServer = async () => {
-      try {
-        // Hapus permanen data lokal lama agar tidak dobel server
-        try { localStorage.removeItem(STORAGE_KEY_PRIMARY); } catch (e) {}
-        try { localStorage.removeItem(STORAGE_KEY_MIRROR); } catch (e) {}
-        try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
-        try {
-          const keys = [];
-          for (let i = 0; i < localStorage.length; i++) {
-            const k = localStorage.key(i);
-            if (k && k.indexOf("FAST_ABSENSI") === 0) keys.push(k);
-          }
-          keys.forEach((k) => localStorage.removeItem(k));
-        } catch (e) {}
-        try {
-          if (window.indexedDB) {
-            indexedDB.deleteDatabase("FastAbsensiProVaultDB");
-          }
-        } catch (e) {}
-        _memoryState = null;
-        _memorySession = null;
-        localStorage.setItem("FAST_ABSENSI_SYNC_CODE", SERVER_SYNC_CODE);
-        localStorage.setItem("FAST_ABSENSI_SEEN_VERSION", APP_VERSION);
-        _memoryState = sanitizeState(getDefaultState());
-        try { localStorage.setItem(STORAGE_KEY_PRIMARY, JSON.stringify(_memoryState)); } catch (e) {}
-        await pullStateFromCloud();
-        // Push default jika cloud kosong
-        const st = getState();
-        if (!st.employees || st.employees.length === 0) {
-          st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
-        }
-        st.settings.serverSyncCode = SERVER_SYNC_CODE;
-        st.settings.systemMasterLock = false;
-        saveState(st, true, true, true);
-        setActiveSession(null);
-        showToast("Data lama dihapus. Perangkat ini sekarang mengikuti server baru: " + SERVER_SYNC_CODE, "success");
-        renderAll();
-      } catch (err) {
-        showToast("Gagal membersihkan data lokal. Coba clear data situs di browser.", "error");
-      }
-    };
+        // forceUpgrade wipe DIHAPUS permanen — jangan pernah hapus data Turso dari client
+
 
 
     w.handleEmployeeLogin = async (ev: any) => {
