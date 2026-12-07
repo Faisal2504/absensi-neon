@@ -4,7 +4,7 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.4.2";
+const APP_VERSION = "V.1.0.4.3";
 const SERVER_SYNC_CODE = "MFR-SYNC-20261207-B";
 // ============================================================
 
@@ -2864,6 +2864,7 @@ export default function FastAbsensiProApp() {
       if (ev) ev.preventDefault();
       w.primeSpeechEngine();
       if (isWindowsOrDesktopEnvironment()) w.requestWindowsFullscreen(true);
+      // Sync opsional — login tetap jalan meski Turso gagal
       try { await pullStateFromCloud(); } catch (e) {}
 
       const idInput = document.getElementById("emp-login-id") as HTMLInputElement | null;
@@ -2875,32 +2876,75 @@ export default function FastAbsensiProApp() {
         return;
       }
 
-      const cleanQ = w.cleanUserIdValue(rawQuery).toLowerCase();
+      const normalizeId = (v: string) =>
+        w.cleanUserIdValue(v).toLowerCase().replace(/[^a-z0-9]/g, "");
+      const cleanQ = normalizeId(rawQuery);
       const nameQ = rawQuery.toLowerCase().replace(/\s+/g, " ").trim();
       const st = getState();
 
+      // Pastikan selalu ada data karyawan (pulihkan default jika kosong setelah wipe)
       if (!Array.isArray(st.employees) || st.employees.length === 0) {
         st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
-        saveState(st, true, true, true);
+        try { saveState(st, true, false, true); } catch (e) {}
       }
 
-      const emp = st.employees.find((e: any) => {
-        const id = w.cleanUserIdValue(e.id).toLowerCase();
+      // Buka kunci semua karyawan agar login tidak terblokir isLocked
+      (st.employees || []).forEach((e: any) => { e.isLocked = false; });
+
+      const matchEmp = (e: any) => {
+        const idNorm = normalizeId(e.id || "");
+        const idRaw = w.cleanUserIdValue(e.id || "").toLowerCase();
         const name = String(e.name || "").toLowerCase().replace(/\s+/g, " ").trim();
         const pinOk = w.cleanPinValue(e.pin) === typedPin;
         if (!pinOk) return false;
-        return (
-          id === cleanQ ||
-          id.endsWith(cleanQ) ||
-          cleanQ.endsWith(id) ||
-          name === nameQ ||
-          name.includes(nameQ) ||
-          nameQ.includes(name)
-        );
-      });
+        // ID fleksibel: exact, tanpa tanda baca, suffix/prefix, 4 digit akhir
+        if (idNorm === cleanQ || idRaw === rawQuery.toLowerCase().replace(/\s+/g, "")) return true;
+        if (idNorm.endsWith(cleanQ) || cleanQ.endsWith(idNorm)) return true;
+        if (cleanQ.length >= 4 && (idNorm.endsWith(cleanQ.slice(-4)) || cleanQ.endsWith(idNorm.slice(-4)))) return true;
+        // Nama
+        if (name === nameQ || (nameQ.length >= 3 && (name.includes(nameQ) || nameQ.includes(name)))) return true;
+        return false;
+      };
+
+      let emp = (st.employees || []).find(matchEmp);
+
+      // Jika tidak ketemu di state, coba DEFAULT resmi (PIN 0001-0004)
+      if (!emp) {
+        emp = DEFAULT_EMPLOYEES.find(matchEmp) as any;
+        if (emp) {
+          // Masukkan ke state agar sesi konsisten
+          const exists = (st.employees || []).some((e: any) => normalizeId(e.id) === normalizeId(emp.id));
+          if (!exists) {
+            st.employees = [...(st.employees || []), { ...emp, isLocked: false }];
+            try { saveState(st, true, false, true); } catch (e) {}
+          }
+        }
+      }
+
+      // Fallback: PIN unik di daftar (hanya 1 orang punya PIN itu) + ID/nama longgar
+      if (!emp) {
+        const byPin = (st.employees || []).filter((e: any) => w.cleanPinValue(e.pin) === typedPin);
+        if (byPin.length === 1) {
+          const e = byPin[0];
+          const idNorm = normalizeId(e.id || "");
+          const name = String(e.name || "").toLowerCase();
+          if (
+            cleanQ.length >= 3 &&
+            (idNorm.includes(cleanQ) || cleanQ.includes(idNorm) || name.includes(nameQ) || nameQ.includes(name.split(" ")[0] || ""))
+          ) {
+            emp = e;
+          }
+        }
+      }
 
       if (!emp) {
-        showToast("ID/Nama Karyawan atau Kode PIN tidak cocok.", "error");
+        const sample = (st.employees || []).slice(0, 4).map((e: any) => `${e.id} / PIN ${e.pin}`).join(" · ");
+        showToast(
+          sample
+            ? `ID/PIN tidak cocok. Contoh terdaftar: ${sample}`
+            : "ID/Nama atau PIN tidak cocok. Hubungi admin untuk cek data karyawan.",
+          "error"
+        );
         return;
       }
 
