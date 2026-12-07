@@ -164,6 +164,22 @@ const CUSTOM_LUXURY_CSS = `
     box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.18) !important;
     outline: none !important;
   }
+
+  .mfr-login-intro { position:fixed; inset:0; z-index:99999; display:flex; align-items:center; justify-content:center; overflow:hidden; background:radial-gradient(ellipse at 50% 55%,rgba(90,45,145,.42),transparent 48%),linear-gradient(145deg,#05040a,#10091b 55%,#050407); color:#fff; animation:mfrIntroFade .55s ease both; }
+  .mfr-login-intro::before,.mfr-login-intro::after { content:""; position:absolute; width:85vmax; height:85vmax; border:1px solid rgba(246,190,65,.26); border-radius:50%; box-shadow:0 0 40px rgba(245,184,55,.18),inset 0 0 50px rgba(147,80,255,.12); animation:mfrOrbit 5s linear infinite; }
+  .mfr-login-intro::after { width:65vmax;height:65vmax;border-color:rgba(164,111,255,.3);animation-duration:7s;animation-direction:reverse; }
+  .mfr-intro-particles { position:absolute; inset:0; opacity:.65; background-image:radial-gradient(#ffe8a1 1px,transparent 1.5px),radial-gradient(#b99aff 1px,transparent 1.5px);background-size:73px 73px,113px 113px;background-position:0 0,31px 47px;animation:mfrParticles 12s linear infinite; }
+  .mfr-intro-panel { position:relative;z-index:2;width:min(92vw,560px);padding:34px 22px;text-align:center;border:1px solid rgba(245,198,83,.48);border-radius:30px;background:linear-gradient(145deg,rgba(28,20,38,.88),rgba(5,6,13,.9));box-shadow:0 0 70px rgba(184,123,255,.2),0 0 36px rgba(245,190,65,.16),inset 0 1px rgba(255,255,255,.14);backdrop-filter:blur(18px);animation:mfrPanelIn .8s cubic-bezier(.2,.8,.2,1) both; }
+  .mfr-intro-mark { width:82px;height:82px;margin:0 auto 14px;border-radius:25px;display:grid;place-items:center;font-size:42px;color:#fff1b8;background:linear-gradient(145deg,#fff0a6,#c58a22 48%,#6d3c10);box-shadow:0 0 34px rgba(255,196,65,.48),inset 0 2px 5px #fff7d2;animation:mfrMarkPulse 1.8s ease-in-out infinite; }
+  .mfr-intro-title { font-weight:900;letter-spacing:.08em;font-size:clamp(22px,5vw,34px);background:linear-gradient(100deg,#fff4c5,#e6ad35,#fff0ad);background-clip:text;-webkit-background-clip:text;color:transparent;text-shadow:0 0 24px rgba(240,184,63,.22); }
+  .mfr-intro-status { display:inline-flex;align-items:center;gap:9px;margin:22px auto 10px;padding:11px 22px;border:1px solid #e8b94c;border-radius:999px;color:#ffe7a1;font-weight:900;letter-spacing:.12em;box-shadow:0 0 24px rgba(240,184,63,.2); }
+  .mfr-intro-status i { width:9px;height:9px;border-radius:50%;background:#ffd86d;box-shadow:0 0 14px #ffd86d; }
+  .mfr-intro-sub { color:#d8cce9;font-size:13px; }
+  .mfr-intro-progress { height:5px;margin:25px auto 0;max-width:310px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden; }
+  .mfr-intro-progress span { display:block;width:100%;height:100%;transform:scaleX(0);transform-origin:left;background:linear-gradient(90deg,#a66bff,#ffe08a,#d69a27);box-shadow:0 0 16px #f4c35d;animation:mfrProgress 3.25s linear forwards; }
+  .mfr-intro-sound { position:absolute;right:16px;bottom:16px;z-index:3;border:1px solid rgba(255,226,155,.4);border-radius:999px;background:rgba(10,8,18,.75);color:#f8e5b0;padding:9px 13px;font-size:12px; }
+  @keyframes mfrIntroFade { from{opacity:0}to{opacity:1} } @keyframes mfrOrbit { to{transform:rotate(360deg)} } @keyframes mfrParticles { to{background-position:0 -220px,31px -180px} } @keyframes mfrPanelIn { from{opacity:0;transform:translateY(24px) scale(.94)}to{opacity:1;transform:translateY(0) scale(1)} } @keyframes mfrMarkPulse { 50%{transform:scale(1.06);box-shadow:0 0 48px rgba(255,196,65,.72)} } @keyframes mfrProgress { to{transform:scaleX(1)} }
+  @media(prefers-reduced-motion:reduce){.mfr-login-intro *,.mfr-login-intro::before,.mfr-login-intro::after{animation-duration:.01ms!important;animation-iteration-count:1!important}}
 `;
 
 export default function FastAbsensiProApp() {
@@ -4277,6 +4293,71 @@ export default function FastAbsensiProApp() {
       }
     };
 
+    let mfrIntroLastSession = "";
+    let mfrIntroTimer: ReturnType<typeof setTimeout> | null = null;
+    let mfrIntroSoundEnabled = true;
+
+    function playMfrLoginChime() {
+      try {
+        if (!mfrIntroSoundEnabled) return;
+        const AudioCtor = (window as any).AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtor) return;
+        const ctx = new AudioCtor();
+        const master = ctx.createGain();
+        master.gain.setValueAtTime(0.0001, ctx.currentTime);
+        master.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + 0.08);
+        master.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 1.65);
+        master.connect(ctx.destination);
+        [523.25, 659.25, 783.99, 1046.5].forEach((hz, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = hz;
+          gain.gain.setValueAtTime(0.0001, ctx.currentTime + i * 0.11);
+          gain.gain.exponentialRampToValueAtTime(0.32 / (i + 1), ctx.currentTime + i * 0.11 + 0.035);
+          gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + i * 0.11 + 0.62);
+          osc.connect(gain); gain.connect(master);
+          osc.start(ctx.currentTime + i * 0.11); osc.stop(ctx.currentTime + i * 0.11 + 0.68);
+        });
+        window.setTimeout(() => { try { ctx.close(); } catch {} }, 2200);
+      } catch {}
+    }
+
+    function showMfrLoginIntro(role: string, displayName: string) {
+      document.getElementById("mfr-login-intro")?.remove();
+      if (mfrIntroTimer) window.clearTimeout(mfrIntroTimer);
+      const roleLabel = role === "admin" ? "ADMINISTRATOR" : "KARYAWAN";
+      const overlay = document.createElement("div");
+      overlay.id = "mfr-login-intro";
+      overlay.className = "mfr-login-intro";
+      overlay.innerHTML = `
+        <div class="mfr-intro-particles"></div>
+        <div class="mfr-intro-panel">
+          <div class="mfr-intro-mark">✓</div>
+          <div class="mfr-intro-title">FAST ABSENSI PRO</div>
+          <div style="font-size:12px;letter-spacing:.35em;color:#d9c7ff;margin-top:3px">M F R</div>
+          <div class="mfr-intro-status"><i></i> LOGIN BERHASIL</div>
+          <div style="font-size:18px;font-weight:800;margin:8px 0;color:#fff">${roleLabel}</div>
+          <div class="mfr-intro-sub">Selamat datang, ${String(displayName || roleLabel).replace(/[&<>"']/g, "")}</div>
+          <div class="mfr-intro-sub" style="margin-top:7px">Menyiapkan dashboard aman Anda...</div>
+          <div class="mfr-intro-progress"><span></span></div>
+        </div>
+        <button type="button" class="mfr-intro-sound" aria-label="Aktifkan atau matikan suara">♫ Suara Aktif</button>`;
+      document.body.appendChild(overlay);
+      const soundButton = overlay.querySelector("button");
+      soundButton?.addEventListener("click", () => {
+        mfrIntroSoundEnabled = !mfrIntroSoundEnabled;
+        if (soundButton) soundButton.textContent = mfrIntroSoundEnabled ? "♫ Suara Aktif" : "♫ Suara Mati";
+        if (mfrIntroSoundEnabled) playMfrLoginChime();
+      });
+      playMfrLoginChime();
+      mfrIntroTimer = window.setTimeout(() => {
+        overlay.style.transition = "opacity .45s ease";
+        overlay.style.opacity = "0";
+        window.setTimeout(() => overlay.remove(), 480);
+      }, 3500);
+    }
+
     function renderAll() {
       const st = getState();
       const customApk = st.settings.customApkLogo;
@@ -4321,6 +4402,15 @@ export default function FastAbsensiProApp() {
       updateDeviceAndFullscreenBadges();
 
       const sess = getActiveSession();
+      if (!sess) {
+        mfrIntroLastSession = "";
+      } else {
+        const sessionStamp = String(sess.role || "") + ":" + String((sess as any).id || (sess as any).employeeId || (sess as any).name || "");
+        if (sessionStamp !== mfrIntroLastSession) {
+          mfrIntroLastSession = sessionStamp;
+          showMfrLoginIntro(String(sess.role || "employee"), String((sess as any).name || (sess as any).employeeName || "Pengguna"));
+        }
+      }
       const loginGate = document.getElementById("login-gate");
       const empDash = document.getElementById("employee-dashboard");
       const adminDash = document.getElementById("admin-dashboard");
