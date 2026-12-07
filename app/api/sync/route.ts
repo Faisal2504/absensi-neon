@@ -19,23 +19,8 @@ function json(body: any, status = 200) {
   return NextResponse.json(body, { status, headers: corsHeaders() });
 }
 
-function resolveEnv(): Record<string, any> | undefined {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const mod = require("@cloudflare/next-on-pages");
-    const ctx = mod?.getRequestContext?.();
-    if (ctx?.env) return ctx.env as Record<string, any>;
-  } catch (_) {}
-  return undefined;
-}
-
 async function getReadyDb() {
-  const env = resolveEnv();
-  if (env) {
-    try {
-      return await ensureTable(env as any);
-    } catch (_) {}
-  }
+  // lib/db di repo Anda: ensureTable() tanpa argumen (env dibaca di dalam getDb)
   return await ensureTable();
 }
 
