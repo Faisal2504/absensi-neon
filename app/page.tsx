@@ -4,7 +4,7 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.4.3";
+const APP_VERSION = "V.1.0.4.4";
 const SERVER_SYNC_CODE = "MFR-SYNC-20261207-B";
 // ============================================================
 
@@ -806,7 +806,10 @@ export default function FastAbsensiProApp() {
         employees,
         settings: mergedSettings,
         records: Array.isArray(raw.records) ? raw.records : [],
-        lateAlerts: Array.isArray(raw.lateAlerts) ? raw.lateAlerts : [],
+        lateAlerts: (Array.isArray(raw.lateAlerts) ? raw.lateAlerts : []).filter((a: any) => {
+          const del = new Set((Array.isArray(raw.deletedLateAlertIds) ? raw.deletedLateAlertIds : []).map(String));
+          return a && a.id && !del.has(String(a.id));
+        }),
         departureBoards: Array.isArray(raw.departureBoards) ? raw.departureBoards : [],
         departureBoardsUpdatedAt: Number(raw.departureBoardsUpdatedAt) || 0,
         bugLogs: Array.isArray(raw.bugLogs) ? raw.bugLogs : [],
@@ -2634,15 +2637,32 @@ export default function FastAbsensiProApp() {
           if (authMarker) rec.authMarkerIn = authMarker;
         }
         if (isLate) {
-          st.lateAlerts.unshift({
-            id: `LATE-${emp.id}-${todayKey}-${Date.now()}`,
-            recId: rec.id,
-            empId: emp.id,
-            empName: emp.name,
-            dateKey: todayKey,
-            timeIn: timeStr,
-            lateMinutes
-          });
+          if (!Array.isArray(st.lateAlerts)) st.lateAlerts = [];
+          if (!Array.isArray(st.deletedLateAlertIds)) st.deletedLateAlertIds = [];
+          const delSet = new Set(st.deletedLateAlertIds.map(String));
+          // Satu notifikasi per karyawan per hari — hindari spam & data dobel
+          const existsToday = st.lateAlerts.some(
+            (a: any) => a && a.empId === emp.id && a.dateKey === todayKey && !delSet.has(String(a.id))
+          );
+          if (!existsToday) {
+            st.lateAlerts.unshift({
+              id: `LATE-${emp.id}-${todayKey}`,
+              recId: rec.id,
+              empId: emp.id,
+              empName: emp.name,
+              dateKey: todayKey,
+              timeIn: timeStr,
+              lateMinutes
+            });
+          } else {
+            // Perbarui menit telat pada entri yang sama
+            st.lateAlerts = st.lateAlerts.map((a: any) => {
+              if (a && a.empId === emp.id && a.dateKey === todayKey && !delSet.has(String(a.id))) {
+                return { ...a, timeIn: timeStr, lateMinutes, recId: rec.id };
+              }
+              return a;
+            });
+          }
         }
         saveState(st, true, false, true);
         w.speakAttendanceVoice("MASUK", shiftDef.code, isLate);
@@ -3453,11 +3473,109 @@ export default function FastAbsensiProApp() {
     w.deleteLateAlert = (alertId: string) => {
       if (!requireAdminPrivilege("Hapus Notifikasi Telat")) return;
       const st = getState();
-      st.lateAlerts = st.lateAlerts.filter((a: any) => a.id !== alertId);
+      const id = String(alertId || "");
+      if (!id) return;
+      if (!Array.isArray(st.deletedLateAlertIds)) st.deletedLateAlertIds = [];
+      if (!st.deletedLateAlertIds.includes(id)) st.deletedLateAlertIds.push(id);
+      // Batasi tombstone agar tidak membesarkan state (max 500 id terakhir)
+      if (st.deletedLateAlertIds.length > 500) {
+        st.deletedLateAlertIds = st.deletedLateAlertIds.slice(-500);
+      }
+      st.lateAlerts = (st.lateAlerts || []).filter((a: any) => String(a.id) !== id);
+      // forceReplace + immediate push agar Turso tidak mengembalikan data terhapus
       saveState(st, true, true, true);
       renderAll();
-      showToast("Riwayat notifikasi keterlambatan dihapus.", "info");
+      showToast("Notifikasi telat dihapus permanen (tidak akan kembali dari server).", "success");
     };
+
+    w.clearAllLateAlertsPermanent = () => {
+      if (!requireAdminPrivilege("Hapus Semua Notifikasi Telat")) return;
+      if (!confirm("Hapus SEMUA riwayat keterlambatan secara PERMANEN dari server? Tindakan ini tidak bisa dibatalkan otomatis.")) return;
+      const st = getState();
+      if (!Array.isArray(st.deletedLateAlertIds)) st.deletedLateAlertIds = [];
+      (st.lateAlerts || []).forEach((a: any) => {
+        const id = String(a?.id || "");
+        if (id && !st.deletedLateAlertIds.includes(id)) st.deletedLateAlertIds.push(id);
+      });
+      if (st.deletedLateAlertIds.length > 500) {
+        st.deletedLateAlertIds = st.deletedLateAlertIds.slice(-500);
+      }
+      st.lateAlerts = [];
+      saveState(st, true, true, true);
+      renderAll();
+      showToast("Semua notifikasi keterlambatan dihapus permanen dari server.", "success");
+    };
+
+    w.runGrokAssistCommand = async (preset?: string) => {
+      if (!requireAdminPrivilege("Grok Assist")) return;
+      const inputEl = document.getElementById("grok-assist-input") as HTMLTextAreaElement | null;
+      const logEl = document.getElementById("grok-assist-log");
+      const cmd = String(preset || inputEl?.value || "").trim().toLowerCase();
+      const log = (msg: string) => {
+        if (logEl) {
+          const ts = new Date().toLocaleTimeString("id-ID");
+          logEl.textContent = `[${ts}] ${msg}\n` + (logEl.textContent || "");
+        }
+        showToast(msg.slice(0, 120), "info");
+      };
+      if (!cmd) {
+        log("Perintah kosong. Contoh: diagnosa | sync turso | hapus semua telat | status data");
+        return;
+      }
+
+      // Baca-saja: tidak ubah data
+      if (cmd.includes("diagnosa") || cmd.includes("status")) {
+        const st = getState();
+        const empN = (st.employees || []).length;
+        const recN = (st.records || []).length;
+        const lateN = (st.lateAlerts || []).length;
+        const delLate = (st.deletedLateAlertIds || []).length;
+        log(`Diagnosa: karyawan=${empN}, absensi=${recN}, notif telat=${lateN}, tombstone telat=${delLate}, sync=${SERVER_SYNC_CODE}, versi=${APP_VERSION}. Data tidak diubah.`);
+        return;
+      }
+
+      if (cmd.includes("sync") || cmd.includes("turso")) {
+        log("Menarik & mendorong sinkron Turso (tanpa hapus data)...");
+        try {
+          await pullStateFromCloud();
+          const st = getState();
+          await pushStateToCloud(st, false);
+          updateRealtimeBadge(true);
+          log("Sync Turso selesai. Data dipertahankan.");
+        } catch (e: any) {
+          updateRealtimeBadge(false);
+          log("Sync gagal: " + String(e?.message || e));
+        }
+        return;
+      }
+
+      // Aksi destruktif: WAJIB konfirmasi admin
+      if (cmd.includes("hapus semua telat") || cmd.includes("clear late") || cmd.includes("hapus telat")) {
+        if (!confirm("IZIN ADMIN: Hapus SEMUA notifikasi keterlambatan secara permanen dari server?")) {
+          log("Dibatalkan admin — data telat tidak diubah.");
+          return;
+        }
+        w.clearAllLateAlertsPermanent?.();
+        log("Semua notifikasi telat dihapus permanen atas izin admin.");
+        return;
+      }
+
+      if (cmd.includes("hapus bug") || cmd.includes("clear bug")) {
+        if (!confirm("IZIN ADMIN: Bersihkan log bug server?")) {
+          log("Dibatalkan admin.");
+          return;
+        }
+        const st = getState();
+        st.bugLogs = [];
+        saveState(st, true, true, true);
+        renderAll();
+        log("Log bug dibersihkan atas izin admin.");
+        return;
+      }
+
+      log("Perintah tidak dikenali. Gunakan: diagnosa | sync turso | hapus semua telat | hapus bug. Grok Assist tidak mengubah data asli tanpa izin admin.");
+    };
+
 
     w.announceLateVoice = (alertId: string) => {
       if (!requireAdminPrivilege("Suara Pemberitahuan Telat")) return;
@@ -5172,11 +5290,32 @@ export default function FastAbsensiProApp() {
 
                 {/* 4. RIWAYAT NOTIFIKASI KETERLAMBATAN MASUK */}
                 <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <h3 className="text-xs font-black uppercase text-rose-300">4. Riwayat Notifikasi Keterlambatan Masuk</h3>
-                    <span className="text-[10px] text-zinc-400">Reset otomatis tiap bulan • Edit &amp; Hapus</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] text-zinc-400">Hapus = permanen di server</span>
+                      <button type="button" onClick={() => (window as any).clearAllLateAlertsPermanent?.()} className="px-2.5 py-1 rounded-lg bg-rose-700/80 border border-rose-400/50 text-rose-50 text-[10px] font-black cursor-pointer">Hapus Semua Permanen</button>
+                    </div>
                   </div>
                   <div id="admin-late-alerts-list" className="space-y-2" />
+                </div>
+
+                {/* GROK ASSIST — Panel perintah admin (konfirmasi wajib untuk aksi ubah data) */}
+                <div id="admin-grok-assist-panel" className="obsidian-gold-card rounded-3xl p-4 space-y-3 border border-violet-500/40">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <h3 className="text-xs font-black uppercase text-violet-300">Grok Assist · Panel Perintah Admin</h3>
+                      <p className="text-[10px] text-zinc-400 mt-0.5">Perintah lokal di perangkat ini. Aksi ubah data selalu minta izin admin. Tidak menulis ulang kode hosting.</p>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-violet-500/20 border border-violet-400/40 text-violet-200 text-[9px] font-black">ADMIN ONLY</span>
+                  </div>
+                  <textarea id="grok-assist-input" rows={3} placeholder="Contoh: hapus semua telat | sync turso | diagnosa server | status data" className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-violet-400/30 text-[11px] text-zinc-100 placeholder-zinc-500" />
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.()} className="px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-black cursor-pointer">Jalankan Perintah</button>
+                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.("diagnosa")} className="px-3 py-2 rounded-xl bg-zinc-800 border border-zinc-500/40 text-zinc-100 text-[11px] font-bold cursor-pointer">Diagnosa</button>
+                    <button type="button" onClick={() => (window as any).runGrokAssistCommand?.("sync turso")} className="px-3 py-2 rounded-xl bg-emerald-800/80 border border-emerald-400/40 text-emerald-100 text-[11px] font-bold cursor-pointer">Sync Turso</button>
+                  </div>
+                  <pre id="grok-assist-log" className="max-h-40 overflow-auto rounded-xl bg-black/60 border border-violet-500/20 p-2 text-[10px] text-violet-100/90 whitespace-pre-wrap font-mono">Siap menerima perintah admin. Ketik lalu Jalankan.</pre>
                 </div>
 
                 {/* 4c. PAPAN HUKUMAN PUSH UP & LARI */}
