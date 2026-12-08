@@ -154,7 +154,7 @@ export function initServerV2Guard(deps: {
   const pullCrossDeviceRealtime = async (forceFull = false) => {
     if (!navigator.onLine || _reloadingCode) return;
     try {
-      const res = await fetch(\`/api/sync?since=\${forceFull ? 0 : 0}&mode=full&_t=\${Date.now()}\`);
+      const res = await fetch(`/api/sync?since=${forceFull ? 0 : 0}&mode=full&_t=${Date.now()}`);
       const data = await res.json().catch(() => null);
       if (!data?.ok || !data?.state) return;
 
