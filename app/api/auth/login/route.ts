@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
-    const clonedReq = req.clone();
+    const clonedReq = request.clone();
     const peekBody: any = await clonedReq.json().catch(() => ({}));
     const peekRole = String(peekBody?.role || "admin").toLowerCase();
     const peekPin = String(peekBody?.pin || peekBody?.password || "").trim();
