@@ -836,7 +836,91 @@ export default function FastAbsensiProApp() {
 
     
     // === ETERNAL ADMIN VAULT & LIGHTWEIGHT KARYAWAN SYNC ===
-    const ETERNAL_VAULT_STORAGE_KEY = "MFR_ETERNAL_ADMIN_VAULT_V1";
+    
+const _tc = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("mfr_turso_1pintu") : null;
+async function compressImageDataUrlFast(u: string): Promise<string> {
+  if (typeof u !== "string" || !u.startsWith("data:image/") || u.length < 65000) return u;
+  return await new Promise((res) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const m = 560; let w = img.width || m, h = img.height || m;
+        if (w > m || h > m) { if (w >= h) { h = Math.round((h * m) / w); w = m; } else { w = Math.round((w * m) / h); h = m; } }
+        const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+        const ctx = cv.getContext("2d"); if (!ctx) return res(u);
+        ctx.drawImage(img, 0, 0, w, h);
+        const out = cv.toDataURL("image/jpeg", 0.64);
+        res(out.length < u.length ? out : u);
+      } catch (_) { res(u); }
+    };
+    img.onerror = () => res(u);
+    img.src = u;
+  });
+}
+function purgeLocalPhotos(o: any) {
+  try {
+    const id = String(o?.recordId || "").trim(), side = String(o?.side || "").trim(), url = String(o?.photoUrl || "").trim();
+    const fm: any = { in: "photoIn", out: "photoOut", izin: "izinPhoto" };
+    for (const s of [window.localStorage, window.sessionStorage]) {
+      if (!s) continue;
+      for (let i = 0; i < s.length; i++) {
+        const k = s.key(i); if (!k) continue;
+        const raw = s.getItem(k); if (!raw || (!raw.startsWith("{") && !raw.startsWith("["))) continue;
+        try {
+          const d = JSON.parse(raw); let mod = false;
+          for (const a of ["records", "lateAlerts"]) {
+            if (!Array.isArray(d?.[a])) continue;
+            if (id && o?.deleteWholeRecord) { const b = d[a].length; d[a] = d[a].filter((x: any) => String(x?.id) !== id); if (d[a].length !== b) mod = true; }
+            for (const it of d[a]) {
+              if (!it) continue;
+              for (const [sk, fn] of Object.entries(fm)) {
+                if ((id && String(it.id) === id && (!side || side === sk)) || (url && String(it[fn as string] || "") === url)) {
+                  if (it[fn as string]) { it[fn as string] = ""; it[fn + "FileId"] = ""; mod = true; }
+                }
+              }
+            }
+          }
+          if (mod) s.setItem(k, JSON.stringify(d));
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
+(window as any).purgePhotoPermanently = async (o: any) => {
+  purgeLocalPhotos(o);
+  try { saveState(getState(), false, false, false); if (typeof renderAll === "function") renderAll(); } catch (_) {}
+  await fetch("/api/photo-purge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(o) }).catch(() => {});
+  if (_tc) _tc.postMessage({ t: "PURGE", at: Date.now() });
+};
+(window as any).pushEmployeeAttendanceRealtime = async (rec: any) => {
+  if (!rec?.id) return;
+  const cr = { ...rec };
+  for (const [f, s] of [["photoIn", "in"], ["photoOut", "out"], ["izinPhoto", "izin"]] as const) {
+    if (typeof cr[f] === "string" && cr[f].startsWith("data:image/")) {
+      cr[f] = await compressImageDataUrlFast(cr[f]);
+      const r = await fetch("/api/imagekit/upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ file: cr[f], image: cr[f], dataUrl: cr[f], fileName: `absen_${cr.empId || "e"}_${s}_${Date.now()}.jpg` }) }).catch(() => null);
+      const j = r ? await r.json().catch(() => null) : null;
+      if (j?.ok && j?.url) { cr[f] = j.url; if (j.fileId) cr[f + "FileId"] = j.fileId; }
+    }
+  }
+  await fetch("/api/absen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ record: cr, role: "karyawan" }) }).catch(() => {});
+  try {
+    const st = getState(); const idx = (st.records || []).findIndex((x: any) => String(x?.id) === String(cr.id));
+    if (idx >= 0) st.records[idx] = { ...st.records[idx], ...cr }; else st.records = [...(st.records || []), cr];
+    saveState(st, true, false, true);
+  } catch (_) {}
+  if (_tc) _tc.postMessage({ t: "SYNC", at: Date.now() });
+};
+if (typeof window !== "undefined" && !(window as any)._turboRtOn) {
+  (window as any)._turboRtOn = true;
+  const syncNow = () => { if (typeof pullStateFromCloud === "function") pullStateFromCloud().catch(() => {}); };
+  setInterval(() => { if (document.visibilityState === "visible" && navigator.onLine) syncNow(); }, 3000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); });
+  window.addEventListener("online", syncNow);
+  if (_tc) _tc.onmessage = syncNow;
+}
+
+const ETERNAL_VAULT_STORAGE_KEY = "MFR_ETERNAL_ADMIN_VAULT_V1";
 
     function detectActiveAppRole(): "admin" | "karyawan" {
       try {
@@ -1206,7 +1290,7 @@ export default function FastAbsensiProApp() {
       return { ok: false, url: dataUrl };
     }
 
-    async function deleteImageKitFile(fileId: string) {
+    async function ((window as any).purgePhotoPermanently ? (window as any).purgePhotoPermanently({ fileId: fileId: string }) : fetch("/api/photo-purge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileId: fileId: string }) }).catch(() => {})) {
       if (!fileId) return;
       try {
         await fetch("/api/imagekit/delete", {
