@@ -4,7 +4,7 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.4.8";
+const APP_VERSION = "V.1.0.4.9";
 const SERVER_SYNC_CODE = "MFR-SYNC-20261207-B";
 // ============================================================
 
@@ -231,6 +231,17 @@ export default function FastAbsensiProApp() {
     const SYSTEM_CHANGELOG = [
       {
         version: APP_VERSION,
+        date: "2026-12-08",
+        notes: [
+          "Cooldown absen dihapus permanen — absen kembali normal",
+          "Turso menjadi sumber utama data (realtime sync dipercepat)",
+          "Lock sync dipisah (pull & push tidak saling blokir)",
+          "Retry Turso ditingkatkan ke 6x dengan recovery lebih baik",
+          "Polling realtime setiap 800ms"
+        ]
+      },
+      {
+        version: "V.1.0.4.8",
         date: "2026-12-06",
         notes: [
           "Keamanan akses admin diperkuat (satu kredensial aktif)",
@@ -589,7 +600,7 @@ export default function FastAbsensiProApp() {
       adminPin: "252325",
       adminEmail: "muhammadfaisal250497@gmail.com",
       gpsRadiusMeters: 150,
-      cooldownHours: 7,
+      cooldownHours: 0,
       lateToleranceMinutes: 1,
       cloudWorkerUrl: "",
       customApkLogo: "",
@@ -703,7 +714,8 @@ export default function FastAbsensiProApp() {
 
     let _memoryState: any = null;
     let _memorySession: any = null;
-    let _isSyncingNow = false;
+    let _isPulling = false;
+    let _isPushing = false;
     let _lastLocalBoardMutationAt = 0;
 
     // BroadcastChannel untuk sinkronisasi instan antar tab/jendela di Windows Chrome & Android
@@ -1005,10 +1017,9 @@ export default function FastAbsensiProApp() {
 
     async function pushStateToCloud(stateObj: any, forceReplace = false) {
       const syncUrl = getSyncEndpointUrl(stateObj);
-      if (_isSyncingNow) {
-        // Antre push singkat agar tidak bentrok
+      if (_isPushing) {
         clearTimeout(_cloudPushTimer);
-        _cloudPushTimer = setTimeout(() => { pushStateToCloud(stateObj, forceReplace); }, 400);
+        _cloudPushTimer = setTimeout(() => { pushStateToCloud(stateObj, forceReplace); }, 200);
         return false;
       }
       // Lindungi database Turso: jangan kirim state kosong/default yang akan menimpa data penuh.
@@ -1020,10 +1031,10 @@ export default function FastAbsensiProApp() {
           return false;
         }
       } catch (e) {}
-      _isSyncingNow = true;
+      _isPushing = true;
       let lastErr: any = null;
       try {
-        for (let attempt = 1; attempt <= 5; attempt++) {
+        for (let attempt = 1; attempt <= 6; attempt++) {
           try {
             const res = await fetch(syncUrl, {
               method: "POST",
@@ -1035,39 +1046,40 @@ export default function FastAbsensiProApp() {
             if (!res.ok || !data || data.ok !== true) {
               throw new Error(data?.error || `HTTP ${res.status}: Turso POST gagal`);
             }
-            // Terima ok:true meski state kosong — pakai state yang dikirim
             const baseState = (data.state && typeof data.state === "object") ? data.state : stateObj;
             const synced = sanitizeState(baseState);
             if (_lastLocalBoardMutationAt > (synced.departureBoardsUpdatedAt || 0)) {
               synced.departureBoards = stateObj.departureBoards;
               synced.departureBoardsUpdatedAt = _lastLocalBoardMutationAt;
             }
+            // Paksa cooldown 0
+            if (synced.settings) synced.settings.cooldownHours = 0;
             _memoryState = synced;
             const s = JSON.stringify(synced);
             try { localStorage.setItem(STORAGE_KEY_PRIMARY, s); } catch (e) {}
             try { localStorage.setItem(STORAGE_KEY_MIRROR, s); } catch (e) {}
             saveToIndexedDbVault(synced);
             broadcastStateInstant(synced);
-            updateRealtimeBadge(true);
+            updateRealtimeBadge(true, "● TURSO SYNC AKTIF");
             return true;
           } catch (e) {
             lastErr = e;
-            await new Promise((r) => setTimeout(r, 400 * attempt));
+            await new Promise((r) => setTimeout(r, 300 * attempt));
           }
         }
         console.error("Turso sync POST failed:", lastErr);
         updateRealtimeBadge(false);
         return false;
       } finally {
-        _isSyncingNow = false;
+        _isPushing = false;
       }
     }
 
     async function pullStateFromCloud() {
-      if (_isSyncingNow) return;
+      if (_isPulling) return;
       const st = getState();
       const syncUrl = getSyncEndpointUrl(st);
-      _isSyncingNow = true;
+      _isPulling = true;
       try {
         let data: any = null;
         let lastErr: any = null;
@@ -1108,7 +1120,8 @@ export default function FastAbsensiProApp() {
           const mergedSettings = Object.assign({}, remote.settings || {}, {
             systemMasterLock: false,
             serverSyncCode: SERVER_SYNC_CODE,
-            lockedCoreSignature: SYSTEM_IMMUTABLE_CORE.engineVersion
+            lockedCoreSignature: SYSTEM_IMMUTABLE_CORE.engineVersion,
+            cooldownHours: 0
           });
 
           const merged = sanitizeState({
@@ -1196,7 +1209,7 @@ export default function FastAbsensiProApp() {
         console.error("Turso sync GET failed:", e);
         updateRealtimeBadge(false);
       } finally {
-        _isSyncingNow = false;
+        _isPulling = false;
       }
     }
 
@@ -1893,30 +1906,16 @@ export default function FastAbsensiProApp() {
 
       const hasIn = !!(rec && rec.timeIn && String(rec.timeIn) !== "-");
       const hasOut = !!(rec && rec.timeOut && String(rec.timeOut) !== "-");
-      const cooldownH = Math.max(0, Number(st.settings?.cooldownHours) || 0);
 
-      const parseTodayTime = (t: string) => {
-        if (!t || t === "-") return 0;
-        const parts = String(t).split(":").map((x) => parseInt(x, 10) || 0);
-        const d = new Date();
-        d.setHours(parts[0], parts[1] || 0, parts[2] || 0, 0);
-        return d.getTime();
-      };
-
-      let lastAt = 0;
-      if (rec) lastAt = Math.max(parseTodayTime(rec.timeIn), parseTodayTime(rec.timeOut));
-      const cooldownMs = cooldownH * 3600 * 1000;
-      const cooldownActive = lastAt > 0 && cooldownH > 0 && (Date.now() - lastAt) < cooldownMs;
-      const cooldownLeftMin = cooldownActive ? Math.ceil((cooldownMs - (Date.now() - lastAt)) / 60000) : 0;
-
+      // Cooldown dinonaktifkan permanen — absen kembali normal (hanya cek hasIn/hasOut)
       return {
         rec,
         hasIn,
         hasOut,
         canMasuk: !hasIn,
         canKeluar: hasIn && !hasOut,
-        cooldownActive,
-        cooldownLeftMin
+        cooldownActive: false,
+        cooldownLeftMin: 0
       };
     }
 
@@ -1959,32 +1958,26 @@ export default function FastAbsensiProApp() {
       const btnIn = document.getElementById("btn-emp-absen-masuk") as HTMLButtonElement | null;
       const btnOut = document.getElementById("btn-emp-absen-keluar") as HTMLButtonElement | null;
       const info = document.getElementById("emp-absen-cooldown-info");
-      const cdH = Number(getState().settings?.cooldownHours) || 0;
 
-      // Cooldown 0 = tidak mengunci pasangan tombol; record dihapus admin = hasIn/hasOut false = buka lagi
+      // Cooldown dihapus — absen normal berdasarkan status hari ini saja
       if (btnIn) {
         if (!state.canMasuk) setAbsenBtnOff(btnIn, "SUDAH ABSEN MASUK");
-        else if (state.cooldownActive) setAbsenBtnOff(btnIn, "COOLDOWN");
         else setAbsenBtnOn(btnIn, "ABSEN MASUK", "in");
       }
       if (btnOut) {
         if (state.hasOut) setAbsenBtnOff(btnOut, "SUDAH ABSEN KELUAR");
         else if (!state.hasIn) setAbsenBtnOff(btnOut, "ABSEN KELUAR");
-        else if (state.cooldownActive) setAbsenBtnOff(btnOut, "COOLDOWN " + state.cooldownLeftMin + "m");
         else setAbsenBtnOn(btnOut, "ABSEN KELUAR", "out");
       }
       if (info) {
         if (state.hasOut) {
-          info.textContent = `✓ Siklus hari ini selesai (MASUK+KELUAR). Tombol OFF. Aktif lagi besok atau jika admin hapus data.`;
+          info.textContent = `✓ Siklus hari ini selesai (MASUK+KELUAR). Tombol aktif lagi besok atau jika admin hapus data.`;
           info.className = "text-[11px] text-emerald-300 font-semibold";
-        } else if (state.cooldownActive) {
-          info.textContent = `⏳ Cooldown aktif ${state.cooldownLeftMin} menit (aturan admin ${cdH} jam). Kedua tombol terkunci abu-abu.`;
-          info.className = "text-[11px] text-rose-300 font-semibold";
         } else if (state.hasIn && !state.hasOut) {
-          info.textContent = `✓ Sudah absen MASUK. Tombol MASUK OFF. Silakan absen KELUAR.`;
+          info.textContent = `✓ Sudah absen MASUK. Silakan absen KELUAR kapan saja.`;
           info.className = "text-[11px] text-amber-200 font-semibold";
         } else {
-          info.textContent = `Siap absen masuk. Cooldown server admin: ${cdH} jam setelah aksi (0 = tanpa kunci).`;
+          info.textContent = `Siap absen masuk. Tidak ada cooldown — absen bebas setelah status hari ini.`;
           info.className = "text-[11px] text-zinc-400";
         }
       }
@@ -2004,13 +1997,11 @@ export default function FastAbsensiProApp() {
       const state = getEmployeeTodayAttendanceState(empId);
       if (btnIn) {
         if (!state.canMasuk) setAbsenBtnOff(btnIn, "SUDAH ABSEN MASUK");
-        else if (state.cooldownActive) setAbsenBtnOff(btnIn, "COOLDOWN");
         else setAbsenBtnOn(btnIn, "ABSEN MASUK", "in");
       }
       if (btnOut) {
         if (state.hasOut) setAbsenBtnOff(btnOut, "SUDAH ABSEN KELUAR");
         else if (!state.hasIn) setAbsenBtnOff(btnOut, "ABSEN KELUAR");
-        else if (state.cooldownActive) setAbsenBtnOff(btnOut, "COOLDOWN " + state.cooldownLeftMin + "m");
         else setAbsenBtnOn(btnOut, "ABSEN KELUAR", "out");
       }
     }
@@ -2127,11 +2118,7 @@ export default function FastAbsensiProApp() {
       if (!emp) return;
 
       const att = getEmployeeTodayAttendanceState(emp.id);
-      if (att.cooldownActive && Number(st.settings?.cooldownHours || 0) > 0) {
-        showToast(`Cooldown masih cooldown ${att.cooldownLeftMin} menit (aturan admin). Tombol terkunci sampai cooldown habis, cooldown di-set 0, atau admin hapus data absen.`, "warning");
-        updateEmployeeAbsenButtons();
-        return;
-      }
+      // Cooldown dihapus permanen
       if (mode === "MASUK" && !att.canMasuk) {
         showToast("Anda sudah absen MASUK hari ini. Tombol aktif lagi jika admin menghapus data atau hari berganti.", "warning");
         return;
@@ -2166,11 +2153,7 @@ export default function FastAbsensiProApp() {
       const emp = st.employees.find((e: any) => e.id === empId) || st.employees[0];
       if (!emp) return;
       const att = getEmployeeTodayAttendanceState(emp.id);
-      if (att.cooldownActive && Number(st.settings?.cooldownHours || 0) > 0) {
-        showToast(`Cooldown masih cooldown ${att.cooldownLeftMin} menit. Tunggu atau set Cooldown Absen = 0 di pengaturan.`, "warning");
-        updateAdminAbsenButtons();
-        return;
-      }
+      // Cooldown dihapus permanen
       if (mode === "MASUK" && !att.canMasuk) {
         showToast("Karyawan sudah Absen MASUK hari ini. Hapus data absen untuk buka lagi.", "warning");
         updateAdminAbsenButtons();
@@ -3428,13 +3411,13 @@ export default function FastAbsensiProApp() {
       if (!requireAdminPrivilege("Simpan Pengaturan Server")) return;
       const st = getState();
       const radius = Number((document.getElementById("set-gps-radius") as HTMLInputElement | null)?.value || 150);
-      const cooldown = Number((document.getElementById("set-cooldown-hours") as HTMLInputElement | null)?.value || 6);
+      const cooldown = 0; // Cooldown permanen dinonaktifkan
       const tolerance = Number((document.getElementById("set-late-tolerance") as HTMLInputElement | null)?.value || 15);
       const hourly = Number((document.getElementById("set-hourly-rate") as HTMLInputElement | null)?.value || 0);
       const email = (document.getElementById("set-admin-email") as HTMLInputElement | null)?.value.trim() || "";
       const newPin = w.cleanPinValue((document.getElementById("set-admin-pin") as HTMLInputElement | null)?.value || "");
       if (radius >= 10) st.settings.gpsRadiusMeters = radius;
-      if (cooldown >= 0) st.settings.cooldownHours = cooldown;
+      st.settings.cooldownHours = 0;
       if (tolerance >= 0) st.settings.lateToleranceMinutes = tolerance;
       if (hourly >= 0) st.settings.hourlyRate = hourly;
       if (email) st.settings.adminEmail = email;
@@ -5048,10 +5031,10 @@ export default function FastAbsensiProApp() {
     tick();
     const timer = setInterval(tick, 1000);
 
-    // REALTIME POLLING STABIL SETIAP 1.2 DETIK + STORAGE EVENT + FOCUS + VISIBILITY
+    // REALTIME POLLING CEPAT SETIAP 800ms — Turso sebagai sumber utama
     const syncPoller = setInterval(() => {
-      pullStateFromCloud();
-    }, 1200);
+      pullStateFromCloud().catch(() => {});
+    }, 800);
 
     const onFocusSync = () => pullStateFromCloud();
     const onVisibilitySync = () => { if (!document.hidden) pullStateFromCloud(); };
@@ -5690,8 +5673,8 @@ export default function FastAbsensiProApp() {
                         <input id="set-gps-radius" type="number" defaultValue={150} className="w-full px-3 py-2 rounded-xl text-xs font-mono" />
                       </div>
                       <div>
-                        <label className="block text-[10px] text-zinc-400 mb-1">Cooldown Absen (Jam)</label>
-                        <input id="set-cooldown-hours" type="number" defaultValue={6} className="w-full px-3 py-2 rounded-xl text-xs font-mono" />
+                        <label className="block text-[10px] text-zinc-400 mb-1">Cooldown Absen (Dinonaktifkan)</label>
+                        <input id="set-cooldown-hours" type="number" defaultValue={0} disabled className="w-full px-3 py-2 rounded-xl text-xs font-mono opacity-50" />
                       </div>
                       <div>
                         <label className="block text-[10px] text-zinc-400 mb-1">Toleransi Telat (Menit)</label>
