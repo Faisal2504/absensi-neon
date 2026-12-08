@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
+import { ensureRecordIdentity, readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -9,85 +9,33 @@ const NO_CACHE = { "Cache-Control": "no-store, no-cache, must-revalidate" };
 export async function GET(req: NextRequest) {
   try {
     const lightMode = req.nextUrl.searchParams.get("mode") === "light";
-    const { state, updatedAt } = await readUnifiedState({ lightMode });
-    return NextResponse.json(
-      { ok: true, records: state.records, data: state.records, updatedAt },
-      { headers: NO_CACHE }
-    );
+    const { state, updatedAt, serverCode } = await readUnifiedState({ lightMode });
+    return NextResponse.json({ ok: true, serverCode, records: state.records, data: state.records, updatedAt }, { headers: NO_CACHE });
   } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || "Turso absen GET gagal" },
-      { status: 500, headers: NO_CACHE }
-    );
+    return NextResponse.json({ ok: false, error: err?.message || "GET absen gagal" }, { status: 500, headers: NO_CACHE });
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const incomingRecords = Array.isArray(body?.records)
+    const body = await req.json().catch(() => ({}));
+    const rawList = Array.isArray(body?.records)
       ? body.records
       : body?.record
       ? [body.record]
-      : body?.id
-      ? [body]
-      : [];
+      : body?.data && typeof body.data === "object"
+      ? [body.data]
+      : [body];
 
-    const actorRole =
-      String(body?.role || "karyawan").toLowerCase() === "admin" ? "admin" : "karyawan";
-
-    const { state, updatedAt } = await writeUnifiedState(
-      {
-        records: incomingRecords,
-        deletedRecordIds:
-          actorRole === "admin" && Array.isArray(body?.deletedRecordIds)
-            ? body.deletedRecordIds
-            : [],
-        deletedPhotoKeys:
-          actorRole === "admin" && Array.isArray(body?.deletedPhotoKeys)
-            ? body.deletedPhotoKeys
-            : [],
-      },
-      { actorRole }
-    );
+    const normalizedList = rawList.map(ensureRecordIdentity).filter(Boolean);
+    const actorRole = String(body?.role || "karyawan").toLowerCase() === "admin" ? "admin" : "karyawan";
+    const { state, updatedAt, serverCode } = await writeUnifiedState({ records: normalizedList }, { actorRole });
 
     return NextResponse.json(
-      {
-        ok: true,
-        record: incomingRecords[0] || null,
-        records: state.records,
-        updatedAt,
-      },
+      { ok: true, serverCode, record: normalizedList[0] || null, records: state.records, updatedAt },
       { headers: NO_CACHE }
     );
   } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || "Turso absen POST gagal" },
-      { status: 500, headers: NO_CACHE }
-    );
-  }
-}
-
-export async function DELETE(req: NextRequest) {
-  try {
-    const queryId = req.nextUrl.searchParams.get("id");
-    const body = await req.json().catch(() => ({}));
-    const targetId = String(queryId || body?.id || "").trim();
-    if (!targetId) {
-      return NextResponse.json(
-        { ok: false, error: "ID absensi wajib diisi" },
-        { status: 400, headers: NO_CACHE }
-      );
-    }
-    const { state, updatedAt } = await writeUnifiedState(
-      { deletedRecordIds: [targetId] },
-      { actorRole: "admin" }
-    );
-    return NextResponse.json({ ok: true, records: state.records, updatedAt }, { headers: NO_CACHE });
-  } catch (err: any) {
-    return NextResponse.json(
-      { ok: false, error: err?.message || "Turso absen DELETE gagal" },
-      { status: 500, headers: NO_CACHE }
-    );
+    return NextResponse.json({ ok: false, error: err?.message || "POST absen gagal" }, { status: 500, headers: NO_CACHE });
   }
 }
