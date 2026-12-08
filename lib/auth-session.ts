@@ -1,35 +1,61 @@
 import { createClient } from "@libsql/client/web";
 
 function createAutoMigrateClient(cfg: any) {
-  const raw = createClient(cfg);
-  let ready: Promise<void> | null = null;
-  const ensure = () => {
-    if (!ready) {
-      ready = (async () => {
+  const cleanCfg = {
+    ...cfg,
+    url: String(cfg?.url || "").trim().replace(/^["']|["']$/g, ""),
+    authToken: String(cfg?.authToken || "").trim().replace(/^["']|["']$/g, ""),
+  };
+  const raw = createClient(cleanCfg);
+  let schemaPromise: Promise<void> | null = null;
+
+  const ensureSchema = () => {
+    if (!schemaPromise) {
+      schemaPromise = (async () => {
         try {
-          await raw.execute(`CREATE TABLE IF NOT EXISTS app_state (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL DEFAULT 0)`);
+          await raw.execute(`CREATE TABLE IF NOT EXISTS app_state (
+            id TEXT PRIMARY KEY,
+            data TEXT NOT NULL DEFAULT '{}',
+            updated_at INTEGER NOT NULL DEFAULT 0
+          )`);
           const info = await raw.execute(`PRAGMA table_info(app_state)`);
-          const cols = (info.rows || []).map((r: any) => String(r.name ?? r[1] ?? "").toLowerCase());
+          const cols = (info.rows || []).map((r: any) =>
+            String(r.name ?? r[1] ?? "").toLowerCase()
+          );
           if (!cols.includes("data")) {
             await raw.execute(`ALTER TABLE app_state ADD COLUMN data TEXT NOT NULL DEFAULT '{}'`);
-            const oldCol = ["state_json", "payload", "state", "json", "value", "content"].find((c) => cols.includes(c));
+            const oldCol = ["state_json", "payload", "state", "json", "value", "content"].find(
+              (c) => cols.includes(c)
+            );
             if (oldCol) {
-              await raw.execute(`UPDATE app_state SET data = ${oldCol} WHERE ${oldCol} IS NOT NULL AND ${oldCol} != ''`);
+              await raw.execute(
+                `UPDATE app_state SET data = ${oldCol} WHERE ${oldCol} IS NOT NULL AND ${oldCol} != ''`
+              );
             }
           }
           if (!cols.includes("updated_at")) {
             await raw.execute(`ALTER TABLE app_state ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`);
           }
-        } catch (_) {}
+        } catch (err) {
+          schemaPromise = null;
+        }
       })();
     }
-    return ready;
+    return schemaPromise;
   };
+
   const origExec = raw.execute.bind(raw);
   (raw as any).execute = async (...args: any[]) => {
-    await ensure();
+    await ensureSchema();
     return (origExec as any)(...args);
   };
+  if (typeof (raw as any).batch === "function") {
+    const origBatch = (raw as any).batch.bind(raw);
+    (raw as any).batch = async (...args: any[]) => {
+      await ensureSchema();
+      return origBatch(...args);
+    };
+  }
   return raw;
 }
 
@@ -119,19 +145,33 @@ export function getSessionFromRequest(request: Request, secret: string): Promise
   return token ? readSessionToken(token, secret) : Promise.resolve(null);
 }
 
+/**
+ * Read the same canonical state row used by /api/sync.
+ * The previous implementation queried fast_absensi_vault.data, a table/column
+ * that is not part of this application's current Turso sync schema.
+ * This is read-only: it does not create, alter, delete, or overwrite data.
+ */
 export async function readPrimaryState(env: AuthEnv): Promise<Record<string, any>> {
   const url = env.TURSO_DATABASE_URL?.trim();
   const authToken = env.TURSO_AUTH_TOKEN?.trim();
   if (!url || !authToken) throw new Error("Konfigurasi koneksi database belum tersedia.");
+
   const client = createAutoMigrateClient({ url, authToken });
   try {
     const result = await client.execute({
-      sql: "SELECT data FROM fast_absensi_vault WHERE id = ? LIMIT 1",
-      args: ["primary"],
+      sql: "SELECT data FROM app_state WHERE id = ? LIMIT 1",
+      args: ["default"],
     });
-    if (!result.rows.length) throw new Error("Data utama aplikasi belum tersedia di database.");
-    const state = JSON.parse(String(result.rows[0].data || "{}"));
-    if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("Format data utama tidak valid.");
+
+    if (!result.rows.length) {
+      throw new Error("Data sinkronisasi utama belum tersedia. Buka aplikasi dan pastikan sinkronisasi server selesai sebelum login.");
+    }
+
+    const raw = result.rows[0].data;
+    const state = JSON.parse(String(raw ?? "{}"));
+    if (!state || typeof state !== "object" || Array.isArray(state)) {
+      throw new Error("Format data sinkronisasi utama tidak valid.");
+    }
     return state;
   } finally {
     client.close();

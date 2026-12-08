@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 async function isAdminRequest(request: Request): Promise<boolean> {
   try {
-    const env = (() => { try { return getRequestContext().env; } catch { return process.env; } })() as unknown as { AUTH_SESSION_SECRET?: string };
+    const env = getRequestContext().env as unknown as { AUTH_SESSION_SECRET?: string };
     const secret = env.AUTH_SESSION_SECRET?.trim();
     if (!secret || secret.length < 32) return false;
     const session = await getSessionFromRequest(request, secret);
