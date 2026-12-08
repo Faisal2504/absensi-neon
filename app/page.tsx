@@ -1051,6 +1051,198 @@ const ETERNAL_VAULT_STORAGE_KEY = "MFR_ETERNAL_ADMIN_VAULT_V1";
       }, 12000);
     }
 
+    
+// === DYNAMIC ADMIN -> KARYAWAN LIVE MIRROR & AUTO CODE-UPDATE ENGINE ===
+if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady) {
+  (window as any)._adminToKaryawanLiveReady = true;
+  let _knownBuildId = "";
+  let _lastAppliedMasterAt = 0;
+  let _lastMasterSig = "";
+  let _reloadingForUpdate = false;
+
+  const _safeWriteStorage = (key: string, val: string) => {
+    try {
+      const fn = (window as any).__mfrOrigSetItem || Storage.prototype.setItem;
+      fn.call(window.localStorage, key, val);
+    } catch (_) {
+      try { localStorage.setItem(key, val); } catch (__) {}
+    }
+  };
+
+  const _applyAdminMasterState = (serverState: any, updatedAt: number) => {
+    if (!serverState || typeof serverState !== "object") return;
+    const role = typeof detectActiveAppRole === "function" ? detectActiveAppRole() : "karyawan";
+    const rawLocal = localStorage.getItem(STORAGE_KEY_PRIMARY);
+    const localObj = rawLocal ? JSON.parse(rawLocal) : (typeof getDefaultState === "function" ? getDefaultState() : {});
+
+    const delRecs = new Set<string>([
+      ...(Array.isArray(serverState.deletedRecordIds) ? serverState.deletedRecordIds : []).map(String),
+      ...(role === "admin" && Array.isArray(localObj.deletedRecordIds) ? localObj.deletedRecordIds : []).map(String),
+    ]);
+    const delPhotos = new Set<string>([
+      ...(Array.isArray(serverState.deletedPhotoKeys) ? serverState.deletedPhotoKeys : []).map(String),
+      ...(role === "admin" && Array.isArray(localObj.deletedPhotoKeys) ? localObj.deletedPhotoKeys : []).map(String),
+    ]);
+    const purgedUrls = new Set<string>(
+      (Array.isArray(serverState.purgedPhotoUrls) ? serverState.purgedPhotoUrls : []).map(String)
+    );
+
+    // Otoritas Master Admin: Karyawan selalu mengikuti daftar karyawan, pengaturan & jadwal dari Admin
+    const masterEmployees = Array.isArray(serverState.employees) && serverState.employees.length > 0
+      ? serverState.employees
+      : (localObj.employees || []);
+    const masterSettings = {
+      ...(localObj.settings || {}),
+      ...(serverState.settings || {}),
+      adminPin: "252325",
+      cooldownHours: 0,
+      systemMasterLock: false,
+    };
+    const masterBoards = Array.isArray(serverState.departureBoards)
+      ? serverState.departureBoards
+      : (localObj.departureBoards || []);
+
+    // Gabungkan riwayat absen tanpa mengembalikan data/foto yang sudah dihapus Admin
+    const recMap = new Map<string, any>();
+    for (const r of (Array.isArray(localObj.records) ? localObj.records : [])) {
+      if (r?.id && !delRecs.has(String(r.id))) recMap.set(String(r.id), { ...r });
+    }
+    for (const r of (Array.isArray(serverState.records) ? serverState.records : [])) {
+      if (!r?.id || delRecs.has(String(r.id))) continue;
+      const prev = recMap.get(String(r.id));
+      const merged = prev ? { ...prev, ...r } : { ...r };
+      for (const [f, s] of [["photoIn", "in"], ["photoOut", "out"], ["izinPhoto", "izin"]] as const) {
+        const val = String(merged[f] || "");
+        if (delPhotos.has(r.id + ":" + s) || (val && purgedUrls.has(val))) {
+          merged[f] = "";
+          merged[f + "FileId"] = "";
+        }
+      }
+      recMap.set(String(r.id), merged);
+    }
+
+    const nextState = {
+      ...localObj,
+      employees: masterEmployees,
+      settings: masterSettings,
+      departureBoards: masterBoards,
+      departureBoardsUpdatedAt: Math.max(Number(localObj.departureBoardsUpdatedAt) || 0, Number(serverState.departureBoardsUpdatedAt) || 0),
+      records: Array.from(recMap.values()),
+      deletedRecordIds: Array.from(delRecs),
+      deletedPhotoKeys: Array.from(delPhotos),
+      purgedPhotoUrls: Array.from(purgedUrls),
+    };
+
+    const sig = JSON.stringify({
+      e: nextState.employees,
+      s: nextState.settings,
+      b: nextState.departureBoards,
+      r: nextState.records.length,
+      dr: nextState.deletedRecordIds.length,
+      dp: nextState.deletedPhotoKeys.length,
+      u: updatedAt,
+    });
+
+    if (sig === _lastMasterSig) return;
+    _lastMasterSig = sig;
+    _lastAppliedMasterAt = Math.max(_lastAppliedMasterAt, updatedAt || Date.now());
+
+    // Simpan pilihan dropdown karyawan yang sedang aktif agar tidak lompat saat refresh dinamis
+    const activeSelects = Array.from(document.querySelectorAll("select")).map((el: any) => ({
+      id: el.id,
+      val: el.value,
+    }));
+
+    const serialized = JSON.stringify(nextState);
+    _safeWriteStorage(STORAGE_KEY_PRIMARY, serialized);
+    _safeWriteStorage(STORAGE_KEY_MIRROR, serialized);
+    if (typeof mirrorToEternalLocalVault === "function") mirrorToEternalLocalVault(nextState);
+
+    if (typeof renderAll === "function") {
+      try { renderAll(); } catch (_) {}
+    }
+
+    for (const item of activeSelects) {
+      if (!item.id || !item.val) continue;
+      const el = document.getElementById(item.id) as HTMLSelectElement | null;
+      if (el && Array.from(el.options).some((o) => o.value === item.val)) {
+        el.value = item.val;
+      }
+    }
+  };
+
+  const _pollDynamicMaster = async (forceFull = false) => {
+    if (!navigator.onLine) return;
+    try {
+      const role = typeof detectActiveAppRole === "function" ? detectActiveAppRole() : "karyawan";
+      const sinceParam = forceFull ? 0 : _lastAppliedMasterAt;
+      const res = await fetch(`/api/sync?since=${sinceParam}&role=${role}&mode=${role === "karyawan" ? "light" : "full"}&_t=${Date.now()}`);
+      const data = await res.json().catch(() => null);
+      if (data?.ok && data?.state && !data.unchanged) {
+        _applyAdminMasterState(data.state, Number(data.updatedAt || Date.now()));
+      }
+    } catch (_) {}
+  };
+
+  const _checkNewCodingDeployment = async () => {
+    if (!navigator.onLine || _reloadingForUpdate) return;
+    try {
+      const res = await fetch(`/api/version?_t=${Date.now()}`);
+      const info = await res.json().catch(() => null);
+      if (!info?.ok || !info?.buildId) return;
+      if (!_knownBuildId) {
+        _knownBuildId = String(info.buildId);
+        return;
+      }
+      if (String(info.buildId) !== _knownBuildId) {
+        _reloadingForUpdate = true;
+        // Amankan dulu seluruh data lokal sebelum memuat koding baru
+        try {
+          const st = typeof getState === "function" ? getState() : null;
+          if (st) {
+            const role = typeof detectActiveAppRole === "function" ? detectActiveAppRole() : "karyawan";
+            await fetch("/api/sync", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ state: st, role }),
+            }).catch(() => {});
+          }
+          if ("caches" in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          }
+        } catch (_) {}
+        window.location.reload();
+      }
+    } catch (_) {}
+  };
+
+  setTimeout(() => {
+    _pollDynamicMaster(true);
+    _checkNewCodingDeployment();
+  }, 300);
+
+  setInterval(() => {
+    if (document.visibilityState === "visible") _pollDynamicMaster(false);
+  }, 2500);
+
+  setInterval(() => {
+    if (document.visibilityState === "visible") _checkNewCodingDeployment();
+  }, 15000);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      _pollDynamicMaster(false);
+      _checkNewCodingDeployment();
+    }
+  });
+
+  window.addEventListener("online", () => {
+    _pollDynamicMaster(true);
+    _checkNewCodingDeployment();
+  });
+}
+
     function getDefaultState() {
       return {
         employees: JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES)),
