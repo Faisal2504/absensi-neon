@@ -1,123 +1,69 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { getDb, ensureTable } from '@/lib/db';
-import { getRequestContext } from '@cloudflare/next-on-pages';
-import { getSessionFromRequest } from '@/lib/auth-session';
+import { NextRequest, NextResponse } from "next/server";
+import { readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
 
-export const runtime = 'edge';
-export const dynamic = 'force-dynamic';
+export const runtime = "edge";
+export const dynamic = "force-dynamic";
 
-async function isAdminRequest(request: Request): Promise<boolean> {
+export async function GET() {
   try {
-    const env = getRequestContext().env as unknown as { AUTH_SESSION_SECRET?: string };
-    const secret = env.AUTH_SESSION_SECRET?.trim();
-    if (!secret || secret.length < 32) return false;
-    const session = await getSessionFromRequest(request, secret);
-    return session?.role === 'admin';
-  } catch { return false; }
-}
-
-export async function GET(req: NextRequest) {
-  if (!(await isAdminRequest(req))) return NextResponse.json({ success: false, error: 'Akses Admin diperlukan.' }, { status: 401 });
-  try {
-    const db = await ensureTable();
-    const { searchParams } = new URL(req.url);
-    const key = searchParams.get('key');
-
-    if (key) {
-      const res = await db.execute({
-        sql: 'SELECT value FROM absensi_store WHERE key = ?',
-        args: [key],
-      });
-      if (res.rows.length === 0) {
-        return NextResponse.json({ success: true, data: null });
-      }
-      return NextResponse.json({
-        success: true,
-        data: JSON.parse(String(res.rows[0].value)),
-      });
-    }
-
-    const allRes = await db.execute('SELECT key, value FROM absensi_store');
-    const store: Record<string, unknown> = {};
-    for (const row of allRes.rows) {
-      try {
-        store[String(row.key)] = JSON.parse(String(row.value));
-      } catch {
-        store[String(row.key)] = row.value;
-      }
-    }
-
-    return NextResponse.json({ success: true, data: store });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Gagal membaca database Turso';
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    const { state, updatedAt } = await readUnifiedState();
+    const records = state?.records || [];
+    return NextResponse.json({ ok: true, records, data: records, updatedAt });
+  } catch (err: any) {
+    return NextResponse.json(
+      { ok: false, error: err?.message || "Turso absen GET gagal" },
+      { status: 500 }
+    );
   }
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await isAdminRequest(req))) return NextResponse.json({ success: false, error: 'Akses Admin diperlukan.' }, { status: 401 });
   try {
-    const db = await ensureTable();
     const body = await req.json();
-    const { key, value, bulk } = body;
+    const incomingRecords = Array.isArray(body?.records)
+      ? body.records
+      : body?.record
+      ? [body.record]
+      : body?.id
+      ? [body]
+      : [];
 
-    if (bulk && typeof bulk === 'object') {
-      for (const [k, v] of Object.entries(bulk)) {
-        await db.execute({
-          sql: `
-            INSERT INTO absensi_store (key, value, updated_at)
-            VALUES (?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT(key) DO UPDATE SET
-              value = excluded.value,
-              updated_at = CURRENT_TIMESTAMP
-          `,
-          args: [k, JSON.stringify(v)],
-        });
-      }
-      return NextResponse.json({ success: true });
-    }
-
-    if (!key) {
-      return NextResponse.json({ success: false, error: 'Parameter key wajib diisi' }, { status: 400 });
-    }
-
-    await db.execute({
-      sql: `
-        INSERT INTO absensi_store (key, value, updated_at)
-        VALUES (?, ?, CURRENT_TIMESTAMP)
-        ON CONFLICT(key) DO UPDATE SET
-          value = excluded.value,
-          updated_at = CURRENT_TIMESTAMP
-      `,
-      args: [String(key), JSON.stringify(value)],
+    const { state, updatedAt } = await writeUnifiedState({
+      records: incomingRecords,
+      deletedRecordIds: Array.isArray(body?.deletedRecordIds) ? body.deletedRecordIds : [],
+      deletedPhotoKeys: Array.isArray(body?.deletedPhotoKeys) ? body.deletedPhotoKeys : [],
     });
 
-    return NextResponse.json({ success: true });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Gagal menyimpan ke database Turso';
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    return NextResponse.json({
+      ok: true,
+      record: incomingRecords[0] || null,
+      records: state.records,
+      updatedAt,
+    });
+  } catch (err: any) {
+    return NextResponse.json(
+      { ok: false, error: err?.message || "Turso absen POST gagal" },
+      { status: 500 }
+    );
   }
 }
 
 export async function DELETE(req: NextRequest) {
-  if (!(await isAdminRequest(req))) return NextResponse.json({ success: false, error: 'Akses Admin diperlukan.' }, { status: 401 });
   try {
-    const db = await ensureTable();
-    const { searchParams } = new URL(req.url);
-    const key = searchParams.get('key');
-
-    if (!key) {
-      return NextResponse.json({ success: false, error: 'Parameter key wajib diisi' }, { status: 400 });
+    const queryId = req.nextUrl.searchParams.get("id");
+    const body = await req.json().catch(() => ({}));
+    const targetId = String(queryId || body?.id || "").trim();
+    if (!targetId) {
+      return NextResponse.json({ ok: false, error: "ID absensi wajib diisi" }, { status: 400 });
     }
-
-    await db.execute({
-      sql: 'DELETE FROM absensi_store WHERE key = ?',
-      args: [key],
+    const { state, updatedAt } = await writeUnifiedState({
+      deletedRecordIds: [targetId],
     });
-
-    return NextResponse.json({ success: true });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Gagal menghapus data Turso';
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    return NextResponse.json({ ok: true, records: state.records, updatedAt });
+  } catch (err: any) {
+    return NextResponse.json(
+      { ok: false, error: err?.message || "Turso absen DELETE gagal" },
+      { status: 500 }
+    );
   }
 }

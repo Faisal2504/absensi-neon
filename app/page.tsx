@@ -10,6 +10,26 @@ const SERVER_SYNC_CODE = "MFR-TURSO-PRIMARY-SYNC";
 
 const CUSTOM_LUXURY_CSS = `
 
+  /* Hilangkan tombol/banner pembaruan di halaman login & elemen cooldown/grok */
+  #btn-force-new-server,
+  #force-update-server-btn,
+  #server-version-mismatch-box,
+  #login-server-update-banner,
+  [id*="force-new-server"],
+  [id*="hapus-data-lama"],
+  [id*="server-update-banner"],
+  #emp-absen-cooldown-info,
+  #set-cooldown-hours,
+  label[for="set-cooldown-hours"],
+  [id*="grok-assist"],
+  [id*="grok_assist"],
+  [data-grok-assist] {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+
+
   #emp-absen-cooldown-info,
   #set-cooldown-hours,
   label[for="set-cooldown-hours"],
@@ -1174,6 +1194,17 @@ export default function FastAbsensiProApp() {
         if (lastErr || !data) {
           throw lastErr || new Error("gagal membaca Turso");
         }
+
+        
+    // Pelindung 1 Pintu: Jika Turso belum berisi data namun lokal punya data, langsung dorong ke Turso
+    if (data && (!data.state || !Array.isArray(data.state.records) || data.state.records.length === 0)) {
+      const localCheck = getState();
+      if ((localCheck.records && localCheck.records.length > 0) || (localCheck.employees && localCheck.employees.length > 0)) {
+        saveState(localCheck, true, false, true);
+        updateRealtimeBadge(true);
+        return;
+      }
+    }
 
         if (data.state && typeof data.state === "object") {
           const remote = sanitizeState(data.state);
