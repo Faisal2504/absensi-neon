@@ -1,5 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  experimental: { cpus: 1 },
+  swcMinify: false,
   webpack: (config, { isServer }) => {
     if (isServer) {
       config.resolve.alias = {
