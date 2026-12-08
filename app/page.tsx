@@ -1290,7 +1290,11 @@ const ETERNAL_VAULT_STORAGE_KEY = "MFR_ETERNAL_ADMIN_VAULT_V1";
       return { ok: false, url: dataUrl };
     }
 
-    async function ((window as any).purgePhotoPermanently ? (window as any).purgePhotoPermanently({ fileId: fileId: string }) : fetch("/api/photo-purge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileId: fileId: string }) }).catch(() => {})) {
+    async function deleteImageKitFile(fileId: string) {
+      if (!fileId) return;
+      if ((window as any).purgePhotoPermanently) { await (window as any).purgePhotoPermanently({ fileId }); return; }
+      await fetch("/api/photo-purge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileId }) }).catch(() => {});
+      return;
       if (!fileId) return;
       try {
         await fetch("/api/imagekit/delete", {
