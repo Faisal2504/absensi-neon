@@ -1846,8 +1846,6 @@ export default function FastAbsensiProApp() {
       const cooldownMs = cooldownH * 3600 * 1000;
       const cooldownActive = false;
       const cooldownLeftMin = 0;
-      const cooldownLeftMin = cooldownActive ? Math.ceil((cooldownMs - (Date.now() - lastAt)) / 60000) : 0;
-
       return {
         rec,
         hasIn,
