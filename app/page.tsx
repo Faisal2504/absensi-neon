@@ -3616,7 +3616,7 @@ export default function FastAbsensiProApp() {
       showToast("Semua notifikasi keterlambatan dihapus permanen dari server.", "success");
     };
 
-    w.runGrokAssistCommand = async () => { return; 
+    w.runGrokAssistCommand = async (preset?: string) => { void preset; return; 
       if (!requireAdminPrivilege("Grok Assist")) return;
       const inputEl = document.getElementById("grok-assist-input") as HTMLTextAreaElement | null;
       const logEl = document.getElementById("grok-assist-log");
