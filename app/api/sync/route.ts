@@ -4,8 +4,12 @@ export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 function getTursoConfig() {
-  const rawUrl = (((process.env.TURSO_DATABASE_URL || "").trim().replace(/^["']|["']$/g, "") || "").trim().replace(/^["']|["']$/g, "") || process.env.DATABASE_URL || "").trim().replace(/^["']|["']$/g, "");
-  const token = (((process.env.TURSO_AUTH_TOKEN || "").trim().replace(/^["']|["']$/g, "") || "").trim().replace(/^["']|["']$/g, "") || process.env.TURSO_TOKEN || "").trim().replace(/^["']|["']$/g, "");
+  const rawUrl = (process.env.TURSO_DATABASE_URL || process.env.DATABASE_URL || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  const token = (process.env.TURSO_AUTH_TOKEN || process.env.TURSO_TOKEN || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
   const httpUrl = rawUrl.replace(/^libsql:\/\//i, "https://").replace(/\/+$/, "");
   return { httpUrl, token, configured: Boolean(httpUrl && token) };
 }
@@ -13,21 +17,25 @@ function getTursoConfig() {
 async function tursoPipeline(statements: Array<{ sql: string; args?: any[] }>) {
   const { httpUrl, token, configured } = getTursoConfig();
   if (!configured) {
-    throw new Error("TURSO_DATABASE_URL atau TURSO_AUTH_TOKEN belum diisi di Environment Variables.");
+    throw new Error("TURSO_DATABASE_URL atau TURSO_AUTH_TOKEN belum diatur di Cloudflare Pages.");
   }
 
-  const requests = statements.map((st) => ({
+  const requests: any[] = statements.map((st) => ({
     type: "execute",
     stmt: {
       sql: st.sql,
       args: (st.args || []).map((v) => {
         if (v === null || v === undefined) return { type: "null" };
-        if (typeof v === "number") return Number.isInteger(v) ? { type: "integer", value: String(v) } : { type: "float", value: v };
+        if (typeof v === "number") {
+          return Number.isInteger(v)
+            ? { type: "integer", value: String(v) }
+            : { type: "float", value: v };
+        }
         return { type: "text", value: String(v) };
       }),
     },
   }));
-  requests.push({ type: "close" } as any);
+  requests.push({ type: "close" });
 
   const res = await fetch(`${httpUrl}/v2/pipeline`, {
     method: "POST",
@@ -50,30 +58,71 @@ async function tursoPipeline(statements: Array<{ sql: string; args?: any[] }>) {
   return json.results || [];
 }
 
-let _schemaReady = false;
+let _schemaChecked = false;
+let _legacyNotNullCols: string[] = [];
+
 async function ensureTursoSchema() {
-  if (_schemaReady) return;
+  if (_schemaChecked) return;
+
   await tursoPipeline([
     {
       sql: `CREATE TABLE IF NOT EXISTS app_state (
         id TEXT PRIMARY KEY,
-        data TEXT NOT NULL,
+        data TEXT NOT NULL DEFAULT '{}',
         updated_at INTEGER NOT NULL DEFAULT 0
       )`,
     },
   ]);
+
   const infoRes = await tursoPipeline([{ sql: "PRAGMA table_info(app_state)" }]);
-  const cols = (infoRes[0]?.response?.result?.rows || []).map((r: any) => String(r[1]?.value || "").toLowerCase());
+  const rows = infoRes[0]?.response?.result?.rows || [];
+  const colMeta = rows.map((r: any) => ({
+    name: String(r[1]?.value || "").toLowerCase(),
+    rawName: String(r[1]?.value || ""),
+    notNull: Number(r[3]?.value || 0) === 1,
+  }));
+  const cols = colMeta.map((c: any) => c.name);
+
   if (!cols.includes("data")) {
-    await tursoPipeline([{ sql: "ALTER TABLE app_state ADD COLUMN data TEXT NOT NULL DEFAULT '{}'" }]);
+    await tursoPipeline([
+      { sql: "ALTER TABLE app_state ADD COLUMN data TEXT NOT NULL DEFAULT '{}'" },
+    ]);
+    const legacyCandidate = ["state_json", "payload", "state", "json", "value", "content"].find(
+      (c) => cols.includes(c)
+    );
+    if (legacyCandidate) {
+      await tursoPipeline([
+        {
+          sql: `UPDATE app_state SET data = ${legacyCandidate} WHERE ${legacyCandidate} IS NOT NULL AND ${legacyCandidate} != ''`,
+        },
+      ]);
+    }
   }
+
   if (!cols.includes("updated_at")) {
-    await tursoPipeline([{ sql: "ALTER TABLE app_state ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0" }]);
+    await tursoPipeline([
+      { sql: "ALTER TABLE app_state ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0" },
+    ]);
   }
-  _schemaReady = true;
+
+  _legacyNotNullCols = colMeta
+    .filter(
+      (c: any) =>
+        c.notNull &&
+        !["id", "data", "updated_at"].includes(c.name) &&
+        /^[a-zA-Z0-9_]+$/.test(c.rawName)
+    )
+    .map((c: any) => c.rawName);
+
+  _schemaChecked = true;
 }
 
-function mergeArrayServer(baseArr: any[], inArr: any[], deletedIds: Set<string>, deletedPhotoKeys: Set<string>) {
+function mergeArrayServer(
+  baseArr: any[],
+  inArr: any[],
+  deletedIds: Set<string>,
+  deletedPhotoKeys: Set<string>
+) {
   const map = new Map<string, any>();
   for (const item of Array.isArray(baseArr) ? baseArr : []) {
     if (item?.id && !deletedIds.has(String(item.id))) map.set(String(item.id), item);
@@ -85,15 +134,21 @@ function mergeArrayServer(baseArr: any[], inArr: any[], deletedIds: Set<string>,
       map.set(String(item.id), item);
     } else {
       const merged = { ...prev, ...item };
-      // Pertahankan foto lama kecuali dihapus permanen oleh Admin
-      for (const [field, side] of [["photoIn", "in"], ["photoOut", "out"], ["izinPhoto", "izin"]] as const) {
+      for (const [field, side] of [
+        ["photoIn", "in"],
+        ["photoOut", "out"],
+        ["izinPhoto", "izin"],
+      ] as const) {
         const key = `${item.id}:${side}`;
-        if (deletedPhotoKeys.has(key) || item[`_photo${side[0].toUpperCase()}${side.slice(1)}Deleted`]) {
+        if (
+          deletedPhotoKeys.has(key) ||
+          item[`_photo${side[0].toUpperCase()}${side.slice(1)}Deleted`]
+        ) {
           merged[field] = "";
         } else {
           const pStr = typeof prev[field] === "string" ? prev[field] : "";
           const nStr = typeof item[field] === "string" ? item[field] : "";
-          merged[field] = nStr.length >= pStr.length ? (nStr || pStr) : pStr;
+          merged[field] = nStr.length >= pStr.length ? nStr || pStr : pStr;
         }
       }
       map.set(String(item.id), merged);
@@ -130,7 +185,10 @@ export async function GET(req: NextRequest) {
     const parsed = JSON.parse(rawData);
     return NextResponse.json({ ok: true, state: parsed, updatedAt });
   } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err?.message || "Turso GET failed" }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: err?.message || "Turso GET failed" },
+      { status: 500 }
+    );
   }
 }
 
@@ -205,16 +263,25 @@ export async function POST(req: NextRequest) {
         };
 
     const now = Date.now();
+    const serialized = JSON.stringify(finalState);
+    const extraCols = _legacyNotNullCols.map((c) => `, ${c}`).join("");
+    const extraVals = _legacyNotNullCols.map(() => ", ?").join("");
+    const extraUpdates = _legacyNotNullCols.map((c) => `, ${c} = excluded.${c}`).join("");
+    const extraArgs = _legacyNotNullCols.map(() => serialized);
+
     await tursoPipeline([
       {
-        sql: `INSERT INTO app_state (id, data, updated_at) VALUES (?, ?, ?)
-              ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
-        args: ["main", JSON.stringify(finalState), now],
+        sql: `INSERT INTO app_state (id, data, updated_at${extraCols}) VALUES (?, ?, ?${extraVals})
+              ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at${extraUpdates}`,
+        args: ["main", serialized, now, ...extraArgs],
       },
     ]);
 
     return NextResponse.json({ ok: true, state: finalState, updatedAt: now });
   } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err?.message || "Turso POST failed" }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: err?.message || "Turso POST failed" },
+      { status: 500 }
+    );
   }
 }
