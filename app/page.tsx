@@ -1,3 +1,4 @@
+import { initMpiScheduleAndQrEngine } from "@/lib/mpi-schedule-qr-sync";
 "use client";
 
 import React, { useEffect } from "react";
@@ -1243,6 +1244,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
   });
 }
 
+    try { initMpiScheduleAndQrEngine({ getState, saveState: typeof saveState === "function" ? saveState : undefined, renderAll: typeof renderAll === "function" ? renderAll : undefined, storagePrimaryKey: STORAGE_KEY_PRIMARY, storageMirrorKey: STORAGE_KEY_MIRROR }); } catch (_) {}
     function getDefaultState() {
       return {
         employees: JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES)),
