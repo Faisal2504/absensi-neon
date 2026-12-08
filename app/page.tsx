@@ -1,6 +1,5 @@
-import { initMpiScheduleAndQrEngine } from "@/lib/mpi-schedule-qr-sync";
 "use client";
-
+import { initMpiScheduleAndQrEngine } from "@/lib/mpi-schedule-qr-sync";
 import React, { useEffect } from "react";
 
 // ============================================================
