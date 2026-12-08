@@ -1,6 +1,6 @@
 import { createClient } from "@libsql/client/web";
 
-export const DEFAULT_SERVER_CODE = "MFR-V2-2026";
+export const CODE_SERVER_VERSION = "MFR-CODE-20261208-2001";
 
 function getClient() {
   const url = String(process.env.TURSO_DATABASE_URL || "").trim().replace(/^libsql:\/\//i, "https://");
@@ -11,27 +11,9 @@ function getClient() {
 
 let _schemaBooted = false;
 
-export async function purgeLegacyTursoTables(client: any) {
-  const legacyTables = [
-    "app_state",
-    "kv_store",
-    "eternal_vault",
-    "absensi_state",
-    "attendance_state",
-    "unified_state",
-    "sync_state",
-  ];
-  for (const tbl of legacyTables) {
-    try {
-      await client.execute(`DROP TABLE IF EXISTS ${tbl}`);
-    } catch (_) {}
-  }
-}
-
 export async function ensureV2Schema() {
   const client = getClient();
   if (!_schemaBooted) {
-    await purgeLegacyTursoTables(client);
     await client.execute(`
       CREATE TABLE IF NOT EXISTS mfr_server_v2 (
         id TEXT PRIMARY KEY,
@@ -102,37 +84,25 @@ export async function getUnifiedUpdatedAt(): Promise<number> {
   return Number(res.rows?.[0]?.updated_at || 0);
 }
 
-export async function getActiveServerCode(): Promise<string> {
-  const client = await ensureV2Schema();
-  const res = await client.execute("SELECT server_code FROM mfr_server_v2 WHERE id = 'primary' LIMIT 1");
-  return String(res.rows?.[0]?.server_code || DEFAULT_SERVER_CODE);
-}
-
 export async function readUnifiedState(options?: { lightMode?: boolean }) {
   const client = await ensureV2Schema();
   const headRes = await client.execute("SELECT server_code, state_json, updated_at FROM mfr_server_v2 WHERE id = 'primary' LIMIT 1");
   const row = headRes.rows?.[0];
-  const serverCode = String(row?.server_code || DEFAULT_SERVER_CODE);
   let base = normalizeBaseState(row?.state_json ? JSON.parse(String(row.state_json)) : {});
   let updatedAt = Number(row?.updated_at || 0);
 
-  if (!row) {
-    updatedAt = Date.now();
+  if (!row || String(row.server_code || "") !== CODE_SERVER_VERSION) {
+    updatedAt = Math.max(updatedAt, Date.now());
     await client.execute({
       sql: "INSERT OR REPLACE INTO mfr_server_v2 (id, server_code, state_json, updated_at) VALUES ('primary', ?, ?, ?)",
-      args: [serverCode, JSON.stringify(base), updatedAt],
+      args: [CODE_SERVER_VERSION, JSON.stringify(base), updatedAt],
     });
   }
 
-  // Hapus permanen baris record yang bukan milik kode server aktif
-  await client.execute({
-    sql: "DELETE FROM mfr_records_v2 WHERE server_code != ?",
-    args: [serverCode],
-  });
-
+  // Ambil SEMUA data dan foto lama maupun baru tanpa menghapus berdasarkan kode versi lama
   const recRes = await client.execute({
-    sql: "SELECT record_json, updated_at FROM mfr_records_v2 WHERE server_code = ? ORDER BY updated_at DESC LIMIT ?",
-    args: [serverCode, options?.lightMode ? 300 : 1500],
+    sql: "SELECT record_json, updated_at FROM mfr_records_v2 ORDER BY updated_at DESC LIMIT ?",
+    args: [options?.lightMode ? 400 : 2500],
   });
 
   const delRecSet = new Set<string>(base.deletedRecordIds.map(String));
@@ -167,10 +137,10 @@ export async function readUnifiedState(options?: { lightMode?: boolean }) {
 
   base = {
     ...base,
-    records: options?.lightMode ? allRecords.slice(0, 250) : allRecords,
+    records: options?.lightMode ? allRecords.slice(0, 350) : allRecords,
   };
 
-  return { state: base, updatedAt, serverCode };
+  return { state: base, updatedAt, serverCode: CODE_SERVER_VERSION };
 }
 
 export async function writeUnifiedState(
@@ -180,29 +150,14 @@ export async function writeUnifiedState(
   const client = await ensureV2Schema();
   const current = await readUnifiedState({ lightMode: false });
   const role = options?.actorRole || "karyawan";
-  const serverCode = options?.forceNewServerCode || current.serverCode || DEFAULT_SERVER_CODE;
   const now = Date.now();
-
-  if (options?.forceNewServerCode || options?.forceReplace) {
-    const targetCode = options?.forceNewServerCode || current.serverCode || DEFAULT_SERVER_CODE;
-    await purgeLegacyTursoTables(client);
-    await client.execute("DELETE FROM mfr_records_v2");
-    const fresh = normalizeBaseState({
-      employees: incoming?.employees || current.state.employees,
-      settings: { ...(current.state.settings || {}), ...(incoming?.settings || {}), cooldownHours: 0 },
-    });
-    await client.execute({
-      sql: "INSERT OR REPLACE INTO mfr_server_v2 (id, server_code, state_json, updated_at) VALUES ('primary', ?, ?, ?)",
-      args: [targetCode, JSON.stringify(fresh), now],
-    });
-    return { state: fresh, updatedAt: now, serverCode };
-  }
 
   const inc = incoming && typeof incoming === "object" ? incoming : {};
   const delRecSet = new Set<string>(current.state.deletedRecordIds.map(String));
   const delPhotoSet = new Set<string>(current.state.deletedPhotoKeys.map(String));
   const purgedUrlSet = new Set<string>(current.state.purgedPhotoUrls.map(String));
 
+  // Hanya Admin yang boleh menghapus permanen secara manual
   if (role === "admin") {
     for (const id of inc.deletedRecordIds || []) delRecSet.add(String(id));
     for (const k of inc.deletedPhotoKeys || []) delPhotoSet.add(String(k));
@@ -246,13 +201,13 @@ export async function writeUnifiedState(
               date_key = excluded.date_key,
               record_json = excluded.record_json,
               updated_at = excluded.updated_at`,
-      args: [merged.id, serverCode, merged.empId, merged.empName, merged.dateKey, JSON.stringify(merged), now],
+      args: [merged.id, CODE_SERVER_VERSION, merged.empId, merged.empName, merged.dateKey, JSON.stringify(merged), now],
     });
   }
 
   const nextMaster = normalizeBaseState({
     employees: role === "admin" && Array.isArray(inc.employees) && inc.employees.length > 0 ? inc.employees : current.state.employees,
-    settings: role === "admin" && inc.settings ? { ...current.state.settings, ...inc.settings, cooldownHours: 0 } : current.state.settings,
+    settings: role === "admin" && inc.settings ? { ...current.state.settings, ...inc.settings, cooldownHours: 0, systemMasterLock: false } : current.state.settings,
     departureBoards: role === "admin" && Array.isArray(inc.departureBoards) ? inc.departureBoards : current.state.departureBoards,
     departureBoardsUpdatedAt: role === "admin" ? Math.max(current.state.departureBoardsUpdatedAt, Number(inc.departureBoardsUpdatedAt || 0)) : current.state.departureBoardsUpdatedAt,
     deletedRecordIds: Array.from(delRecSet),
@@ -263,7 +218,7 @@ export async function writeUnifiedState(
 
   await client.execute({
     sql: "INSERT OR REPLACE INTO mfr_server_v2 (id, server_code, state_json, updated_at) VALUES ('primary', ?, ?, ?)",
-    args: [serverCode, JSON.stringify(nextMaster), now],
+    args: [CODE_SERVER_VERSION, JSON.stringify(nextMaster), now],
   });
 
   return await readUnifiedState({ lightMode: false });
@@ -272,17 +227,16 @@ export async function writeUnifiedState(
 export async function checkTursoHealth() {
   try {
     const client = await ensureV2Schema();
-    const res = await client.execute("SELECT server_code, updated_at FROM mfr_server_v2 WHERE id = 'primary' LIMIT 1");
-    const row = res.rows?.[0];
+    const res = await client.execute("SELECT updated_at FROM mfr_server_v2 WHERE id = 'primary' LIMIT 1");
     return {
       ok: true,
       unified: true,
       vaultProtected: true,
-      serverCode: String(row?.server_code || DEFAULT_SERVER_CODE),
-      updatedAt: Number(row?.updated_at || Date.now()),
+      serverCode: CODE_SERVER_VERSION,
+      updatedAt: Number(res.rows?.[0]?.updated_at || Date.now()),
     };
   } catch (err: any) {
-    return { ok: false, error: err?.message || "Turso V2 health check gagal" };
+    return { ok: false, error: err?.message || "Turso health check gagal" };
   }
 }
 
@@ -291,8 +245,7 @@ export async function tursoPipeline(statements: Array<{ sql: string; args?: any[
   const results: any[] = [];
   for (const stmt of statements || []) {
     if (!stmt?.sql) continue;
-    const r = await client.execute({ sql: stmt.sql, args: stmt.args || [] });
-    results.push(r);
+    results.push(await client.execute({ sql: stmt.sql, args: stmt.args || [] }));
   }
   return results;
 }
