@@ -1129,7 +1129,6 @@ export default function FastAbsensiProApp() {
             const res = await fetch(syncUrl, {
               method: "POST",
               headers: { "Content-Type": "application/json", "Cache-Control": "no-cache" },
-              cache: "no-store",
               body: JSON.stringify({ state: stateObj, forceReplace: !!forceReplace })
             });
             const data = await res.json().catch(() => null);
@@ -1176,7 +1175,7 @@ export default function FastAbsensiProApp() {
         for (let attempt = 1; attempt <= 5; attempt++) {
           try {
             const res = await fetch(`${syncUrl}?t=${Date.now()}&v=1`, {
-              cache: "no-store",
+              
               headers: { "Cache-Control": "no-cache" }
             });
             data = await res.json().catch(() => null);
@@ -3684,7 +3683,7 @@ export default function FastAbsensiProApp() {
           : "(log bug kosong)";
         let syncHint = "unknown";
         try {
-          const r = await fetch("/api/sync?t=" + Date.now(), { cache: "no-store" });
+          const r = await fetch("/api/sync?t=" + Date.now(), {});
           const j = await r.json().catch(() => null);
           syncHint = j?.ok ? "TURSO OK" : ("TURSO ERROR: " + (j?.error || r.status));
         } catch (e: any) {

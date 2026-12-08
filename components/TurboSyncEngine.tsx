@@ -76,7 +76,7 @@ export default function TurboSyncEngine({ onApplyRemoteState }: TurboSyncProps) 
       isBusyRef.current = true;
       try {
         const res = await originalFetch(`/api/sync?v=${lastVersionRef.current}&t=${Date.now()}`, {
-          cache: "no-store",
+          
           headers: { "Cache-Control": "no-store" }
         });
         const json = await res.json();
