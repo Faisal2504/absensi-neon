@@ -85,33 +85,19 @@ export function getSessionFromRequest(request: Request, secret: string): Promise
   return token ? readSessionToken(token, secret) : Promise.resolve(null);
 }
 
-/**
- * Read the same canonical state row used by /api/sync.
- * The previous implementation queried fast_absensi_vault.data, a table/column
- * that is not part of this application's current Turso sync schema.
- * This is read-only: it does not create, alter, delete, or overwrite data.
- */
 export async function readPrimaryState(env: AuthEnv): Promise<Record<string, any>> {
   const url = env.TURSO_DATABASE_URL?.trim();
   const authToken = env.TURSO_AUTH_TOKEN?.trim();
   if (!url || !authToken) throw new Error("Konfigurasi koneksi database belum tersedia.");
-
   const client = createClient({ url, authToken });
   try {
     const result = await client.execute({
-      sql: "SELECT data FROM app_state WHERE id = ? LIMIT 1",
-      args: ["default"],
+      sql: "SELECT data FROM fast_absensi_vault WHERE id = ? LIMIT 1",
+      args: ["primary"],
     });
-
-    if (!result.rows.length) {
-      throw new Error("Data sinkronisasi utama belum tersedia. Buka aplikasi dan pastikan sinkronisasi server selesai sebelum login.");
-    }
-
-    const raw = result.rows[0].data;
-    const state = JSON.parse(String(raw ?? "{}"));
-    if (!state || typeof state !== "object" || Array.isArray(state)) {
-      throw new Error("Format data sinkronisasi utama tidak valid.");
-    }
+    if (!result.rows.length) throw new Error("Data utama aplikasi belum tersedia di database.");
+    const state = JSON.parse(String(result.rows[0].data || "{}"));
+    if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error("Format data utama tidak valid.");
     return state;
   } finally {
     client.close();

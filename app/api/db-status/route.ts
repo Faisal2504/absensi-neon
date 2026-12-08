@@ -17,7 +17,7 @@ export async function GET() {
   let authToken = "";
 
   try {
-    const { env } = getRequestContext();
+    let env: any = process.env; try { env = (() => { try { return getRequestContext().env; } catch { return process.env; } })() || process.env; } catch {}
     const bindings = env as unknown as {
       TURSO_DATABASE_URL?: string;
       TURSO_AUTH_TOKEN?: string;

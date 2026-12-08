@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
-    const env = getRequestContext().env as unknown as AuthEnv;
+    const env = (() => { try { return getRequestContext().env; } catch { return process.env; } })() as unknown as AuthEnv;
     const secret = env.AUTH_SESSION_SECRET?.trim();
     if (!secret || secret.length < 32) {
       return NextResponse.json({ ok: false, error: "Secret sesi server belum dikonfigurasi dengan benar." }, { status: 503 });

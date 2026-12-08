@@ -6,12 +6,12 @@ export const dynamic = "force-dynamic";
 
 function getTurso(): Client {
   const url = (
-    process.env.TURSO_DATABASE_URL ||
+    ((process.env.TURSO_DATABASE_URL || "").trim().replace(/^["']|["']$/g, "") || "").trim().replace(/^["']|["']$/g, "") ||
     process.env.LIBSQL_URL ||
     ""
   ).trim();
   const authToken = (
-    process.env.TURSO_AUTH_TOKEN ||
+    ((process.env.TURSO_AUTH_TOKEN || "").trim().replace(/^["']|["']$/g, "") || "").trim().replace(/^["']|["']$/g, "") ||
     process.env.LIBSQL_AUTH_TOKEN ||
     ""
   ).trim();
