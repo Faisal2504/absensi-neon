@@ -730,6 +730,18 @@ export default function FastAbsensiProApp() {
     let _lastServerUpdatedAt = 0;
     let _photoMigrating = false;
 
+    async function uploadLegacyPhotoSafe(dataUrl: string, fileName: string) {
+      const wAny = window as any;
+      if (typeof wAny.uploadPhotoToImageKit === "function") {
+        return await wAny.uploadPhotoToImageKit(dataUrl, fileName);
+      }
+      const res = await fetch("/api/imagekit/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file: dataUrl, image: dataUrl, dataUrl, fileName }),
+      });
+      return await res.json().catch(() => null);
+    }
     async function migrateLegacyPhotosAndVaultToTurso() {
       if (_photoMigrating) return;
       _photoMigrating = true;
@@ -764,7 +776,7 @@ export default function FastAbsensiProApp() {
             const val = r[field];
             if (typeof val === "string" && val.startsWith("data:image/")) {
               try {
-                const up = await uploadPhotoToImageKit(val, "legacy_" + r.empId + "_" + side + "_" + r.dateKey + ".jpg");
+                const up = await uploadLegacyPhotoSafe(val, "legacy_" + r.empId + "_" + side + "_" + r.dateKey + ".jpg");
                 if (up && up.ok && up.url) {
                   r[field] = up.url;
                   if (up.fileId) r[field + "FileId"] = up.fileId;
