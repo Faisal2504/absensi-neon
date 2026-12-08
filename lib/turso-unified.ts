@@ -175,7 +175,7 @@ export async function readUnifiedState(options?: { lightMode?: boolean }) {
 
 export async function writeUnifiedState(
   incoming: any,
-  options?: { actorRole?: "admin" | "karyawan"; forceNewServerCode?: string }
+  options?: { actorRole?: "admin" | "karyawan"; forceNewServerCode?: string; forceReplace?: boolean }
 ) {
   const client = await ensureV2Schema();
   const current = await readUnifiedState({ lightMode: false });
@@ -183,7 +183,8 @@ export async function writeUnifiedState(
   const serverCode = options?.forceNewServerCode || current.serverCode || DEFAULT_SERVER_CODE;
   const now = Date.now();
 
-  if (options?.forceNewServerCode) {
+  if (options?.forceNewServerCode || options?.forceReplace) {
+    const targetCode = options?.forceNewServerCode || current.serverCode || DEFAULT_SERVER_CODE;
     await purgeLegacyTursoTables(client);
     await client.execute("DELETE FROM mfr_records_v2");
     const fresh = normalizeBaseState({
@@ -192,7 +193,7 @@ export async function writeUnifiedState(
     });
     await client.execute({
       sql: "INSERT OR REPLACE INTO mfr_server_v2 (id, server_code, state_json, updated_at) VALUES ('primary', ?, ?, ?)",
-      args: [serverCode, JSON.stringify(fresh), now],
+      args: [targetCode, JSON.stringify(fresh), now],
     });
     return { state: fresh, updatedAt: now, serverCode };
   }
@@ -266,4 +267,97 @@ export async function writeUnifiedState(
   });
 
   return await readUnifiedState({ lightMode: false });
+}
+
+export async function checkTursoHealth() {
+  try {
+    const client = await ensureV2Schema();
+    const res = await client.execute("SELECT server_code, updated_at FROM mfr_server_v2 WHERE id = 'primary' LIMIT 1");
+    const row = res.rows?.[0];
+    return {
+      ok: true,
+      unified: true,
+      vaultProtected: true,
+      serverCode: String(row?.server_code || DEFAULT_SERVER_CODE),
+      updatedAt: Number(row?.updated_at || Date.now()),
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || "Turso V2 health check gagal" };
+  }
+}
+
+export async function tursoPipeline(statements: Array<{ sql: string; args?: any[] }>) {
+  const client = await ensureV2Schema();
+  const results: any[] = [];
+  for (const stmt of statements || []) {
+    if (!stmt?.sql) continue;
+    const r = await client.execute({ sql: stmt.sql, args: stmt.args || [] });
+    results.push(r);
+  }
+  return results;
+}
+
+export async function purgePhotoEverywhereInTurso(opts: {
+  recordId?: string;
+  side?: string;
+  photoUrl?: string;
+  fileId?: string;
+  deleteWholeRecord?: boolean;
+}) {
+  const client = await ensureV2Schema();
+  const cur = await readUnifiedState({ lightMode: false });
+  const recId = String(opts?.recordId || "").trim();
+  const side = String(opts?.side || "").trim();
+  const photoUrl = String(opts?.photoUrl || "").trim();
+
+  const delRecSet = new Set<string>(cur.state.deletedRecordIds.map(String));
+  const delPhotoSet = new Set<string>(cur.state.deletedPhotoKeys.map(String));
+  const purgedUrlSet = new Set<string>(cur.state.purgedPhotoUrls.map(String));
+
+  if (recId) {
+    if (opts?.deleteWholeRecord) {
+      delRecSet.add(recId);
+      await client.execute({ sql: "DELETE FROM mfr_records_v2 WHERE id = ?", args: [recId] });
+    } else if (side) {
+      delPhotoSet.add(`${recId}:${side}`);
+    } else {
+      delPhotoSet.add(`${recId}:in`);
+      delPhotoSet.add(`${recId}:out`);
+      delPhotoSet.add(`${recId}:izin`);
+    }
+  }
+  if (photoUrl) purgedUrlSet.add(photoUrl);
+
+  const recRes = await client.execute("SELECT id, record_json FROM mfr_records_v2");
+  for (const row of recRes.rows || []) {
+    try {
+      const rec = JSON.parse(String(row.record_json || "{}"));
+      let changed = false;
+      for (const [f, s] of [["photoIn", "in"], ["photoOut", "out"], ["izinPhoto", "izin"]] as const) {
+        const val = String(rec[f] || "");
+        if ((recId && String(rec.id) === recId && (!side || side === s)) || (photoUrl && val === photoUrl)) {
+          if (rec[f] || rec[`${f}FileId`]) {
+            rec[f] = "";
+            rec[`${f}FileId`] = "";
+            changed = true;
+          }
+        }
+      }
+      if (changed) {
+        await client.execute({
+          sql: "UPDATE mfr_records_v2 SET record_json = ?, updated_at = ? WHERE id = ?",
+          args: [JSON.stringify(rec), Date.now(), String(row.id)],
+        });
+      }
+    } catch (_) {}
+  }
+
+  return await writeUnifiedState(
+    {
+      deletedRecordIds: Array.from(delRecSet),
+      deletedPhotoKeys: Array.from(delPhotoSet),
+      purgedPhotoUrls: Array.from(purgedUrlSet),
+    },
+    { actorRole: "admin" }
+  );
 }
