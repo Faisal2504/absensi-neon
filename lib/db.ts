@@ -257,13 +257,13 @@ export async function sql(first: any, ...rest: any[]): Promise<any> {
     Array.isArray(rest[0]) &&
     (rest[0] as any).raw
   ) {
-    return execTagged(first as Client, rest[0] as TemplateStringsArray, rest.slice(1));
+    return execTagged(first as Client, rest[0] as unknown as TemplateStringsArray, rest.slice(1));
   }
 
   // sql`query ${v}`
   if (Array.isArray(first) && (first as any).raw) {
     const db = getDb();
-    return execTagged(db, first as TemplateStringsArray, rest as InValue[]);
+    return execTagged(db, first as unknown as TemplateStringsArray, rest as InValue[]);
   }
 
   // sql("query", [args])
