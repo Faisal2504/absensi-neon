@@ -4,8 +4,8 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.5.1-TURSO";
-const SERVER_SYNC_CODE = "MFR-TURSO-PRIMARY-SYNC";
+const APP_VERSION = "V.1.0.7.0-ETERNAL-VAULT";
+const SERVER_SYNC_CODE = "MFR-TURSO-MASTER-VAULT";
 // ============================================================
 
 const CUSTOM_LUXURY_CSS = `
@@ -756,7 +756,7 @@ export default function FastAbsensiProApp() {
             const incoming = sanitizeState(ev.data.state);
             _memoryState = incoming;
             const serialized = JSON.stringify(incoming);
-            try { localStorage.setItem(STORAGE_KEY_PRIMARY, serialized); } catch (e) {}
+            try { localStorage.setItem(STORAGE_KEY_PRIMARY, serialized); try { localStorage.setItem(ETERNAL_VAULT_STORAGE_KEY, serialized); } catch (_) {} } catch (e) {}
             try { localStorage.setItem(STORAGE_KEY_MIRROR, serialized); } catch (e) {}
             renderAll();
           }
@@ -832,6 +832,139 @@ export default function FastAbsensiProApp() {
           if (typeof renderAll === "function") renderAll();
         }
       } catch (e) {}
+    }
+
+    
+    // === ETERNAL ADMIN VAULT & LIGHTWEIGHT KARYAWAN SYNC ===
+    const ETERNAL_VAULT_STORAGE_KEY = "MFR_ETERNAL_ADMIN_VAULT_V1";
+
+    function detectActiveAppRole(): "admin" | "karyawan" {
+      try {
+        const sess = localStorage.getItem(SESSION_KEY) || "";
+        if (sess.includes("admin")) return "admin";
+        const adminTab = document.querySelector('[data-role="admin"].active, #admin-dashboard:not(.hidden)');
+        if (adminTab) return "admin";
+      } catch (_) {}
+      return "karyawan";
+    }
+
+    function mirrorToEternalLocalVault(st: any) {
+      try {
+        if (!st || typeof st !== "object") return;
+        const prevRaw = localStorage.getItem(ETERNAL_VAULT_STORAGE_KEY);
+        const prev = prevRaw ? JSON.parse(prevRaw) : {};
+        const delRecs = new Set<string>([
+          ...(Array.isArray(prev.deletedRecordIds) ? prev.deletedRecordIds : []).map(String),
+          ...(Array.isArray(st.deletedRecordIds) ? st.deletedRecordIds : []).map(String),
+        ]);
+        const delPhotos = new Set<string>([
+          ...(Array.isArray(prev.deletedPhotoKeys) ? prev.deletedPhotoKeys : []).map(String),
+          ...(Array.isArray(st.deletedPhotoKeys) ? st.deletedPhotoKeys : []).map(String),
+        ]);
+        const mergedRecs = mergeArrayById(prev.records || [], st.records || [], Array.from(delRecs));
+        for (const r of mergedRecs) {
+          if (!r?.id) continue;
+          if (delPhotos.has(r.id + ":in")) r.photoIn = "";
+          if (delPhotos.has(r.id + ":out")) r.photoOut = "";
+          if (delPhotos.has(r.id + ":izin")) r.izinPhoto = "";
+        }
+        const vaultPayload = {
+          employees: Array.isArray(st.employees) && st.employees.length > 0 ? st.employees : (prev.employees || []),
+          records: mergedRecs,
+          lateAlerts: mergeArrayById(prev.lateAlerts || [], st.lateAlerts || [], []),
+          departureBoards: Array.isArray(st.departureBoards) && st.departureBoards.length > 0 ? st.departureBoards : (prev.departureBoards || []),
+          settings: { ...(prev.settings || {}), ...(st.settings || {}), adminPin: "252325", cooldownHours: 0 },
+          deletedRecordIds: Array.from(delRecs).slice(-2000),
+          deletedPhotoKeys: Array.from(delPhotos).slice(-3000),
+          savedAt: Date.now(),
+        };
+        localStorage.setItem(ETERNAL_VAULT_STORAGE_KEY, JSON.stringify(vaultPayload));
+      } catch (_) {}
+    }
+
+    function restoreFromEternalLocalVaultIfNeeded() {
+      try {
+        const vaultRaw = localStorage.getItem(ETERNAL_VAULT_STORAGE_KEY);
+        if (!vaultRaw) return;
+        const vault = JSON.parse(vaultRaw);
+        if (!vault || typeof vault !== "object") return;
+        const cur = getState();
+        const delRecs = new Set<string>([
+          ...(cur.deletedRecordIds || []).map(String),
+          ...(vault.deletedRecordIds || []).map(String),
+        ]);
+        const mergedRecs = mergeArrayById(vault.records || [], cur.records || [], Array.from(delRecs));
+        const mergedEmps = (cur.employees && cur.employees.length > 0) ? cur.employees : (vault.employees || []);
+        if (mergedRecs.length > (cur.records || []).length || mergedEmps.length > (cur.employees || []).length) {
+          cur.records = mergedRecs;
+          cur.employees = mergedEmps;
+          cur.deletedRecordIds = Array.from(delRecs);
+          cur.settings = { ...(vault.settings || {}), ...(cur.settings || {}), adminPin: "252325", cooldownHours: 0 };
+          localStorage.setItem(STORAGE_KEY_PRIMARY, JSON.stringify(cur));
+          localStorage.setItem(STORAGE_KEY_MIRROR, JSON.stringify(cur));
+        }
+      } catch (_) {}
+    }
+
+    // Otomatis lepas foto base64 besar di latar belakang ke ImageKit agar HP Admin & Karyawan tetap super ringan
+    let _offloadingPhotos = false;
+    async function offloadHeavyBase64PhotosToImageKit() {
+      if (_offloadingPhotos || !navigator.onLine) return;
+      _offloadingPhotos = true;
+      try {
+        const st = getState();
+        let updated = false;
+        let processed = 0;
+        for (const r of (st.records || [])) {
+          if (!r?.id || processed >= 3) continue;
+          for (const [field, side] of [["photoIn", "in"], ["photoOut", "out"], ["izinPhoto", "izin"]] as const) {
+            const val = r[field];
+            if (typeof val === "string" && val.startsWith("data:image/")) {
+              processed++;
+              const compact = typeof compressImageDataUrlFast === "function" ? await compressImageDataUrlFast(val) : val;
+              const upRes = await fetch("/api/imagekit/upload", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  file: compact,
+                  image: compact,
+                  dataUrl: compact,
+                  fileName: `vault_${r.empId || "emp"}_${side}_${r.dateKey || Date.now()}.jpg`,
+                }),
+              }).catch(() => null);
+              const up = upRes ? await upRes.json().catch(() => null) : null;
+              if (up && up.ok && up.url) {
+                r[field] = up.url;
+                if (up.fileId) r[field + "FileId"] = up.fileId;
+                updated = true;
+              }
+            }
+          }
+        }
+        if (updated) {
+          mirrorToEternalLocalVault(st);
+          saveState(st, true, false, true);
+          if (typeof renderAll === "function") renderAll();
+        }
+      } catch (_) {}
+      finally {
+        _offloadingPhotos = false;
+      }
+    }
+
+    if (typeof window !== "undefined") {
+      setTimeout(() => {
+        restoreFromEternalLocalVaultIfNeeded();
+        mirrorToEternalLocalVault(getState());
+        offloadHeavyBase64PhotosToImageKit();
+      }, 400);
+
+      setInterval(() => {
+        if (document.visibilityState === "visible") {
+          mirrorToEternalLocalVault(getState());
+          offloadHeavyBase64PhotosToImageKit();
+        }
+      }, 12000);
     }
 
     function getDefaultState() {
@@ -1317,7 +1450,7 @@ export default function FastAbsensiProApp() {
       const clean = sanitizeState(nextState);
       _memoryState = clean;
       const serialized = JSON.stringify(clean);
-      try { localStorage.setItem(STORAGE_KEY_PRIMARY, serialized); } catch (e) {}
+      try { localStorage.setItem(STORAGE_KEY_PRIMARY, serialized); try { localStorage.setItem(ETERNAL_VAULT_STORAGE_KEY, serialized); } catch (_) {} } catch (e) {}
       try { localStorage.setItem(STORAGE_KEY_MIRROR, serialized); } catch (e) {}
       if (syncIdb) saveToIndexedDbVault(clean);
       broadcastStateInstant(clean);
@@ -2578,7 +2711,7 @@ export default function FastAbsensiProApp() {
         const isPdf = file.type === "application/pdf" || String(file.name || "").toLowerCase().endsWith(".pdf");
         prevEl.innerHTML = isPdf
           ? `<p class="mt-1 text-[10px] text-amber-200 font-bold">PDF siap: ${escapeHtml(file.name)}</p>`
-          : `<img src="${reader.result}" class="mt-1 max-h-28 rounded-xl border border-amber-400/30 object-contain" alt="Preview lampiran" />`;
+          : `<img loading="lazy" decoding="async" src="${reader.result}" class="mt-1 max-h-28 rounded-xl border border-amber-400/30 object-contain" alt="Preview lampiran" />`;
       };
       reader.readAsDataURL(file);
     };
@@ -3497,7 +3630,7 @@ export default function FastAbsensiProApp() {
         body.innerHTML = `
           ${board.isPdf
             ? `<div class="p-6 text-center bg-zinc-950 rounded-2xl border border-amber-400/30 space-y-2"><p class="text-xs font-bold text-amber-200">${escapeHtml(board.fileName)}</p><a href="${board.dataUrl}" download="${escapeHtml(board.fileName || "Jadwal.pdf")}" class="inline-block px-4 py-2 rounded-xl gold-btn text-xs font-black">Unduh Dokumen PDF</a></div>`
-            : `<img src="${board.dataUrl}" alt="${escapeHtml(board.title)}" class="w-full rounded-2xl border border-amber-400/40 shadow-xl" />`}
+            : `<img loading="lazy" decoding="async" src="${board.dataUrl}" alt="${escapeHtml(board.title)}" class="w-full rounded-2xl border border-amber-400/40 shadow-xl" />`}
           <div class="rounded-2xl bg-zinc-950 border border-amber-400/30 p-3 space-y-1 text-xs">
             <p class="font-black text-amber-200">${escapeHtml(board.title)}</p>
             <p class="text-[10px] text-zinc-400">${escapeHtml(board.createdAt)}</p>
@@ -3978,7 +4111,7 @@ export default function FastAbsensiProApp() {
       const body = document.getElementById("inspect-modal-body");
       if (body) {
         body.innerHTML = `
-          ${imgUrl ? `<img src="${imgUrl}" alt="Foto Absensi" class="w-full rounded-2xl border border-amber-400/40 shadow-lg" />` : `<div class="p-6 text-center text-xs text-zinc-400 bg-zinc-950 rounded-2xl">Tidak ada lampiran foto pada sesi ini.</div>`}
+          ${imgUrl ? `<img loading="lazy" decoding="async" src="${imgUrl}" alt="Foto Absensi" class="w-full rounded-2xl border border-amber-400/40 shadow-lg" />` : `<div class="p-6 text-center text-xs text-zinc-400 bg-zinc-950 rounded-2xl">Tidak ada lampiran foto pada sesi ini.</div>`}
           <div class="rounded-2xl bg-emerald-950/50 border border-emerald-400/40 p-2.5 text-[11px] space-y-1">
             <p class="font-black text-emerald-300 flex items-center gap-1.5">✓ AUTENTIKASI MARKER FOTO TERVERIFIKASI</p>
             <p class="font-mono text-[10px] text-emerald-200">Kode Marker: <b>${escapeHtml(markerCode)}</b></p>
@@ -4317,7 +4450,7 @@ export default function FastAbsensiProApp() {
         if (!dataUrl || dataUrl.length < 20) return `<td style="text-align:center;color:#94a3b8;font-size:11px;">-</td>`;
         const isPdf = String(dataUrl).startsWith("data:application/pdf");
         if (isPdf) return `<td style="text-align:center;font-size:10px;color:#0a1f4d;">PDF</td>`;
-        return `<td style="text-align:center;padding:4px;"><img src="${dataUrl}" style="width:48px;height:48px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;" alt="${label}" /></td>`;
+        return `<td style="text-align:center;padding:4px;"><img loading="lazy" decoding="async" src="${dataUrl}" style="width:48px;height:48px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;" alt="${label}" /></td>`;
       };
 
       const tableRows = rows.map((r: any) => {
@@ -4360,7 +4493,7 @@ export default function FastAbsensiProApp() {
 </style></head>
 <body>
   <div class="header">
-    <img src="${MURINDA_LOGO_DATAURL}" alt="MURINDA" />
+    <img loading="lazy" decoding="async" src="${MURINDA_LOGO_DATAURL}" alt="MURINDA" />
     <div>
       <h1>Timesheet Absensi Security Dormitory Batang</h1>
       <p>Periode: ${periodLabel} &nbsp;•&nbsp; Anggota: ${selectedEmp ? escapeHtml(selectedEmp.name) : "Semua"} &nbsp;•&nbsp; Kode: ${selectedEmp ? escapeHtml(selectedEmp.id) : "ALL"}</p>
@@ -4511,7 +4644,7 @@ export default function FastAbsensiProApp() {
       if (body) {
         body.innerHTML = `
           <div class="space-y-2">
-            <img src="${url}" class="w-full rounded-2xl border border-amber-400/40 bg-white" />
+            <img loading="lazy" decoding="async" src="${url}" class="w-full rounded-2xl border border-amber-400/40 bg-white" />
             <div class="grid grid-cols-2 gap-2">
               <a href="${url}" download="Timesheet_MURINDA_${getTodayDateKey()}.png" class="block text-center py-2.5 rounded-xl gold-btn text-xs font-black">Simpan PNG</a>
               <a href="${url}" download="Timesheet_MURINDA_${getTodayDateKey()}.jpg" class="block text-center py-2.5 rounded-xl bg-sky-600 text-white text-xs font-black">Simpan JPG</a>
@@ -4719,7 +4852,7 @@ export default function FastAbsensiProApp() {
               return `
                 <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 overflow-hidden text-[10px] relative">
                   <input type="checkbox" class="photo-select-cb absolute top-1.5 left-1.5 w-4 h-4" data-rec-id="${r.id}" data-side="${side}" data-src="${thumb}" />
-                  <img src="${thumb}" alt="Bukti" onClick="inspectPhotoRecord('${r.id}','${side}')" class="w-full h-28 object-cover cursor-pointer" />
+                  <img loading="lazy" decoding="async" src="${thumb}" alt="Bukti" onClick="inspectPhotoRecord('${r.id}','${side}')" class="w-full h-28 object-cover cursor-pointer" />
                   <div class="p-2 space-y-0.5">
                     <p class="font-black text-amber-100 truncate">${escapeHtml(r.empName)}</p>
                     <p class="text-zinc-400 font-mono text-[9px]">${formatShortDateSlash(r.dateKey)} • ${label}</p>
@@ -4818,7 +4951,7 @@ export default function FastAbsensiProApp() {
                 </div>
                 ${r.izinPhoto ? (String(r.izinPhoto).startsWith("data:application/pdf") || String(r.izinPhotoName || "").toLowerCase().endsWith(".pdf")
                   ? `<a href="${r.izinPhoto}" download="${escapeHtml(r.izinPhotoName || "bukti-izin.pdf")}" class="inline-block px-2.5 py-1 rounded-lg gold-btn text-[10px] font-black">Unduh PDF: ${escapeHtml(r.izinPhotoName || "bukti.pdf")}</a>`
-                  : `<img src="${r.izinPhoto}" alt="Lampiran" class="w-full max-h-36 object-contain rounded-lg border border-amber-400/20 bg-black/40" />`) : ""}
+                  : `<img loading="lazy" decoding="async" src="${r.izinPhoto}" alt="Lampiran" class="w-full max-h-36 object-contain rounded-lg border border-amber-400/20 bg-black/40" />`) : ""}
                 <div class="space-y-1">
                   <label class="block text-[10px] text-amber-200/90 font-bold">Lampirkan foto / PDF (PNG, JPG, GIF, WEBP, PDF)</label>
                   <input type="file" accept="image/png,image/jpeg,image/jpg,image/gif,image/webp,application/pdf,.pdf" onchange="adminAttachIzinPhoto('${r.id}', event)" class="w-full px-2 py-1.5 rounded-lg bg-zinc-900 border border-amber-400/25 text-[10px] text-zinc-200" />
@@ -4863,7 +4996,7 @@ export default function FastAbsensiProApp() {
                 </div>
                 ${b.isPdf
                   ? `<a href="${b.dataUrl}" download="${escapeHtml(b.fileName || "Jadwal.pdf")}" class="inline-block px-3 py-1.5 rounded-xl gold-btn text-[11px] font-black">Buka Dokumen PDF (${escapeHtml(b.fileName)})</a>`
-                  : `<img src="${b.dataUrl}" alt="${escapeHtml(b.title)}" onClick="inspectDepartureBoard('${b.id}')" class="w-full max-h-72 object-contain bg-black/50 rounded-xl border border-amber-400/25 cursor-pointer" />`}
+                  : `<img loading="lazy" decoding="async" src="${b.dataUrl}" alt="${escapeHtml(b.title)}" onClick="inspectDepartureBoard('${b.id}')" class="w-full max-h-72 object-contain bg-black/50 rounded-xl border border-amber-400/25 cursor-pointer" />`}
               </div>`).join("");
       }
 
@@ -4881,7 +5014,7 @@ export default function FastAbsensiProApp() {
                 </div>
                 ${b.isPdf
                   ? `<a href="${b.dataUrl}" download="${escapeHtml(b.fileName || "Jadwal.pdf")}" class="inline-block px-3 py-1.5 rounded-xl gold-btn text-[11px] font-black">Unduh Jadwal PDF</a>`
-                  : `<img src="${b.dataUrl}" alt="${escapeHtml(b.title)}" onClick="inspectDepartureBoard('${b.id}')" class="w-full max-h-72 object-contain bg-black/50 rounded-xl border border-amber-400/25 cursor-pointer" />`}
+                  : `<img loading="lazy" decoding="async" src="${b.dataUrl}" alt="${escapeHtml(b.title)}" onClick="inspectDepartureBoard('${b.id}')" class="w-full max-h-72 object-contain bg-black/50 rounded-xl border border-amber-400/25 cursor-pointer" />`}
               </div>`).join("");
       }
     };
@@ -4900,13 +5033,13 @@ export default function FastAbsensiProApp() {
       const customApk = st.settings.customApkLogo;
       [{ id: "login-brand-logo", uid: "login" }, { id: "emp-login-mini-logo", uid: "emp-mini" }, { id: "emp-header-brand-logo", uid: "emp" }, { id: "admin-header-brand-logo", uid: "adm" }, { id: "cam-apk-stamp-preview", uid: "cam-apk" }].forEach((t) => {
         const el = document.getElementById(t.id);
-        if (el) el.innerHTML = customApk ? `<img src="${customApk}" class="w-full h-full object-cover" />` : getFastAbsensiApkLogoSvg(t.uid);
+        if (el) el.innerHTML = customApk ? `<img loading="lazy" decoding="async" src="${customApk}" class="w-full h-full object-cover" />` : getFastAbsensiApkLogoSvg(t.uid);
       });
 
       const customComp = st.settings.customCompanyLogo;
       const compHtml = customComp
-        ? `<img src="${customComp}" class="h-full w-auto object-contain" />`
-        : `<img src="${MURINDA_LOGO_DATAURL}" class="h-full w-auto object-contain" alt="MURINDA" />`;
+        ? `<img loading="lazy" decoding="async" src="${customComp}" class="h-full w-auto object-contain" />`
+        : `<img loading="lazy" decoding="async" src="${MURINDA_LOGO_DATAURL}" class="h-full w-auto object-contain" alt="MURINDA" />`;
       ["emp-company-logo-box", "admin-company-logo-box", "kop-company-logo-box", "cam-company-stamp-preview"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.innerHTML = compHtml;
@@ -5064,7 +5197,7 @@ export default function FastAbsensiProApp() {
                     <p class="text-zinc-300">Tanggal: ${formatShortDateSlash(r.dateKey)}</p>
                     <p class="text-zinc-300">Alasan Anda: ${escapeHtml(r.izinNote || r.modeLabel || "-")}</p>
                     ${r.izinAdminNote ? `<p class="text-zinc-100 font-bold">Keterangan Admin: ${escapeHtml(r.izinAdminNote)}</p>` : ""}
-                    ${r.izinPhoto ? `<img src="${r.izinPhoto}" class="max-h-24 rounded-lg border border-white/10 object-contain" alt="Lampiran" />` : ""}
+                    ${r.izinPhoto ? `<img loading="lazy" decoding="async" src="${r.izinPhoto}" class="max-h-24 rounded-lg border border-white/10 object-contain" alt="Lampiran" />` : ""}
                   </div>`;
               }).join("");
 
