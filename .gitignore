@@ -40,3 +40,11 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .env.local
+
+# Variabel lingkungan & kredensial lokal
+.env
+.env.*
+!.env.example
+env.sh
+*.pem
+*.key
