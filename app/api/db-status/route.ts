@@ -2,6 +2,40 @@ import { NextResponse } from "next/server";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { createClient } from "@libsql/client/web";
 
+function createAutoMigrateClient(cfg: any) {
+  const raw = createClient(cfg);
+  let ready: Promise<void> | null = null;
+  const ensure = () => {
+    if (!ready) {
+      ready = (async () => {
+        try {
+          await raw.execute(`CREATE TABLE IF NOT EXISTS app_state (id TEXT PRIMARY KEY, data TEXT NOT NULL DEFAULT '{}', updated_at INTEGER NOT NULL DEFAULT 0)`);
+          const info = await raw.execute(`PRAGMA table_info(app_state)`);
+          const cols = (info.rows || []).map((r: any) => String(r.name ?? r[1] ?? "").toLowerCase());
+          if (!cols.includes("data")) {
+            await raw.execute(`ALTER TABLE app_state ADD COLUMN data TEXT NOT NULL DEFAULT '{}'`);
+            const oldCol = ["state_json", "payload", "state", "json", "value", "content"].find((c) => cols.includes(c));
+            if (oldCol) {
+              await raw.execute(`UPDATE app_state SET data = ${oldCol} WHERE ${oldCol} IS NOT NULL AND ${oldCol} != ''`);
+            }
+          }
+          if (!cols.includes("updated_at")) {
+            await raw.execute(`ALTER TABLE app_state ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`);
+          }
+        } catch (_) {}
+      })();
+    }
+    return ready;
+  };
+  const origExec = raw.execute.bind(raw);
+  (raw as any).execute = async (...args: any[]) => {
+    await ensure();
+    return (origExec as any)(...args);
+  };
+  return raw;
+}
+
+
 export const dynamic = "force-dynamic";
 export const runtime = "edge";
 
@@ -62,7 +96,7 @@ export async function GET() {
 
   let db;
   try {
-    db = createClient({ url, authToken });
+    db = createAutoMigrateClient({ url, authToken });
     const result = await db.execute("SELECT 1 AS ok");
     const dbConnected = result.rows.length > 0;
     const isExpectedProductionDatabase =
