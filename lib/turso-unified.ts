@@ -4,7 +4,7 @@ export interface UnifiedState {
   lateAlerts: any[];
   departureBoards: any[];
   departureBoardsUpdatedAt: number;
-  settings: Record<string, any>;
+  settings: { [key: string]: any };
   deletedRecordIds: string[];
   deletedLateAlertIds: string[];
   deletedPhotoKeys: string[];
@@ -28,9 +28,7 @@ export function getTursoConfig() {
   };
 }
 
-export async function tursoPipeline(
-  statements: Array<{ sql: string; args?: unknown[] }>
-): Promise<any[]> {
+export async function tursoPipeline(statements: { sql: string; args?: unknown[] }[]) {
   const { httpUrl, token, configured } = getTursoConfig();
   if (!configured) {
     throw new Error("TURSO_DATABASE_URL atau TURSO_AUTH_TOKEN belum diisi di Cloudflare Pages.");
@@ -81,9 +79,9 @@ export async function tursoPipeline(
 }
 
 let _schemaReady = false;
-let _extraNotNullCols: Array<{ name: string; isInt: boolean }> = [];
+let _extraNotNullCols: { name: string; isInt: boolean }[] = [];
 
-export async function ensureUnifiedTursoSchema(): Promise<void> {
+export async function ensureUnifiedTursoSchema() {
   if (_schemaReady) return;
 
   await tursoPipeline([
@@ -170,10 +168,10 @@ export async function ensureUnifiedTursoSchema(): Promise<void> {
 
 function scrubDeletedPhotosFromItems(
   items: any[],
-  deletedIds: Set<string>,
-  deletedPhotoKeys: Set<string>,
-  purgedUrls: Set<string>,
-  photoMap?: Map<string, { url: string; fileId: string }>
+  deletedIds: Set<any>,
+  deletedPhotoKeys: Set<any>,
+  purgedUrls: Set<any>,
+  photoMap?: { [key: string]: { url: string; fileId: string } }
 ): any[] {
   const out: any[] = [];
   for (const rawItem of Array.isArray(items) ? items : []) {
@@ -192,9 +190,8 @@ function scrubDeletedPhotosFromItems(
       if (deletedPhotoKeys.has(key) || (val && purgedUrls.has(val))) {
         item[field] = "";
         item[`${field}FileId`] = "";
-      } else if (!val && photoMap && photoMap.has(key)) {
-        // Pulihkan otomatis tautan foto asli dari photo_registry jika terlepas saat pembaruan kode
-        const saved = photoMap.get(key)!;
+      } else if (!val && photoMap && photoMap[key]) {
+        const saved = photoMap[key];
         if (saved.url && !purgedUrls.has(saved.url)) {
           item[field] = saved.url;
           if (saved.fileId) item[`${field}FileId`] = saved.fileId;
@@ -208,7 +205,7 @@ function scrubDeletedPhotosFromItems(
 
 export function normalizeBaseState(
   raw: any,
-  photoMap?: Map<string, { url: string; fileId: string }>
+  photoMap?: { [key: string]: { url: string; fileId: string } }
 ): UnifiedState {
   const obj = raw && typeof raw === "object" ? raw : {};
   const deletedRecordIds = Array.isArray(obj.deletedRecordIds)
@@ -224,10 +221,10 @@ export function normalizeBaseState(
     ? obj.purgedPhotoUrls.map(String)
     : [];
 
-  const delRecSet = new Set<string>(deletedRecordIds);
-  const delLateSet = new Set<string>(deletedLateAlertIds);
-  const delPhotoSet = new Set<string>(deletedPhotoKeys);
-  const purgedUrlSet = new Set<string>(purgedPhotoUrls);
+  const delRecSet = new Set(deletedRecordIds);
+  const delLateSet = new Set(deletedLateAlertIds);
+  const delPhotoSet = new Set(deletedPhotoKeys);
+  const purgedUrlSet = new Set(purgedPhotoUrls);
 
   return {
     ...obj,
@@ -258,11 +255,11 @@ export function normalizeBaseState(
 function mergeArrayItems(
   baseArr: any[],
   inArr: any[],
-  deletedIds: Set<string>,
-  deletedPhotoKeys: Set<string>,
-  purgedUrls: Set<string>
+  deletedIds: Set<any>,
+  deletedPhotoKeys: Set<any>,
+  purgedUrls: Set<any>
 ): any[] {
-  const map = new Map<string, any>();
+  const map = new Map();
   for (const item of scrubDeletedPhotosFromItems(baseArr, deletedIds, deletedPhotoKeys, purgedUrls)) {
     map.set(String(item.id), item);
   }
@@ -309,8 +306,8 @@ function mergeArrayItems(
   return Array.from(map.values());
 }
 
-async function loadPhotoRegistryMap(): Promise> {
-  const map = new Map<string, { url: string; fileId: string }>();
+async function loadPhotoRegistryDict() {
+  const dict: { [key: string]: { url: string; fileId: string } } = {};
   try {
     const res = await tursoPipeline([
       { sql: "SELECT photo_key, photo_url, file_id FROM photo_registry" },
@@ -320,13 +317,13 @@ async function loadPhotoRegistryMap(): Promise> {
       const k = String(r[0]?.value || "");
       const url = String(r[1]?.value || "");
       const fileId = String(r[2]?.value || "");
-      if (k && url) map.set(k, { url, fileId });
+      if (k && url) dict[k] = { url, fileId };
     }
   } catch (_) {}
-  return map;
+  return dict;
 }
 
-export async function getUnifiedUpdatedAt(): Promise<number> {
+export async function getUnifiedUpdatedAt() {
   await ensureUnifiedTursoSchema();
   const res = await tursoPipeline([
     { sql: "SELECT updated_at FROM app_state WHERE id = ?", args: ["main"] },
@@ -335,12 +332,10 @@ export async function getUnifiedUpdatedAt(): Promise<number> {
   return row ? Number(row[0]?.value || 0) : 0;
 }
 
-export async function readUnifiedState(options?: {
-  lightMode?: boolean;
-}): Promise<{ state: UnifiedState; updatedAt: number }> {
+export async function readUnifiedState(options?: { lightMode?: boolean }) {
   await ensureUnifiedTursoSchema();
 
-  const [mainRes, vaultRes, photoMap] = await Promise.all([
+  const [mainRes, vaultRes, photoDict] = await Promise.all([
     tursoPipeline([{ sql: "SELECT data, updated_at FROM app_state WHERE id = ?", args: ["main"] }]),
     tursoPipeline([
       {
@@ -348,7 +343,7 @@ export async function readUnifiedState(options?: {
         args: ["eternal_vault"],
       },
     ]),
-    loadPhotoRegistryMap(),
+    loadPhotoRegistryDict(),
   ]);
 
   const mainRow = mainRes[0]?.response?.result?.rows?.[0];
@@ -368,7 +363,6 @@ export async function readUnifiedState(options?: {
     } catch (_) {}
   }
 
-  // Self-healing: Jika app_state ter-reset/kosong namun admin_master_vault masih punya data, pulihkan otomatis!
   const mainRecCount = Array.isArray(mainParsed.records) ? mainParsed.records.length : 0;
   const vaultRecCount = Array.isArray(vaultParsed.records) ? vaultParsed.records.length : 0;
   const mainEmpCount = Array.isArray(mainParsed.employees) ? mainParsed.employees.length : 0;
@@ -391,9 +385,8 @@ export async function readUnifiedState(options?: {
     updatedAt = Math.max(updatedAt, vaultRow ? Number(vaultRow[3]?.value || 0) : 0);
   }
 
-  const normalized = normalizeBaseState(sourceObj, photoMap);
+  const normalized = normalizeBaseState(sourceObj, photoDict);
 
-  // Mode super ringan untuk perangkat Karyawan (hanya kirim catatan 4 hari terakhir agar HP super cepat)
   if (options?.lightMode) {
     const cutoffMs = Date.now() - 4 * 24 * 60 * 60 * 1000;
     const recentRecords = normalized.records.filter((r: any) => {
@@ -421,31 +414,30 @@ export async function readUnifiedState(options?: {
 export async function writeUnifiedState(
   incomingRaw: any,
   options?: { forceReplace?: boolean; actorRole?: "admin" | "karyawan" }
-): Promise<{ state: UnifiedState; updatedAt: number }> {
+) {
   await ensureUnifiedTursoSchema();
   const existing = await readUnifiedState();
   const current = existing.state;
   const incoming = normalizeBaseState(incomingRaw);
   const isKaryawanActor = options?.actorRole === "karyawan";
 
-  const deletedRecs = new Set<string>([
+  const deletedRecs = new Set([
     ...current.deletedRecordIds,
     ...incoming.deletedRecordIds,
   ]);
-  const deletedLates = new Set<string>([
+  const deletedLates = new Set([
     ...current.deletedLateAlertIds,
     ...incoming.deletedLateAlertIds,
   ]);
-  const deletedPhotos = new Set<string>([
+  const deletedPhotos = new Set([
     ...current.deletedPhotoKeys,
     ...incoming.deletedPhotoKeys,
   ]);
-  const purgedUrls = new Set<string>([
+  const purgedUrls = new Set([
     ...current.purgedPhotoUrls,
     ...incoming.purgedPhotoUrls,
   ]);
 
-  // Otoritas Master Admin: Karyawan TIDAK boleh mengubah pengaturan sistem maupun menghapus/mengubah daftar karyawan utama
   const mergedSettings = isKaryawanActor
     ? {
         ...current.settings,
@@ -523,7 +515,7 @@ export async function writeUnifiedState(
   const extraUpdSql = _extraNotNullCols.map((c) => `, ${c.name} = excluded.${c.name}`).join("");
   const extraArgs = _extraNotNullCols.map((c) => (c.isInt ? now : serialized));
 
-  const statements: Array<{ sql: string; args?: unknown[] }> = [
+  const statements: { sql: string; args?: unknown[] }[] = [
     {
       sql: `INSERT INTO app_state (id, data, updated_at${extraColsSql}) VALUES (?, ?, ?${extraValsSql})
             ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at${extraUpdSql}`,
@@ -531,7 +523,6 @@ export async function writeUnifiedState(
     },
   ];
 
-  // Simpan juga ke Ruang Abadi Admin (admin_master_vault) selama data tidak kosong
   if (finalState.records.length > 0 || finalState.employees.length > 0) {
     statements.push({
       sql: `INSERT INTO admin_master_vault (vault_id, data, record_count, employee_count, updated_at)
@@ -551,7 +542,6 @@ export async function writeUnifiedState(
     });
   }
 
-  // Daftarkan setiap foto ImageKit baru ke buku induk photo_registry agar tidak pernah hilang saat pembaruan koding
   for (const r of incoming.records) {
     if (!r?.id || deletedRecs.has(String(r.id))) continue;
     for (const [field, side] of [
@@ -606,11 +596,11 @@ export async function purgePhotoEverywhereInTurso(params: {
   const side = String(params.side || "").trim();
   const photoUrl = String(params.photoUrl || "").trim();
 
-  const nextDeletedRecs = new Set<string>(current.deletedRecordIds);
-  const nextDeletedPhotos = new Set<string>(current.deletedPhotoKeys);
-  const nextPurgedUrls = new Set<string>(current.purgedPhotoUrls);
+  const nextDeletedRecs = new Set(current.deletedRecordIds);
+  const nextDeletedPhotos = new Set(current.deletedPhotoKeys);
+  const nextPurgedUrls = new Set(current.purgedPhotoUrls);
 
-  const registryDeletes: Array<{ sql: string; args?: unknown[] }> = [];
+  const registryDeletes: { sql: string; args?: unknown[] }[] = [];
 
   if (recId && params.deleteWholeRecord) {
     nextDeletedRecs.add(recId);
