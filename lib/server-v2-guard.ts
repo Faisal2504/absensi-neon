@@ -225,5 +225,5 @@ export function initServerV2Guard(deps: {
   setInterval(() => {
     renderRoleScopedServerBar();
     if (document.visibilityState === "visible") pullCrossDeviceRealtime(false);
-  }, 2500);
+  }, 15000); // Kurangi polling penuh dari tiap 2,5 detik menjadi tiap 15 detik.
 }
