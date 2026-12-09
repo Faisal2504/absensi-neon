@@ -27,18 +27,19 @@ jobs:
           node-version: "20"
 
       - name: Install dependensi
-        run: npm install --legacy-peer-deps
+        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
-      - name: Siapkan Next.js Static Export
+      - name: Build Next.js Static Export
         env:
           NEXT_PUBLIC_TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           NEXT_PUBLIC_TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
           NEXT_PUBLIC_CANONICAL_URL: "https://faisal2504.github.io/absensi-neon"
           NEXT_PUBLIC_BUILD_VERSION: ${{ github.sha }}
         run: |
+          rm -rf app/api middleware.ts
           node -e '
             const fs = require("fs");
-            const cfg = `/** @type {import("next").NextConfig} */
+            fs.writeFileSync("next.config.mjs", `/** @type {import("next").NextConfig} */
 const nextConfig = {
   output: "export",
   basePath: "/absensi-neon",
@@ -48,10 +49,8 @@ const nextConfig = {
   eslint: { ignoreDuringBuilds: true },
 };
 export default nextConfig;
-`;
-            fs.writeFileSync("next.config.mjs", cfg, "utf8");
+`, "utf8");
           '
-          rm -rf app/api middleware.ts
           npm run build
           touch out/.nojekyll
 
