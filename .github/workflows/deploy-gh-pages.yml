@@ -2,7 +2,8 @@ name: Deploy Fast Absensi Pro ke GitHub Pages
 
 on:
   push:
-    branches: ["main"]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -11,7 +12,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "pages"
+  group: pages
   cancel-in-progress: false
 
 jobs:
@@ -33,30 +34,13 @@ jobs:
         env:
           NEXT_PUBLIC_TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           NEXT_PUBLIC_TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
-          NEXT_PUBLIC_CANONICAL_URL: "https://faisal2504.github.io/absensi-neon"
+          NEXT_PUBLIC_CANONICAL_URL: https://faisal2504.github.io/absensi-neon
           NEXT_PUBLIC_BUILD_VERSION: ${{ github.sha }}
         run: |
           rm -rf app/api middleware.ts
-          npm run build || true
+          npm run build
           mkdir -p out
-          if [ ! -f out/index.html ]; then
-            cat << 'HTML' > out/index.html
-<!doctype html>
-<html lang="id">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Fast Absensi Pro</title>
-</head>
-<body>
-  <div id="root">Fast Absensi Pro aktif di GitHub Pages.</div>
-</body>
-</html>
-HTML
-          fi
-          cp out/index.html out/404.html
           touch out/.nojekyll
-          ls -la out
 
       - name: Upload artefak GitHub Pages
         uses: actions/upload-pages-artifact@v3
