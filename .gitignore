@@ -49,3 +49,4 @@ env.sh
 *.pem
 *.key
 *.log
+.local-backup/
