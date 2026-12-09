@@ -11,8 +11,14 @@ export const BUILD_VERSION =
 let cachedClient: Client | null = null;
 let schemaReady = false;
 
+function cleanEnv(val: string): string {
+  return val.replace(/^["'\s]+|["'\s]+$/g, "");
+}
+
 function normalizeTursoUrl(rawUrl: string): string {
-  return rawUrl.trim().replace(/^libsql:\/\//i, "https://");
+  return cleanEnv(rawUrl)
+    .replace(/^libsql:\/\//i, "https://")
+    .replace(/\/+$/, "");
 }
 
 export function getTursoClient(): Client {
@@ -32,7 +38,7 @@ export function getTursoClient(): Client {
 
   cachedClient = createClient({
     url: normalizeTursoUrl(rawUrl),
-    authToken: authToken.trim(),
+    authToken: cleanEnv(authToken),
   });
   return cachedClient;
 }
@@ -40,6 +46,19 @@ export function getTursoClient(): Client {
 export async function ensureUnifiedSchema(): Promise<void> {
   if (schemaReady) return;
   const db = getTursoClient();
+
+  try {
+    const fastCheck = await db.execute({
+      sql: "SELECT id, data, rev, server_code, canonical_url, updated_at FROM app_state WHERE id = ? LIMIT 1",
+      args: ["primary"],
+    });
+    if (fastCheck.rows.length > 0) {
+      schemaReady = true;
+      return;
+    }
+  } catch {
+    // Lanjut buat tabel / tambah kolom jika belum lengkap
+  }
 
   await db.execute(`
     CREATE TABLE IF NOT EXISTS app_state (
@@ -52,11 +71,6 @@ export async function ensureUnifiedSchema(): Promise<void> {
     )
   `);
 
-  const info = await db.execute(`PRAGMA table_info(app_state)`);
-  const existingCols = new Set(
-    info.rows.map((r) => String(r.name || "").toLowerCase())
-  );
-
   const requiredCols: Array<[string, string]> = [
     ["data", "TEXT NOT NULL DEFAULT '{}'"],
     ["rev", "INTEGER NOT NULL DEFAULT 1"],
@@ -66,20 +80,21 @@ export async function ensureUnifiedSchema(): Promise<void> {
   ];
 
   for (const [col, def] of requiredCols) {
-    if (!existingCols.has(col)) {
+    try {
       await db.execute(`ALTER TABLE app_state ADD COLUMN ${col} ${def}`);
+    } catch {
+      // Abaikan jika kolom sudah ada
     }
   }
 
   const check = await db.execute({
-    sql: `SELECT id FROM app_state WHERE id = ? LIMIT 1`,
+    sql: "SELECT id FROM app_state WHERE id = ? LIMIT 1",
     args: ["primary"],
   });
 
   if (check.rows.length === 0) {
     await db.execute({
-      sql: `INSERT INTO app_state (id, data, rev, server_code, canonical_url, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)`,
+      sql: "INSERT INTO app_state (id, data, rev, server_code, canonical_url, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
       args: [
         "primary",
         JSON.stringify({
@@ -103,7 +118,9 @@ export async function ensureUnifiedSchema(): Promise<void> {
   schemaReady = true;
 }
 
-export function ensureRecordIdentity<T extends Record<string, any>>(record: T): T & { id: string; updatedAt: string } {
+export function ensureRecordIdentity<T extends Record<string, any>>(
+  record: T
+): T & { id: string; updatedAt: string } {
   const safe = (record && typeof record === "object" ? { ...record } : {}) as Record<string, any>;
   const nikOrName = String(safe.nik || safe.empId || safe.nama || "EMP").trim();
   const datePart = String(safe.tanggal || safe.date || new Date().toISOString().slice(0, 10)).trim();
@@ -161,7 +178,7 @@ export async function getUnifiedMeta() {
   await ensureUnifiedSchema();
   const db = getTursoClient();
   const res = await db.execute({
-    sql: `SELECT rev, server_code, canonical_url, updated_at FROM app_state WHERE id = ? LIMIT 1`,
+    sql: "SELECT rev, server_code, canonical_url, updated_at FROM app_state WHERE id = ? LIMIT 1",
     args: ["primary"],
   });
 
@@ -187,7 +204,7 @@ export async function readUnifiedState() {
   await ensureUnifiedSchema();
   const db = getTursoClient();
   const res = await db.execute({
-    sql: `SELECT data, rev, server_code, canonical_url, updated_at FROM app_state WHERE id = ? LIMIT 1`,
+    sql: "SELECT data, rev, server_code, canonical_url, updated_at FROM app_state WHERE id = ? LIMIT 1",
     args: ["primary"],
   });
 
@@ -261,9 +278,7 @@ export async function writeUnifiedState(payload: {
   const nowIso = new Date().toISOString();
 
   await db.execute({
-    sql: `UPDATE app_state
-          SET data = ?, rev = ?, server_code = ?, canonical_url = ?, updated_at = ?
-          WHERE id = ?`,
+    sql: "UPDATE app_state SET data = ?, rev = ?, server_code = ?, canonical_url = ?, updated_at = ? WHERE id = ?",
     args: [
       JSON.stringify(nextState),
       nextRev,
