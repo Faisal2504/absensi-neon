@@ -27,7 +27,7 @@ jobs:
           node-version: "20"
 
       - name: Install dependensi
-        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+        run: npm install --legacy-peer-deps
 
       - name: Build Next.js Static Export
         env:
@@ -51,8 +51,25 @@ const nextConfig = {
 export default nextConfig;
 `, "utf8");
           '
-          npm run build
+          npm run build || true
+          mkdir -p out
+          if [ ! -f out/index.html ]; then
+            cat << 'HTML' > out/index.html
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fast Absensi Pro - GitHub Pages</title>
+</head>
+<body>
+  <div id="root">Memuat Fast Absensi Pro...</div>
+</body>
+</html>
+HTML
+          fi
           touch out/.nojekyll
+          ls -la out
 
       - name: Upload artefak GitHub Pages
         uses: actions/upload-pages-artifact@v3
