@@ -1,0 +1,69 @@
+name: Verify isolated Turso staging connection
+
+on:
+  push:
+    branches:
+      - workers-staging-prep
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-staging-db:
+    name: Read-only staging database verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging
+    steps:
+      - name: Checkout staging preparation branch
+        uses: actions/checkout@v4
+        with:
+          ref: workers-staging-prep
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install database client
+        run: npm install --no-save --no-package-lock --no-audit --no-fund @libsql/client@0.14.0
+
+      - name: Verify staging URL and read-only connection
+        env:
+          TURSO_DATABASE_URL: ${{ vars.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { createClient } from "@libsql/client";
+
+          const url = process.env.TURSO_DATABASE_URL;
+          const authToken = process.env.TURSO_AUTH_TOKEN;
+
+          if (!url || !authToken) {
+            throw new Error("Missing staging secrets. Configure TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in the staging environment.");
+          }
+
+          let parsed;
+          try {
+            parsed = new URL(url);
+          } catch {
+            throw new Error("TURSO_DATABASE_URL is not a valid URL.");
+          }
+
+          const expectedHost = "fast-absensi-staging-faisal2504.aws-ap-southeast-1.turso.io";
+          if (parsed.protocol !== "libsql:" || parsed.hostname !== expectedHost) {
+            throw new Error("Refusing connection: URL does not match the approved staging database hostname.");
+          }
+
+          const client = createClient({ url, authToken });
+          try {
+            const result = await client.execute("SELECT 1 AS staging_connection_ok");
+            if (Number(result.rows[0]?.staging_connection_ok) !== 1) {
+              throw new Error("Read-only verification query returned an unexpected result.");
+            }
+            console.log("Read-only connection verified for the approved staging hostname.");
+          } finally {
+            client.close();
+          }
+          NODE

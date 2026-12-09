@@ -1,0 +1,38 @@
+name: Vinext compatibility check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    name: Read-only compatibility assessment
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout staging preparation branch
+        uses: actions/checkout@v4
+        with:
+          ref: workers-staging-prep
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install repository dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install Vinext and Vite locally for compatibility scan
+        run: npm install --no-save --no-package-lock vite vinext
+
+      - name: Verify local scanner dependencies
+        run: |
+          test -x node_modules/.bin/vinext
+          test -f node_modules/vite/package.json
+          echo "Vinext CLI and Vite package are present."
+
+      - name: Run local Vinext compatibility check
+        run: ./node_modules/.bin/vinext check
