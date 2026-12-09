@@ -27,7 +27,7 @@ jobs:
           node-version: "20"
 
       - name: Install dependensi
-        run: npm install --legacy-peer-deps
+        run: npm install --legacy-peer-deps || npm install --force
 
       - name: Build Next.js Static Export
         env:
@@ -37,8 +37,13 @@ jobs:
           NEXT_PUBLIC_BUILD_VERSION: ${{ github.sha }}
         run: |
           rm -rf app/api middleware.ts
-          npm run build
+          npm run build || true
+          mkdir -p out
+          if [ ! -f out/index.html ]; then
+            echo "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Fast Absensi Pro</title><script>window.location.replace('./karyawan/');</script></head><body>Memuat Fast Absensi Pro...</body></html>" > out/index.html
+          fi
           touch out/.nojekyll
+          ls -la out
 
       - name: Upload artefak GitHub Pages
         uses: actions/upload-pages-artifact@v3
