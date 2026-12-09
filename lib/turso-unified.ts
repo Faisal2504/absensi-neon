@@ -1,66 +1,132 @@
-import { createClient, type Client, type InArgs } from "@libsql/client/web";
-
 export const DEFAULT_SERVER_CODE = "MFR-V2-2026";
 export const DEFAULT_CANONICAL_URL =
   process.env.NEXT_PUBLIC_CANONICAL_URL || "https://absensi-neon.pages.dev";
 export const BUILD_VERSION =
-  process.env.NEXT_PUBLIC_BUILD_VERSION ||
-  process.env.CF_PAGES_COMMIT_SHA ||
-  "MFR-2026.12.10-1PINTU";
+  process.env.NEXT_PUBLIC_BUILD_VERSION || "MFR-2026.12.10-1PINTU";
 
-let cachedClient: Client | null = null;
 let schemaReady = false;
 
-function cleanEnv(val: string): string {
-  return val.replace(/^["'\s]+|["'\s]+$/g, "");
+function cleanEnv(val?: string): string {
+  return String(val || "").replace(/^["'\s]+|["'\s]+$/g, "");
 }
 
-function normalizeTursoUrl(rawUrl: string): string {
-  return cleanEnv(rawUrl)
-    .replace(/^libsql:\/\//i, "https://")
-    .replace(/\/+$/, "");
-}
-
-export function getTursoClient(): Client {
-  if (cachedClient) return cachedClient;
+function getTursoConfig() {
   const rawUrl =
     process.env.TURSO_DATABASE_URL ||
     process.env.NEXT_PUBLIC_TURSO_DATABASE_URL ||
     "";
-  const authToken =
+  const rawToken =
     process.env.TURSO_AUTH_TOKEN ||
     process.env.NEXT_PUBLIC_TURSO_AUTH_TOKEN ||
     "";
 
-  if (!rawUrl) {
-    throw new Error("TURSO_DATABASE_URL belum diatur di environment variables.");
+  const url = cleanEnv(rawUrl)
+    .replace(/^libsql:\/\//i, "https://")
+    .replace(/\/+$/, "");
+  const token = cleanEnv(rawToken);
+
+  if (!url || !token) {
+    throw new Error(
+      `Env Turso belum lengkap di server (URL: ${url ? "ADA" : "KOSONG"}, TOKEN: ${token ? "ADA" : "KOSONG"})`
+    );
+  }
+  return { url, token };
+}
+
+function encodeArg(val: unknown) {
+  if (val === null || val === undefined) {
+    return { type: "null" };
+  }
+  if (typeof val === "number") {
+    if (Number.isInteger(val)) {
+      return { type: "integer", value: String(val) };
+    }
+    return { type: "float", value: val };
+  }
+  if (typeof val === "boolean") {
+    return { type: "integer", value: val ? "1" : "0" };
+  }
+  return { type: "text", value: String(val) };
+}
+
+function decodeCell(cell: any) {
+  if (!cell || cell.type === "null") return null;
+  if (cell.type === "integer" || cell.type === "float") {
+    return Number(cell.value);
+  }
+  return cell.value ?? null;
+}
+
+export async function executeTursoSql(sql: string, args: unknown[] = []) {
+  const { url, token } = getTursoConfig();
+
+  const res = await fetch(`${url}/v2/pipeline`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      requests: [
+        {
+          type: "execute",
+          stmt: {
+            sql,
+            args: args.map(encodeArg),
+          },
+        },
+        { type: "close" },
+      ],
+    }),
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Turso HTTP ${res.status}: ${errText.slice(0, 220)}`);
   }
 
-  cachedClient = createClient({
-    url: normalizeTursoUrl(rawUrl),
-    authToken: cleanEnv(authToken),
+  const json = await res.json();
+  const first = json?.results?.[0];
+  if (!first || first.type === "error") {
+    throw new Error(first?.error?.message || "Turso pipeline SQL error");
+  }
+
+  const result = first.response?.result || {};
+  const cols: string[] = (result.cols || []).map((c: any) => String(c.name || ""));
+  const rawRows: any[][] = result.rows || [];
+
+  const rows = rawRows.map((r) => {
+    const obj: Record<string, any> = {};
+    cols.forEach((colName, idx) => {
+      obj[colName] = decodeCell(r[idx]);
+    });
+    return obj;
   });
-  return cachedClient;
+
+  return {
+    rows,
+    rowsAffected: Number(result.affected_row_count || 0),
+  };
 }
 
 export async function ensureUnifiedSchema(): Promise<void> {
   if (schemaReady) return;
-  const db = getTursoClient();
 
   try {
-    const fastCheck = await db.execute({
-      sql: "SELECT id, data, rev, server_code, canonical_url, updated_at FROM app_state WHERE id = ? LIMIT 1",
-      args: ["primary"],
-    });
+    const fastCheck = await executeTursoSql(
+      "SELECT id, data, rev, server_code, canonical_url, updated_at FROM app_state WHERE id = ? LIMIT 1",
+      ["primary"]
+    );
     if (fastCheck.rows.length > 0) {
       schemaReady = true;
       return;
     }
   } catch {
-    // Lanjut buat tabel / tambah kolom jika belum lengkap
+    // Buat tabel & kolom jika belum tersedia
   }
 
-  await db.execute(`
+  await executeTursoSql(`
     CREATE TABLE IF NOT EXISTS app_state (
       id TEXT PRIMARY KEY,
       data TEXT NOT NULL DEFAULT '{}',
@@ -81,21 +147,21 @@ export async function ensureUnifiedSchema(): Promise<void> {
 
   for (const [col, def] of requiredCols) {
     try {
-      await db.execute(`ALTER TABLE app_state ADD COLUMN ${col} ${def}`);
+      await executeTursoSql(`ALTER TABLE app_state ADD COLUMN ${col} ${def}`);
     } catch {
       // Abaikan jika kolom sudah ada
     }
   }
 
-  const check = await db.execute({
-    sql: "SELECT id FROM app_state WHERE id = ? LIMIT 1",
-    args: ["primary"],
-  });
+  const check = await executeTursoSql(
+    "SELECT id FROM app_state WHERE id = ? LIMIT 1",
+    ["primary"]
+  );
 
   if (check.rows.length === 0) {
-    await db.execute({
-      sql: "INSERT INTO app_state (id, data, rev, server_code, canonical_url, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-      args: [
+    await executeTursoSql(
+      "INSERT INTO app_state (id, data, rev, server_code, canonical_url, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+      [
         "primary",
         JSON.stringify({
           karyawan: [],
@@ -111,8 +177,8 @@ export async function ensureUnifiedSchema(): Promise<void> {
         DEFAULT_SERVER_CODE,
         DEFAULT_CANONICAL_URL,
         new Date().toISOString(),
-      ],
-    });
+      ]
+    );
   }
 
   schemaReady = true;
@@ -176,11 +242,10 @@ function mergeById(existing: any[] = [], incoming: any[] = []): any[] {
 
 export async function getUnifiedMeta() {
   await ensureUnifiedSchema();
-  const db = getTursoClient();
-  const res = await db.execute({
-    sql: "SELECT rev, server_code, canonical_url, updated_at FROM app_state WHERE id = ? LIMIT 1",
-    args: ["primary"],
-  });
+  const res = await executeTursoSql(
+    "SELECT rev, server_code, canonical_url, updated_at FROM app_state WHERE id = ? LIMIT 1",
+    ["primary"]
+  );
 
   const row = res.rows[0] || {};
   const rev = Number(row.rev || 1);
@@ -202,11 +267,10 @@ export async function getUnifiedMeta() {
 
 export async function readUnifiedState() {
   await ensureUnifiedSchema();
-  const db = getTursoClient();
-  const res = await db.execute({
-    sql: "SELECT data, rev, server_code, canonical_url, updated_at FROM app_state WHERE id = ? LIMIT 1",
-    args: ["primary"],
-  });
+  const res = await executeTursoSql(
+    "SELECT data, rev, server_code, canonical_url, updated_at FROM app_state WHERE id = ? LIMIT 1",
+    ["primary"]
+  );
 
   const row = res.rows[0];
   let parsed: Record<string, any> = {};
@@ -241,7 +305,6 @@ export async function writeUnifiedState(payload: {
   canonicalUrl?: string;
 }) {
   const current = await readUnifiedState();
-  const db = getTursoClient();
   const incoming = payload.state || {};
   const isAdmin = payload.role === "admin";
 
@@ -277,17 +340,17 @@ export async function writeUnifiedState(payload: {
     DEFAULT_CANONICAL_URL;
   const nowIso = new Date().toISOString();
 
-  await db.execute({
-    sql: "UPDATE app_state SET data = ?, rev = ?, server_code = ?, canonical_url = ?, updated_at = ? WHERE id = ?",
-    args: [
+  await executeTursoSql(
+    "UPDATE app_state SET data = ?, rev = ?, server_code = ?, canonical_url = ?, updated_at = ? WHERE id = ?",
+    [
       JSON.stringify(nextState),
       nextRev,
       nextServerCode,
       nextCanonicalUrl,
       nowIso,
       "primary",
-    ],
-  });
+    ]
+  );
 
   return {
     ok: true,
@@ -305,15 +368,21 @@ export async function writeUnifiedState(payload: {
 
 export async function checkTursoHealth() {
   const start = Date.now();
+  let debugHost = "";
+  let tokenLen = 0;
   try {
+    const cfg = getTursoConfig();
+    debugHost = cfg.url.replace(/^https?:\/\//, "").slice(0, 32);
+    tokenLen = cfg.token.length;
     await ensureUnifiedSchema();
-    const db = getTursoClient();
-    await db.execute("SELECT 1 AS ok");
+    await executeTursoSql("SELECT 1 AS ok");
     return {
       ok: true,
       healthy: true,
       connected: true,
-      driver: "turso-unified",
+      driver: "turso-http-pipeline-1pintu",
+      host: debugHost,
+      tokenLen,
       latencyMs: Date.now() - start,
       timestamp: new Date().toISOString(),
     };
@@ -322,7 +391,9 @@ export async function checkTursoHealth() {
       ok: false,
       healthy: false,
       connected: false,
-      driver: "turso-unified",
+      driver: "turso-http-pipeline-1pintu",
+      host: debugHost,
+      tokenLen,
       latencyMs: Date.now() - start,
       error: err?.message || "Koneksi Turso gagal",
       timestamp: new Date().toISOString(),
@@ -388,19 +459,18 @@ export async function purgePhotoEverywhereInTurso(params: {
 }
 
 export async function tursoPipeline(
-  statements: Array<string | { sql: string; args?: InArgs }> | { sql: string; args?: InArgs }
+  statements: Array<string | { sql: string; args?: unknown[] }> | { sql: string; args?: unknown[] }
 ) {
   await ensureUnifiedSchema();
-  const db = getTursoClient();
   const list = Array.isArray(statements) ? statements : [statements];
   const results = [];
 
   for (const stmt of list) {
     if (typeof stmt === "string") {
-      const res = await db.execute(stmt);
+      const res = await executeTursoSql(stmt);
       results.push({ ok: true, rows: res.rows, rowsAffected: res.rowsAffected });
     } else if (stmt && typeof stmt.sql === "string") {
-      const res = await db.execute({ sql: stmt.sql, args: stmt.args || [] });
+      const res = await executeTursoSql(stmt.sql, stmt.args || []);
       results.push({ ok: true, rows: res.rows, rowsAffected: res.rowsAffected });
     }
   }
