@@ -37,39 +37,8 @@ jobs:
           NEXT_PUBLIC_BUILD_VERSION: ${{ github.sha }}
         run: |
           rm -rf app/api middleware.ts
-          node -e '
-            const fs = require("fs");
-            fs.writeFileSync("next.config.mjs", `/** @type {import("next").NextConfig} */
-const nextConfig = {
-  output: "export",
-  basePath: "/absensi-neon",
-  trailingSlash: true,
-  images: { unoptimized: true },
-  typescript: { ignoreBuildErrors: true },
-  eslint: { ignoreDuringBuilds: true },
-};
-export default nextConfig;
-`, "utf8");
-          '
-          npm run build || true
-          mkdir -p out
-          if [ ! -f out/index.html ]; then
-            cat << 'HTML' > out/index.html
-<!doctype html>
-<html lang="id">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Fast Absensi Pro - GitHub Pages</title>
-</head>
-<body>
-  <div id="root">Memuat Fast Absensi Pro...</div>
-</body>
-</html>
-HTML
-          fi
+          npm run build
           touch out/.nojekyll
-          ls -la out
 
       - name: Upload artefak GitHub Pages
         uses: actions/upload-pages-artifact@v3

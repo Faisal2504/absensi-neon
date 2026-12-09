@@ -1,18 +1,11 @@
-/** @type {import('next').NextConfig} */
+/** @type {import("next").NextConfig} */
 const nextConfig = {
+  output: "export",
+  basePath: "/absensi-neon",
+  trailingSlash: true,
+  images: { unoptimized: true },
   typescript: { ignoreBuildErrors: true },
   eslint: { ignoreDuringBuilds: true },
-  experimental: { cpus: 1 },
-  swcMinify: false,
-  webpack: (config, { isServer }) => {
-    if (isServer) {
-      config.resolve.alias = {
-        ...config.resolve.alias,
-        async_hooks: "node:async_hooks",
-      };
-    }
-    return config;
-  },
 };
 
 export default nextConfig;
