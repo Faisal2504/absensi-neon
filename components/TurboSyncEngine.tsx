@@ -66,7 +66,7 @@ export default function TurboSyncEngine() {
       if (document.visibilityState === "visible") {
         pullFullStateIfNeeded(false);
       }
-    }, 2000);
+    }, 5000);
 
     const onWake = () => pullFullStateIfNeeded(true);
     window.addEventListener("visibilitychange", onWake);

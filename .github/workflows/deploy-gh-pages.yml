@@ -1,0 +1,72 @@
+name: Deploy Fast Absensi Pro ke GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependensi
+        run: npm install --legacy-peer-deps
+
+      - name: Build Next.js Static Export
+        env:
+          NEXT_PUBLIC_TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          NEXT_PUBLIC_TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+          NEXT_PUBLIC_CANONICAL_URL: "https://faisal2504.github.io/absensi-neon"
+          NEXT_PUBLIC_BUILD_VERSION: ${{ github.sha }}
+          GITHUB_PAGES_EXPORT: "true"
+        run: |
+          node -e '
+            const fs = require("fs");
+            const cfg = `/** @type {import("next").NextConfig} */
+const nextConfig = {
+  output: "export",
+  basePath: "/absensi-neon",
+  images: { unoptimized: true },
+  typescript: { ignoreBuildErrors: true },
+  eslint: { ignoreDuringBuilds: true },
+};
+export default nextConfig;
+`;
+            fs.writeFileSync("next.config.mjs", cfg);
+          '
+          rm -rf app/api middleware.ts
+          npm run build
+          touch out/.nojekyll
+
+      - name: Upload artefak GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./out
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy ke GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
