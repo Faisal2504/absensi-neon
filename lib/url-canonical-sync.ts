@@ -143,7 +143,7 @@ export function initCanonicalUrlAndDynamicSync(deps: {
     setTimeout(syncWithAdminAndCode, 200);
     setInterval(() => {
       if (document.visibilityState === "visible") syncWithAdminAndCode();
-    }, 3000);
+    }, 30000); // Kurangi request sinkronisasi berkala; sinkron tetap berjalan saat tab aktif kembali.
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") syncWithAdminAndCode();
     });
