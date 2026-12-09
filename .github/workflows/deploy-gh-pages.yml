@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: "pages"
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -29,13 +29,12 @@ jobs:
       - name: Install dependensi
         run: npm install --legacy-peer-deps
 
-      - name: Build Next.js Static Export
+      - name: Siapkan Next.js Static Export
         env:
           NEXT_PUBLIC_TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           NEXT_PUBLIC_TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
           NEXT_PUBLIC_CANONICAL_URL: "https://faisal2504.github.io/absensi-neon"
           NEXT_PUBLIC_BUILD_VERSION: ${{ github.sha }}
-          GITHUB_PAGES_EXPORT: "true"
         run: |
           node -e '
             const fs = require("fs");
@@ -43,13 +42,14 @@ jobs:
 const nextConfig = {
   output: "export",
   basePath: "/absensi-neon",
+  trailingSlash: true,
   images: { unoptimized: true },
   typescript: { ignoreBuildErrors: true },
   eslint: { ignoreDuringBuilds: true },
 };
 export default nextConfig;
 `;
-            fs.writeFileSync("next.config.mjs", cfg);
+            fs.writeFileSync("next.config.mjs", cfg, "utf8");
           '
           rm -rf app/api middleware.ts
           npm run build
