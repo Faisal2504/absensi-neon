@@ -10,7 +10,7 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 
-RUN /bin/sh -c 'npm run build 2>&1 | tee /tmp/build.log; EXIT_CODE=${PIPESTATUS[0]:-1}; if [ "$EXIT_CODE" -ne 0 ]; then echo "=== DETAIL ERROR NEXT BUILD ==="; tail -n 35 /tmp/build.log; exit "$EXIT_CODE"; fi'
+RUN npm run build || (echo "=== ERROR NEXT BUILD ===" && npm run build 2>&1 | tail -n 35 && exit 1)
 
 EXPOSE 3000
 CMD ["npx", "next", "start", "-p", "3000"]
