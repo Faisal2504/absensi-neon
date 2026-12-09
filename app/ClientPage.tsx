@@ -5751,9 +5751,9 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
         </section>
 
         {/* VIEW 2: DASHBOARD SERVER KARYAWAN (RESPONSIF HP, TABLET & WINDOWS CHROME) */}
-        <section id="employee-dashboard" className="dashboard-obsidian-bg min-h-screen hidden pb-12">
+        <section id="employee-dashboard" className="dashboard-obsidian-bg min-h-screen hidden pb-24 overflow-x-hidden">
           <div className="w-full max-w-xl md:max-w-4xl lg:max-w-6xl mx-auto p-3.5 sm:p-5 space-y-4">
-            <header className="obsidian-silver-gold-card rounded-3xl p-4 sm:p-5 space-y-3">
+            <header className="obsidian-silver-gold-card rounded-3xl p-3.5 sm:p-5 space-y-3 overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-3 min-w-0">
                   <div id="emp-header-brand-logo" className="w-14 h-14 rounded-2xl overflow-hidden border border-amber-400/50 shrink-0 shadow-lg" />
@@ -5767,7 +5767,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                     </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="w-full sm:w-auto flex items-center justify-end gap-2 pt-2 sm:pt-0 border-t border-amber-400/15 sm:border-0 shrink-0">
                   <span id="emp-device-profile-badge" className="hidden sm:inline-block px-2.5 py-1.5 rounded-xl bg-zinc-950 border border-slate-400/30 text-[10px] font-mono text-slate-200">ADAPTIVE</span>
                   <button type="button" id="btn-fs-emp" onClick={() => (window as any).toggleWindowsFullscreen?.()} className="px-2.5 py-2 rounded-xl bg-sky-950/80 border border-sky-400/45 text-sky-200 text-[11px] font-extrabold cursor-pointer">⛶ Full Screen</button>
                   <button type="button" onClick={() => (window as any).logoutUser?.()} className="px-3 py-2 rounded-xl bg-rose-950/80 border border-rose-500/40 text-rose-200 text-xs font-extrabold cursor-pointer">Keluar</button>
@@ -5780,7 +5780,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                   <span id="emp-live-clock" className="font-mono text-amber-300">-</span>
                 </div>
                 <div className="rounded-2xl bg-zinc-950/85 border border-amber-400/25 px-3 py-2 flex items-center justify-between gap-2">
-                  <div id="emp-company-logo-box" className="h-9 px-2 rounded-xl bg-[#071538] border border-amber-400/35 flex items-center" />
+                  <div id="emp-company-logo-box" className="h-9 max-w-[145px] px-2.5 rounded-xl bg-[#071538] border border-amber-400/35 flex items-center justify-center overflow-hidden shrink-0" />
                   <button type="button" onClick={() => (window as any).syncAllData?.(true)} className="px-2.5 py-1.5 rounded-xl bg-amber-400/15 border border-amber-400/35 text-amber-200 text-[10px] font-extrabold">Sync Real-Time</button>
                 </div>
                 <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/25 px-3.5 py-2.5 flex items-center justify-between gap-2 text-[11px]">
@@ -5805,15 +5805,17 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
               </div>
             </div>
 
+            <div id="emp-sync-status-banner" className="hidden rounded-2xl bg-rose-950/80 border border-rose-400/40 px-3.5 py-2.5 text-[11px] text-rose-200 font-bold" />
+
             <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
               {/* KOLOM KIRI KARYAWAN */}
               <div className="md:col-span-6 space-y-4">
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <h3 className="text-xs font-black uppercase text-amber-300">1. Jadwal Shift Mingguan Anda</h3>
                   <div id="emp-weekly-schedule-grid" className="grid grid-cols-7 gap-1.5 text-center" />
                 </div>
 
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3.5">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden.5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-xs font-black uppercase text-amber-300">2. Absen Masuk &amp; Absen Keluar</h2>
                     <button type="button" onClick={() => (window as any).refreshGpsPosition?.(true)} className="px-2.5 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-[10px] font-extrabold text-amber-200">Refresh GPS</button>
@@ -5835,17 +5837,17 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
                 {/* PAPAN HUKUMAN & PATROLI UNTUK KARYAWAN */}
                 <div className="space-y-4">
-                  <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                  <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                     <h3 className="text-xs font-black uppercase text-amber-300">Papan Hukuman Push Up &amp; Lari</h3>
                     <div id="emp-hukuman-list" className="text-xs"></div>
                   </div>
-                  <div className="obsidian-silver-gold-card rounded-3xl p-4 space-y-3">
+                  <div className="obsidian-silver-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                     <h3 className="text-xs font-black uppercase text-amber-300">Laporan Patroli Terlambat</h3>
                     <div id="emp-patroli-list" className="text-xs"></div>
                   </div>
                 </div>
 
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <h3 className="text-xs font-black uppercase text-amber-300">3. Pengajuan Izin / Cuti</h3>
                   <p className="text-[10px] text-zinc-400">Isi keterangan lalu kirim ke Server Admin. Bukti foto/PDF bisa dikirim terpisah.</p>
                   <textarea id="emp-quick-note" rows={3} placeholder="Tulis alasan izin/cuti secara lengkap di sini..." className="w-full px-3 py-2 rounded-xl text-xs bg-zinc-950 border border-amber-400/30 text-zinc-100"></textarea>
@@ -5857,21 +5859,13 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                     <div id="emp-izin-photo-preview"></div>
                   </div>
                   <div id="emp-izin-status-box" className="space-y-2"></div>
-                  <div id="emp-sync-status-banner" className="hidden rounded-xl bg-rose-950/70 border border-rose-400/40 px-3 py-2 text-[11px] text-rose-200 font-bold" />
                 </div>
               </div>
 
               {/* KOLOM KANAN KARYAWAN */}
               <div className="md:col-span-6 space-y-4">
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-black uppercase text-amber-300">3. Papan Jadwal Keberangkatan &amp; Pengumuman</h3>
-                    <span id="emp-boards-count" className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[9px] font-black">0 ITEM LIVE</span>
-                  </div>
-                  <div id="emp-boards-list" className="space-y-2.5" />
-                </div>
 
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-black uppercase text-amber-300">4. Riwayat Presensi Anda</h3>
                     <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-600 text-slate-300 text-[9px] font-bold">Mode Terbatas (Baca Saja)</span>
@@ -5884,9 +5878,9 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
         </section>
 
         {/* VIEW 3: DASHBOARD SERVER ADMIN GOLD 4K (RESPONSIF HP, TABLET & WINDOWS CHROME) */}
-        <section id="admin-dashboard" className="dashboard-obsidian-bg min-h-screen hidden pb-14">
+        <section id="admin-dashboard" className="dashboard-obsidian-bg min-h-screen hidden pb-24 overflow-x-hidden">
           <div className="w-full max-w-2xl md:max-w-5xl lg:max-w-7xl mx-auto p-3.5 sm:p-5 space-y-4">
-            <header className="gold-4k-card rounded-3xl p-4 sm:p-5 space-y-3">
+            <header className="gold-4k-card rounded-3xl p-3.5 sm:p-5 space-y-3 overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3 min-w-0">
                   <div id="admin-header-brand-logo" onClick={() => (window as any).handleLogoFrameClick?.()} className="w-14 h-14 rounded-2xl overflow-hidden border border-amber-300/60 shrink-0 cursor-pointer" />
@@ -5900,7 +5894,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                     </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                <div className="w-full sm:w-auto flex items-center justify-end gap-1.5 flex-wrap pt-2 sm:pt-0 border-t border-amber-400/20 sm:border-0 shrink-0">
                   <span id="admin-device-profile-badge" className="hidden sm:inline-block px-2.5 py-2 rounded-xl bg-zinc-950 border border-amber-400/35 text-[10px] font-mono text-amber-200">ADAPTIVE</span>
                   <button type="button" id="btn-fs-admin" onClick={() => (window as any).toggleWindowsFullscreen?.()} className="px-2.5 py-2 rounded-xl bg-sky-950/85 border border-sky-400/45 text-sky-200 text-[11px] font-black cursor-pointer">⛶ Full Screen</button>
                   <button type="button" id="btn-system-master-lock" onClick={() => (window as any).toggleSystemMasterLock?.()} className="px-2.5 py-2 rounded-xl bg-amber-400/15 border border-amber-400/45 text-amber-200 text-[11px] font-black cursor-pointer">🔒 TERKUNCI</button>
@@ -5915,7 +5909,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
 
                 <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/30 px-3 py-2 flex items-center justify-between gap-2">
-                  <div id="admin-company-logo-box" className="h-9 px-2 rounded-xl bg-[#071538] border border-amber-400/40 flex items-center" />
+                  <div id="admin-company-logo-box" className="h-9 max-w-[135px] px-2.5 rounded-xl bg-[#071538] border border-amber-400/40 flex items-center justify-center overflow-hidden shrink-0" />
                   <div className="flex gap-1.5">
                     <input type="file" id="company-logo-input" accept="image/*,.pdf" className="hidden" onChange={(e) => (window as any).handleCompanyLogoUpload?.(e)} />
                     <button type="button" onClick={() => document.getElementById("company-logo-input")?.click()} className="px-2.5 py-1.5 rounded-xl gold-btn text-[11px] font-black cursor-pointer">Ganti</button>
@@ -5953,7 +5947,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
               {/* KOLOM KIRI ADMIN (5 KOLOM DI DESKTOP / FULL DI HP & TABLET) */}
               <div className="lg:col-span-5 space-y-4">
                 {/* 1. PANEL ABSENSI ADMIN (MASUK & KELUAR) */}
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <div className="flex items-center justify-between gap-2">
                     <h2 className="text-xs font-black uppercase text-amber-300">1. Panel Absensi Admin (Masuk &amp; Keluar)</h2>
                     <div className="flex gap-1">
@@ -5977,7 +5971,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
 
                 {/* 2. GALERI BUKTI FOTO ABSENSI & GPS MAPS */}
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-black uppercase text-amber-300">2. Galeri Bukti Foto Absensi &amp; GPS Maps</h3>
                     <span id="admin-photo-count" className="px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-400/35 text-[10px] font-black text-amber-200">0 FOTO</span>
@@ -6003,7 +5997,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
 
                 {/* 3. MONITOR BUG SERVER & AUTO-HEAL ENGINE */}
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-black uppercase text-amber-300">3. Monitor Bug Server &amp; Auto-Heal Engine</h3>
                     <div className="flex gap-1.5">
@@ -6015,7 +6009,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
 
                 {/* 4. RIWAYAT NOTIFIKASI KETERLAMBATAN MASUK */}
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <h3 className="text-xs font-black uppercase text-rose-300">4. Riwayat Notifikasi Keterlambatan Masuk</h3>
                     <div className="flex items-center gap-2">
@@ -6027,7 +6021,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
 
                 {/* GROK ASSIST — Panel perintah admin (konfirmasi wajib untuk aksi ubah data) */}
-                                <div id="admin-grok-assist-panel" className="obsidian-gold-card rounded-3xl p-4 space-y-3 border border-violet-500/40">
+                                <div id="admin-grok-assist-panel" className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden border border-violet-500/40">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <h3 className="text-xs font-black uppercase text-violet-300 tracking-wide">Grok Assist · Monitor &amp; Full Akses</h3>
@@ -6066,7 +6060,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
 
 {/* 4c. PAPAN HUKUMAN PUSH UP & LARI */}
-                <div id="admin-hukuman-panel" className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div id="admin-hukuman-panel" className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <h3 className="text-xs font-black uppercase text-amber-300">Papan Hukuman Push Up &amp; Lari</h3>
                     <div className="flex gap-2">
@@ -6078,7 +6072,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
 
                 {/* 4d. LAPORAN PATROLI TERLAMBAT */}
-                <div id="admin-patroli-panel" className="obsidian-silver-gold-card rounded-3xl p-4 space-y-3">
+                <div id="admin-patroli-panel" className="obsidian-silver-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <h3 className="text-xs font-black uppercase text-amber-300">Laporan Patroli Terlambat</h3>
                     <div className="flex gap-2">
@@ -6090,7 +6084,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
 
                 {/* 4b. KONFIRMASI IZIN / CUTI KARYAWAN */}
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-black uppercase text-amber-300">Konfirmasi Izin / Cuti Karyawan</h3>
                     <span className="text-[10px] text-zinc-400">Disetujui / Ditolak</span>
@@ -6102,7 +6096,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
               {/* KOLOM KANAN ADMIN (7 KOLOM DI DESKTOP / FULL DI HP & TABLET) */}
               <div className="lg:col-span-7 space-y-4">
                 {/* 5. PAPAN JADWAL KEBERANGKATAN & PENGUMUMAN (SUPER REAL-TIME) */}
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-xs font-black uppercase text-amber-300">5. Papan Jadwal Keberangkatan &amp; Pengumuman</h3>
                     <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black">⚡ Live Instan Karyawan</span>
@@ -6121,7 +6115,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
 
                 {/* 6. EDITOR JADWAL SHIFT MANUAL & SAKLAR QR */}
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <div>
                     <h3 className="text-xs font-black uppercase text-amber-300">6. Editor Jadwal Shift Manual &amp; Saklar QR</h3>
                     <p className="text-[10px] text-zinc-400 mt-0.5">Ketuk sel hari pada tabel untuk ubah cepat, atau atur manual di bawah:</p>
@@ -6170,7 +6164,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
 
                 {/* 7. PENGATURAN SERVER, RADIUS GPS & AKUN KARYAWAN */}
-                <div className="obsidian-gold-card rounded-3xl p-4 space-y-3.5">
+                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden.5">
                   <div className="flex flex-wrap justify-between items-center gap-2">
                     <h3 className="text-xs font-black uppercase text-amber-300">7. Pengaturan Server, Radius GPS &amp; Akun Karyawan</h3>
                     <div className="flex gap-1.5">
