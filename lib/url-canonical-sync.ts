@@ -70,6 +70,25 @@ export async function syncDeviceRuntimeConfig(): Promise<{
   };
 }
 
+export async function initCanonicalUrlAndDynamicSync(_opts?: any) {
+  try {
+    const meta = await syncDeviceRuntimeConfig();
+    if (typeof window !== "undefined") {
+      (window as any).__MFR_CANONICAL_URL__ = meta.canonicalUrl;
+      (window as any).__MFR_SERVER_CODE__ = meta.serverCode;
+      (window as any).__MFR_BUILD_VERSION__ = meta.buildVersion;
+    }
+    return { ok: true, ...meta };
+  } catch (err: any) {
+    return {
+      ok: false,
+      canonicalUrl: resolveDynamicBaseUrl() || "https://absensi-neon.pages.dev",
+      serverCode: "MFR-V2-2026",
+      error: err?.message || "Sync config offline fallback",
+    };
+  }
+}
+
 export const getCanonicalUrl = resolveDynamicBaseUrl;
 export const syncCanonicalUrl = syncDeviceRuntimeConfig;
 export const ensureCanonicalUrl = resolveDynamicBaseUrl;

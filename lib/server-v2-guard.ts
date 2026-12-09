@@ -34,6 +34,15 @@ export async function verifyAndAdoptServerGuard(): Promise<{
   }
 }
 
+export async function initServerV2Guard(_opts?: any) {
+  const res = await verifyAndAdoptServerGuard();
+  if (typeof window !== "undefined") {
+    (window as any).__MFR_SERVER_CODE__ = res.serverCode;
+    (window as any).__MFR_CANONICAL_URL__ = res.canonicalUrl;
+  }
+  return res;
+}
+
 export const validateServerGuard = verifyAndAdoptServerGuard;
 export const checkServerV2Guard = verifyAndAdoptServerGuard;
 export const enforceServerV2Guard = verifyAndAdoptServerGuard;

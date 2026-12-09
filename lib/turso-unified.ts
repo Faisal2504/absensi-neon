@@ -1,4 +1,4 @@
-import { createClient, type Client } from "@libsql/client/web";
+import { createClient, type Client, type InArgs } from "@libsql/client/web";
 
 export const DEFAULT_SERVER_CODE = "MFR-V2-2026";
 export const DEFAULT_CANONICAL_URL =
@@ -101,6 +101,19 @@ export async function ensureUnifiedSchema(): Promise<void> {
   }
 
   schemaReady = true;
+}
+
+export function ensureRecordIdentity<T extends Record<string, any>>(record: T): T & { id: string; updatedAt: string } {
+  const safe = (record && typeof record === "object" ? { ...record } : {}) as Record<string, any>;
+  const nikOrName = String(safe.nik || safe.empId || safe.nama || "EMP").trim();
+  const datePart = String(safe.tanggal || safe.date || new Date().toISOString().slice(0, 10)).trim();
+  const existingId = String(safe.id || "").trim();
+
+  return {
+    ...(safe as T),
+    id: existingId || `${nikOrName}_${datePart}_${Date.now()}`,
+    updatedAt: String(safe.updatedAt || new Date().toISOString()),
+  };
 }
 
 function mergeById(existing: any[] = [], incoming: any[] = []): any[] {
@@ -273,6 +286,111 @@ export async function writeUnifiedState(payload: {
     serverTime: Date.now(),
     state: nextState,
   };
+}
+
+export async function checkTursoHealth() {
+  const start = Date.now();
+  try {
+    await ensureUnifiedSchema();
+    const db = getTursoClient();
+    await db.execute("SELECT 1 AS ok");
+    return {
+      ok: true,
+      healthy: true,
+      connected: true,
+      driver: "turso-unified",
+      latencyMs: Date.now() - start,
+      timestamp: new Date().toISOString(),
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      healthy: false,
+      connected: false,
+      driver: "turso-unified",
+      latencyMs: Date.now() - start,
+      error: err?.message || "Koneksi Turso gagal",
+      timestamp: new Date().toISOString(),
+    };
+  }
+}
+
+export async function purgePhotoEverywhereInTurso(params: {
+  id?: string;
+  recordId?: string;
+  nik?: string;
+  tanggal?: string;
+  date?: string;
+  side?: "in" | "out" | "both" | "all";
+  photoUrl?: string;
+  url?: string;
+  purgeAll?: boolean;
+} = {}) {
+  const current = await readUnifiedState();
+  const list = Array.isArray(current.state.absensi) ? current.state.absensi : [];
+  const targetId = String(params.recordId || params.id || "").trim();
+  const targetNik = String(params.nik || "").trim();
+  const targetDate = String(params.tanggal || params.date || "").trim();
+  const targetUrl = String(params.photoUrl || params.url || "").trim();
+  const side = params.side || "both";
+
+  let purgedCount = 0;
+
+  const updatedAbsensi = list.map((rec: any) => {
+    if (!rec || typeof rec !== "object") return rec;
+    const matchById = targetId && String(rec.id || "") === targetId;
+    const matchByNikDate =
+      targetNik &&
+      targetDate &&
+      String(rec.nik || "") === targetNik &&
+      String(rec.tanggal || rec.date || "") === targetDate;
+    const matchByUrl =
+      targetUrl && (rec.photoIn === targetUrl || rec.photoOut === targetUrl);
+
+    if (params.purgeAll || matchById || matchByNikDate || matchByUrl) {
+      const next = { ...rec };
+      if (side === "in" || side === "both" || side === "all" || (targetUrl && rec.photoIn === targetUrl)) {
+        next.photoIn = "";
+        next._photoInDeleted = true;
+      }
+      if (side === "out" || side === "both" || side === "all" || (targetUrl && rec.photoOut === targetUrl)) {
+        next.photoOut = "";
+        next._photoOutDeleted = true;
+      }
+      purgedCount += 1;
+      return next;
+    }
+    return rec;
+  });
+
+  await writeUnifiedState({
+    state: { ...current.state, absensi: updatedAbsensi },
+    role: "admin",
+    replaceAll: true,
+  });
+
+  return { ok: true, purgedCount };
+}
+
+export async function tursoPipeline(
+  statements: Array<string | { sql: string; args?: InArgs }> | { sql: string; args?: InArgs }
+) {
+  await ensureUnifiedSchema();
+  const db = getTursoClient();
+  const list = Array.isArray(statements) ? statements : [statements];
+  const results = [];
+
+  for (const stmt of list) {
+    if (typeof stmt === "string") {
+      const res = await db.execute(stmt);
+      results.push({ ok: true, rows: res.rows, rowsAffected: res.rowsAffected });
+    } else if (stmt && typeof stmt.sql === "string") {
+      const res = await db.execute({ sql: stmt.sql, args: stmt.args || [] });
+      results.push({ ok: true, rows: res.rows, rowsAffected: res.rowsAffected });
+    }
+  }
+
+  return { ok: true, results };
 }
 
 export const getUnifiedState = readUnifiedState;
