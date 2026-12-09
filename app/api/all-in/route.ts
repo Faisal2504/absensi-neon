@@ -3,24 +3,22 @@ import { readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+const NO_CACHE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
+  "Pragma": "no-cache",
+  "Expires": "0",
+};
 
 export async function GET() {
   try {
-    const { state, updatedAt } = await readUnifiedState();
-    return NextResponse.json({
-      ok: true,
-      state,
-      employees: state?.employees || [],
-      records: state?.records || [],
-      lateAlerts: state?.lateAlerts || [],
-      departureBoards: state?.departureBoards || [],
-      settings: state?.settings || { adminPin: "252325", cooldownHours: 0 },
-      updatedAt,
-    });
+    const result = await readUnifiedState();
+    return NextResponse.json(result, { headers: NO_CACHE_HEADERS });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || "Turso all-in GET gagal" },
-      { status: 500 }
+      { ok: false, error: err?.message || "Gagal memuat state terpadu" },
+      { status: 500, headers: NO_CACHE_HEADERS }
     );
   }
 }
@@ -28,21 +26,18 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const incoming = body?.state ?? body;
-    const { state, updatedAt } = await writeUnifiedState(incoming, {
-      forceReplace: Boolean(body?.forceReplace),
+    const result = await writeUnifiedState({
+      state: body?.state || body,
+      role: body?.role === "admin" ? "admin" : "karyawan",
+      replaceAll: Boolean(body?.replaceAll),
+      serverCode: body?.serverCode,
+      canonicalUrl: body?.canonicalUrl,
     });
-    return NextResponse.json({
-      ok: true,
-      state,
-      employees: state.employees,
-      records: state.records,
-      updatedAt,
-    });
+    return NextResponse.json(result, { headers: NO_CACHE_HEADERS });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || "Turso all-in POST gagal" },
-      { status: 500 }
+      { ok: false, error: err?.message || "Gagal menyimpan state terpadu" },
+      { status: 500, headers: NO_CACHE_HEADERS }
     );
   }
 }

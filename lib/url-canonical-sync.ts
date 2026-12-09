@@ -1,152 +1,75 @@
-export const CANONICAL_APP_URL = "https://absensi-neon.pages.dev";
+export const STORAGE_CANONICAL_URL = "mfr_dynamic_canonical_url";
+export const STORAGE_SERVER_CODE = "mfr_dynamic_server_code";
+export const STORAGE_BUILD_VERSION = "mfr_dynamic_build_version";
+export const STORAGE_LAST_REV = "mfr_dynamic_last_rev";
 
-export function initCanonicalUrlAndDynamicSync(deps: {
-  getState: () => any;
-  renderAll?: () => any;
-  storagePrimaryKey: string;
-  storageMirrorKey: string;
-}) {
-  if (typeof window === "undefined" || (window as any).__mfrCanonicalSyncReady) return;
-  (window as any).__mfrCanonicalSyncReady = true;
+export function resolveDynamicBaseUrl(): string {
+  if (typeof window === "undefined") {
+    return process.env.NEXT_PUBLIC_CANONICAL_URL || "https://absensi-neon.pages.dev";
+  }
 
-  const SEEN_BUILD_KEY = "MFR_LAST_SEEN_BUILD_ID";
-  const SEEN_SRV_KEY = "MFR_LAST_SEEN_SERVER_CODE";
-  let _isSyncing = false;
+  const origin = window.location.origin;
+  if (
+    origin.includes("localhost") ||
+    origin.includes("127.0.0.1") ||
+    origin === "https://absensi-neon.pages.dev"
+  ) {
+    return "";
+  }
 
-  const clearOldWorkersAndCaches = async () => {
-    try {
-      if ("serviceWorker" in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
-      }
-      if ("caches" in window) {
-        const keys = await caches.keys();
-        await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
-      }
-    } catch (_) {}
-  };
+  const savedCanonical = localStorage.getItem(STORAGE_CANONICAL_URL);
+  if (savedCanonical && savedCanonical.startsWith("http") && savedCanonical !== origin) {
+    return savedCanonical.replace(/\/+$/, "");
+  }
 
-  // Jika dibuka lewat URL preview lama (bukan domain utama absensi-neon.pages.dev dan bukan localhost), arahkan ke URL utama
-  const enforceCanonicalHost = async () => {
-    try {
-      const host = window.location.hostname || "";
-      const isLocal = host === "localhost" || host === "127.0.0.1";
-      const isCanonical = host === "absensi-neon.pages.dev";
-      if (!isLocal && !isCanonical && host.endsWith("absensi-neon.pages.dev")) {
-        await clearOldWorkersAndCaches();
-        const target = `${CANONICAL_APP_URL}${window.location.pathname || "/"}${window.location.search || ""}`;
-        window.location.replace(target);
-        return true;
-      }
-    } catch (_) {}
-    return false;
-  };
-
-  const syncWithAdminAndCode = async () => {
-    if (_isSyncing || !navigator.onLine) return;
-    _isSyncing = true;
-    try {
-      const [verRes, syncRes] = await Promise.all([
-        fetch(`/api/version?_t=${Date.now()}`, { cache: "no-store" }).catch(() => null),
-        fetch(`/api/sync?since=0&mode=full&_t=${Date.now()}`, { cache: "no-store" }).catch(() => null),
-      ]);
-
-      const verData = verRes ? await verRes.json().catch(() => null) : null;
-      const syncData = syncRes ? await syncRes.json().catch(() => null) : null;
-
-      const latestBuild = String(verData?.buildId || "").trim();
-      const latestServerCode = String(syncData?.serverCode || verData?.serverCode || "").trim();
-
-      const prevBuild = localStorage.getItem(SEEN_BUILD_KEY) || "";
-      const prevServer = localStorage.getItem(SEEN_SRV_KEY) || "";
-
-      if (syncData?.ok && syncData?.state && typeof syncData.state === "object") {
-        const origSet = (window as any).__mfrOrigSetItem || Storage.prototype.setItem;
-        const localRaw = localStorage.getItem(deps.storagePrimaryKey);
-        const localObj = localRaw ? JSON.parse(localRaw) : {};
-
-        const delRecs = new Set<string>((syncData.state.deletedRecordIds || []).map(String));
-        const delPhotos = new Set<string>((syncData.state.deletedPhotoKeys || []).map(String));
-        const purgedUrls = new Set<string>((syncData.state.purgedPhotoUrls || []).map(String));
-
-        const recMap = new Map<string, any>();
-        for (const r of Array.isArray(localObj.records) ? localObj.records : []) {
-          if (r?.id && !delRecs.has(String(r.id))) recMap.set(String(r.id), r);
-        }
-        for (const r of Array.isArray(syncData.state.records) ? syncData.state.records : []) {
-          if (r?.id && !delRecs.has(String(r.id))) {
-            const prev = recMap.get(String(r.id));
-            const merged = prev ? { ...prev, ...r } : { ...r };
-            for (const [f, s] of [
-              ["photoIn", "in"],
-              ["photoOut", "out"],
-              ["izinPhoto", "izin"],
-            ] as const) {
-              const v = String(merged[f] || "");
-              if (delPhotos.has(`${merged.id}:${s}`) || (v && purgedUrls.has(v))) {
-                merged[f] = "";
-                merged[`${f}FileId`] = "";
-              }
-            }
-            recMap.set(String(merged.id), merged);
-          }
-        }
-
-        const mergedState = {
-          ...localObj,
-          ...syncData.state,
-          employees:
-            Array.isArray(syncData.state.employees) && syncData.state.employees.length > 0
-              ? syncData.state.employees
-              : localObj.employees || [],
-          departureBoards: Array.isArray(syncData.state.departureBoards)
-            ? syncData.state.departureBoards
-            : localObj.departureBoards || [],
-          settings: {
-            ...(localObj.settings || {}),
-            ...(syncData.state.settings || {}),
-            cooldownHours: 0,
-            systemMasterLock: false,
-          },
-          records: Array.from(recMap.values()),
-        };
-
-        const serialized = JSON.stringify(mergedState);
-        origSet.call(localStorage, deps.storagePrimaryKey, serialized);
-        origSet.call(localStorage, deps.storageMirrorKey, serialized);
-
-        if (deps.renderAll) {
-          try {
-            deps.renderAll();
-          } catch (_) {}
-        }
-      }
-
-      const codeChanged = Boolean(latestServerCode && prevServer && latestServerCode !== prevServer);
-      const buildChanged = Boolean(latestBuild && prevBuild && latestBuild !== prevBuild);
-
-      if (latestBuild) localStorage.setItem(SEEN_BUILD_KEY, latestBuild);
-      if (latestServerCode) localStorage.setItem(SEEN_SRV_KEY, latestServerCode);
-
-      if (codeChanged || buildChanged) {
-        await clearOldWorkersAndCaches();
-        window.location.reload();
-      }
-    } catch (_) {
-    } finally {
-      _isSyncing = false;
-    }
-  };
-
-  enforceCanonicalHost().then((redirected) => {
-    if (redirected) return;
-    setTimeout(syncWithAdminAndCode, 200);
-    setInterval(() => {
-      if (document.visibilityState === "visible") syncWithAdminAndCode();
-    }, 3000);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") syncWithAdminAndCode();
-    });
-    window.addEventListener("online", syncWithAdminAndCode);
-  });
+  return "";
 }
+
+export async function syncDeviceRuntimeConfig(): Promise<{
+  rev: number;
+  serverCode: string;
+  canonicalUrl: string;
+  buildVersion: string;
+  codeChanged: boolean;
+}> {
+  const base = resolveDynamicBaseUrl();
+  const res = await fetch(`${base}/api/version?t=${Date.now()}`, {
+    cache: "no-store",
+    headers: { "Cache-Control": "no-store" },
+  });
+
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+
+  const meta = await res.json();
+  if (typeof window !== "undefined" && meta?.ok) {
+    const incomingBuild = String(meta.buildVersion || meta.buildId || "");
+    const prevBuild = localStorage.getItem(STORAGE_BUILD_VERSION);
+    const codeChanged = Boolean(prevBuild && incomingBuild && prevBuild !== incomingBuild);
+
+    if (meta.canonicalUrl) localStorage.setItem(STORAGE_CANONICAL_URL, meta.canonicalUrl);
+    if (meta.serverCode) localStorage.setItem(STORAGE_SERVER_CODE, meta.serverCode);
+    if (incomingBuild) localStorage.setItem(STORAGE_BUILD_VERSION, incomingBuild);
+
+    return {
+      rev: Number(meta.rev || 1),
+      serverCode: String(meta.serverCode || "MFR-V2-2026"),
+      canonicalUrl: String(meta.canonicalUrl || "https://absensi-neon.pages.dev"),
+      buildVersion: incomingBuild,
+      codeChanged,
+    };
+  }
+
+  return {
+    rev: 1,
+    serverCode: "MFR-V2-2026",
+    canonicalUrl: "https://absensi-neon.pages.dev",
+    buildVersion: "",
+    codeChanged: false,
+  };
+}
+
+export const getCanonicalUrl = resolveDynamicBaseUrl;
+export const syncCanonicalUrl = syncDeviceRuntimeConfig;
+export const ensureCanonicalUrl = resolveDynamicBaseUrl;

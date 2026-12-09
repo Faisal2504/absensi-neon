@@ -4564,8 +4564,8 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
         const side = cb.dataset.side;
         const rec = st.records.find((r: any) => r.id === recId);
         if (rec) {
-          if (side === "in") rec.photoIn = ""; rec._photoInDeleted = true;
-          if (side === "out") rec.photoOut = ""; rec._photoOutDeleted = true;
+          if (side === "in") { rec.photoIn = ""; rec._photoInDeleted = true; }
+          if (side === "out") { rec.photoOut = ""; rec._photoOutDeleted = true; }
           if (side === "izin") rec.izinPhoto = "";
         }
       });
