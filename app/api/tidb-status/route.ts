@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getTidb } from "@/lib/tidb-backup";
+import { getTidb, getTidbSafeInfo } from "@/lib/tidb-backup";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -27,14 +27,14 @@ export async function GET() {
     }
     return NextResponse.json({
       ok: connected,
-      tidbConnected: connected,
+      ...getTidbSafeInfo(), tidbConnected: connected,
       backupSnapshotAvailable: Boolean(snapshot),
       backupUpdatedAt: snapshot ? Number(snapshot.updated_at || 0) : 0,
     }, { status: connected ? 200 : 503, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return NextResponse.json({
       ok: false,
-      tidbConnected: false,
+      ...getTidbSafeInfo(), tidbConnected: false,
       reason: error instanceof Error ? error.message : "TiDB connection failed",
     }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }

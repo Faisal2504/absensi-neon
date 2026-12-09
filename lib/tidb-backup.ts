@@ -11,19 +11,21 @@ export type BackupSnapshot = {
 };
 
 function getTidbUrl(): string {
-  let runtimeUrl = "";
-  try {
-    const env = getRequestContext().env as unknown as RuntimeEnv;
-    runtimeUrl = env.TIDB_DATABASE_URL?.trim() || "";
-  } catch {
-    // Local development may use process.env.
+  let cf: any = {};
+  try { cf = getRequestContext()?.env || {}; } catch {}
+  const env = { ...process.env, ...cf } as any;
+  let raw = String(env.TIDB_DATABASE_URL || "").trim().replace(/^["']+|["']+$/g, "");
+  if (!raw && env.TIDB_HOST && env.TIDB_USER && env.TIDB_PASSWORD) {
+    raw = `mysql://${encodeURIComponent(String(env.TIDB_USER).trim())}:${encodeURIComponent(String(env.TIDB_PASSWORD).trim())}@${String(env.TIDB_HOST).trim()}:${String(env.TIDB_PORT || "4000").trim()}/${String(env.TIDB_DATABASE || "test").trim()}`;
   }
-  const url = runtimeUrl || process.env.TIDB_DATABASE_URL?.trim() || "";
-  if (!url) throw new Error("TIDB_DATABASE_URL belum tersedia pada runtime Cloudflare.");
-  if (!url.startsWith("mysql://")) {
-    throw new Error("TIDB_DATABASE_URL harus memakai format mysql://username:password@host/database.");
-  }
+  const url = raw.replace(/^mysqls?:\/\//i, "mysql://").replace(/^mysql2:\/\//i, "mysql://");
+  if (!url) throw new Error("TIDB_DATABASE_URL belum diatur pada environment server.");
+  if (!url.startsWith("mysql://")) throw new Error("TIDB_DATABASE_URL harus memakai format mysql://username:password@host:4000/database.");
   return url;
+}
+export function getTidbSafeInfo() {
+  try { const u = new URL(getTidbUrl()); return { host: u.hostname, port: u.port || "4000", database: u.pathname.replace(/^\/+/, "") || "(kosong)" }; }
+  catch { return { host: null, port: null, database: null }; }
 }
 
 export function getTidb() {

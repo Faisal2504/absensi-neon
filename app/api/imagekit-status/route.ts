@@ -13,7 +13,7 @@ type ImageKitEnv = AuthEnv & {
 
 export async function GET(request: NextRequest) {
   try {
-    const env = getRequestContext().env as unknown as ImageKitEnv;
+    let cf:any={};try{cf=getRequestContext()?.env||{}}catch{}const env={...process.env,...cf} as unknown as ImageKitEnv;
     const secret = env.AUTH_SESSION_SECRET?.trim();
     if (!secret || secret.length < 32) {
       return NextResponse.json({ ok: false, error: "Sesi server belum siap." }, { status: 503 });
