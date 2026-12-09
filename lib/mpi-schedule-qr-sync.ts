@@ -277,7 +277,9 @@ export function initMpiScheduleAndQrEngine(deps: {
       .join("");
 
     hub.innerHTML = `
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.12);">
+      {/* Papan Jadwal Keberangkatan khusus Admin */}
+{role === 'admin' && (
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.12);">
         <div>
           <div style="font-size:15px;font-weight:800;color:#f5c542;">📋 Papan Jadwal Keberangkatan, Pengumuman & MPI QR Code</div>
           <div style="font-size:11px;color:#9ca3af;">Sinkron dinamis 2 arah: Import File ↔ Editor Shift Manual ↔ Saklar QR ↔ Server Karyawan</div>
@@ -286,6 +288,7 @@ export function initMpiScheduleAndQrEngine(deps: {
           🔘 Saklar QR: ${qrOn ? "ON (AKTIF)" : "OFF (CADANGAN)"}
         </button>
       </div>
+)}
 
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:12px;">
         <div style="background:#0f0d1d;border:1px solid rgba(245,197,66,0.3);border-radius:12px;padding:12px;text-align:center;">
