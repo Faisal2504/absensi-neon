@@ -1,11 +1,40 @@
 import { createClient } from "@libsql/client/web";
+import { getRequestContext } from "@cloudflare/next-on-pages";
+
+type TursoBindings = {
+  TURSO_DATABASE_URL?: string;
+  TURSO_AUTH_TOKEN?: string;
+  LIBSQL_DATABASE_URL?: string;
+  LIBSQL_AUTH_TOKEN?: string;
+};
 
 export const CODE_SERVER_VERSION = "MFR-CODE-20261208-2001";
 
 function getClient() {
-  const url = String(process.env.TURSO_DATABASE_URL || "").trim().replace(/^libsql:\/\//i, "https://");
-  const authToken = String(process.env.TURSO_AUTH_TOKEN || "").trim();
-  if (!url || !authToken) throw new Error("TURSO_DATABASE_URL / TURSO_AUTH_TOKEN belum diatur");
+  let env: TursoBindings = {};
+  try {
+    env = getRequestContext().env as unknown as TursoBindings;
+  } catch {
+    // Local development/build-time fallback when no Pages request context exists.
+  }
+
+  const clean = (value: unknown) =>
+    String(value || "").trim().replace(/^["']|["']$/g, "");
+  const rawUrl =
+    clean(env.TURSO_DATABASE_URL) ||
+    clean(env.LIBSQL_DATABASE_URL) ||
+    clean(process.env.TURSO_DATABASE_URL) ||
+    clean(process.env.LIBSQL_DATABASE_URL);
+  const authToken =
+    clean(env.TURSO_AUTH_TOKEN) ||
+    clean(env.LIBSQL_AUTH_TOKEN) ||
+    clean(process.env.TURSO_AUTH_TOKEN) ||
+    clean(process.env.LIBSQL_AUTH_TOKEN);
+  const url = rawUrl.replace(/^libsql:\/\//i, "https://");
+
+  if (!url || !authToken) {
+    throw new Error("TURSO_DATABASE_URL / TURSO_AUTH_TOKEN belum tersedia pada Cloudflare Pages env atau process.env");
+  }
   return createClient({ url, authToken });
 }
 
