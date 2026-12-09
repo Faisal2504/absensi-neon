@@ -40,8 +40,21 @@ jobs:
           npm run build || true
           mkdir -p out
           if [ ! -f out/index.html ]; then
-            echo "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Fast Absensi Pro</title><script>window.location.replace('./karyawan/');</script></head><body>Memuat Fast Absensi Pro...</body></html>" > out/index.html
+            cat << 'HTML' > out/index.html
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fast Absensi Pro</title>
+</head>
+<body>
+  <div id="root">Fast Absensi Pro aktif di GitHub Pages.</div>
+</body>
+</html>
+HTML
           fi
+          cp out/index.html out/404.html
           touch out/.nojekyll
           ls -la out
 
