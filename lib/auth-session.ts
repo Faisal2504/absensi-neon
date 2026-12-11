@@ -70,6 +70,12 @@ export type AuthSession = {
   exp: number;
 };
 
+export type AdminPinVerifier = {
+  version: 1;
+  salt: string;
+  hash: string;
+};
+
 export type AuthEnv = {
   TURSO_DATABASE_URL?: string;
   TURSO_AUTH_TOKEN?: string;
@@ -101,6 +107,31 @@ async function signingKey(secret: string): Promise<CryptoKey> {
     false,
     ["sign", "verify"],
   );
+}
+
+export async function createAdminPinVerifier(pin: string, secret: string): Promise<AdminPinVerifier> {
+  const salt = toBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+  const input = new TextEncoder().encode(`${salt}.${pin}`);
+  const hash = await crypto.subtle.sign("HMAC", await signingKey(secret), input);
+  return { version: 1, salt, hash: toBase64Url(new Uint8Array(hash)) };
+}
+
+export async function verifyAdminPin(
+  pin: string,
+  verifier: AdminPinVerifier | null | undefined,
+  secret: string,
+): Promise<boolean> {
+  if (!verifier || verifier.version !== 1 || !verifier.salt || !verifier.hash) return false;
+  try {
+    return await crypto.subtle.verify(
+      "HMAC",
+      await signingKey(secret),
+      fromBase64Url(verifier.hash).buffer as ArrayBuffer,
+      new TextEncoder().encode(`${verifier.salt}.${pin}`),
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function createSessionToken(session: AuthSession, secret: string): Promise<string> {

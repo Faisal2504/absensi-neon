@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestContext } from "@cloudflare/next-on-pages";
-import { AuthEnv, AuthSession, cleanCredential, createSessionToken, readPrimaryState, SESSION_SECONDS, sessionCookie } from "@/lib/auth-session";
+import { AdminPinVerifier, AuthEnv, AuthSession, cleanCredential, createSessionToken, readPrimaryState, SESSION_SECONDS, sessionCookie, verifyAdminPin } from "@/lib/auth-session";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -39,15 +39,24 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const state = await readPrimaryState(env);
+
     if (role === "admin") {
-      const configuredPin = env.FAST_ABSENSI_ADMIN_PIN?.trim() || "";
-      if (configuredPin.length < 16) {
-        return NextResponse.json(
-          { ok: false, error: "FAST_ABSENSI_ADMIN_PIN harus diatur sebagai secret server minimal 16 karakter." },
-          { status: 503, headers: { "Cache-Control": "no-store" } },
-        );
+      const verifier = state.settings?.adminPinVerifier as AdminPinVerifier | undefined;
+      let pinIsValid = false;
+      if (verifier) {
+        pinIsValid = await verifyAdminPin(rawPin, verifier, secret);
+      } else {
+        const configuredPin = env.FAST_ABSENSI_ADMIN_PIN?.trim() || "";
+        if (configuredPin.length < 16) {
+          return NextResponse.json(
+            { ok: false, error: "FAST_ABSENSI_ADMIN_PIN harus diatur sebagai secret server minimal 16 karakter." },
+            { status: 503, headers: { "Cache-Control": "no-store" } },
+          );
+        }
+        pinIsValid = rawPin === configuredPin;
       }
-      if (rawPin !== configuredPin) {
+      if (!pinIsValid) {
         return NextResponse.json(
           { ok: false, error: "PIN Admin salah." },
           { status: 401, headers: { "Cache-Control": "no-store" } },
@@ -55,7 +64,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const state = await readPrimaryState(env);
     let session: AuthSession;
     let publicUser: Record<string, string>;
 

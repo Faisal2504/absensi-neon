@@ -4023,6 +4023,47 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       renderAll();
     };
 
+    w.changeAdminPin = async () => {
+      if (!requireAdminPrivilege("Ganti PIN Admin")) return;
+      const currentPinEl = document.getElementById("admin-pin-current") as HTMLInputElement | null;
+      const newPinEl = document.getElementById("admin-pin-new") as HTMLInputElement | null;
+      const confirmPinEl = document.getElementById("admin-pin-confirm") as HTMLInputElement | null;
+      const currentPin = String(currentPinEl?.value || "").trim();
+      const newPin = String(newPinEl?.value || "").trim();
+      const confirmPin = String(confirmPinEl?.value || "").trim();
+
+      if (!currentPin || newPin.length < 16 || newPin.length > 64) {
+        showToast("PIN saat ini wajib diisi; PIN baru harus 16–64 karakter.", "warning");
+        return;
+      }
+      if (newPin !== confirmPin) {
+        showToast("Konfirmasi PIN baru tidak cocok.", "warning");
+        return;
+      }
+
+      try {
+        const response = await fetch("/api/auth/admin-pin", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ currentPin, newPin }),
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.ok) {
+          showToast(result?.error || "PIN Admin gagal diperbarui.", "error");
+          return;
+        }
+        if (currentPinEl) currentPinEl.value = "";
+        if (newPinEl) newPinEl.value = "";
+        if (confirmPinEl) confirmPinEl.value = "";
+        showToast("PIN Admin berhasil diperbarui dan tersimpan di server.", "success");
+      } catch (error) {
+        console.error("Perubahan PIN Admin gagal menghubungi server:", error);
+        showToast("Server tidak dapat dihubungi. PIN belum diubah.", "error");
+      }
+    };
+
     w.resetGpsRadiusDefault = () => {
       if (!requireAdminPrivilege("Reset Radius GPS")) return;
       const st = getState();
@@ -6290,8 +6331,13 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                         <input id="set-admin-email" type="email" defaultValue="" placeholder="contoh: admin@perusahaan.com" className="w-full px-3 py-2 rounded-xl text-xs" />
                       </div>
                     </div>
-                    <div>
-                      <p className="text-[10px] text-zinc-400">PIN Admin dikelola sebagai secret FAST_ABSENSI_ADMIN_PIN di Cloudflare Pages.</p>
+                    <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-3 space-y-2">
+                      <p className="text-[11px] font-bold text-amber-200">Ganti PIN Admin</p>
+                      <input id="admin-pin-current" type="password" autoComplete="current-password" maxLength={64} placeholder="PIN admin saat ini" className="w-full px-3 py-2 rounded-xl text-xs" />
+                      <input id="admin-pin-new" type="password" autoComplete="new-password" minLength={16} maxLength={64} placeholder="PIN baru (16–64 karakter)" className="w-full px-3 py-2 rounded-xl text-xs" />
+                      <input id="admin-pin-confirm" type="password" autoComplete="new-password" minLength={16} maxLength={64} placeholder="Ulangi PIN baru" className="w-full px-3 py-2 rounded-xl text-xs" />
+                      <p className="text-[10px] text-zinc-400">PIN baru disimpan sebagai verifier di server, bukan di page.tsx. PIN awal tetap memakai secret Production Cloudflare.</p>
+                      <button type="button" onClick={() => (window as any).changeAdminPin?.()} className="w-full py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Simpan PIN Admin Baru</button>
                     </div>
                     <div className="flex gap-2">
                       <button type="button" onClick={() => (window as any).saveAdminSettings?.()} className="flex-1 py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Simpan Semua Pengaturan</button>

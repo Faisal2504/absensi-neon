@@ -36,6 +36,16 @@ function publicState(state: Record<string, any>) {
     safe.settings = { ...safe.settings };
     delete safe.settings.adminPin;
     delete safe.settings.adminPassword;
+    delete safe.settings.adminPinVerifier;
+  }
+  return safe;
+}
+
+function adminState(state: Record<string, any>) {
+  const safe = { ...state };
+  if (safe.settings && typeof safe.settings === "object") {
+    safe.settings = { ...safe.settings };
+    delete safe.settings.adminPinVerifier;
   }
   return safe;
 }
@@ -49,7 +59,7 @@ export async function GET(req: NextRequest) {
     const result = await readUnifiedState();
     return NextResponse.json({
       ...result,
-      state: session.role === "admin" ? result.state : publicState(result.state),
+      state: session.role === "admin" ? adminState(result.state) : publicState(result.state),
     }, { headers: NO_CACHE_HEADERS });
   } catch (err: any) {
     return NextResponse.json(
@@ -76,7 +86,7 @@ export async function POST(req: NextRequest) {
       serverCode: body?.serverCode,
       canonicalUrl: body?.canonicalUrl,
     });
-    return NextResponse.json(result, { headers: NO_CACHE_HEADERS });
+    return NextResponse.json({ ...result, state: adminState(result.state) }, { headers: NO_CACHE_HEADERS });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || "Gagal menyimpan state terpadu" },

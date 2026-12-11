@@ -30,6 +30,16 @@ function publicState(state: any) {
     safe.settings = { ...safe.settings };
     delete safe.settings.adminPin;
     delete safe.settings.adminPassword;
+    delete safe.settings.adminPinVerifier;
+  }
+  return safe;
+}
+
+function adminState(state: any) {
+  const safe = { ...state };
+  if (safe.settings && typeof safe.settings === "object") {
+    safe.settings = { ...safe.settings };
+    delete safe.settings.adminPinVerifier;
   }
   return safe;
 }
@@ -89,7 +99,7 @@ export async function GET(req: NextRequest) {
     const updatedAt = Number(rows[0][1]?.value ?? rows[0][1] ?? Date.now());
     if (since > 0 && updatedAt > 0 && updatedAt <= since) return NextResponse.json({ ok: true, unchanged: true, updatedAt }, { headers: NO_CACHE });
     const state = cleanUrl(typeof raw === "string" ? JSON.parse(raw) : raw);
-    const visibleState = session.role === "admin" ? state : publicState(state);
+    const visibleState = session.role === "admin" ? adminState(state) : publicState(state);
     if (session.role === "employee") {
       const isOwnRecord = (record: any) =>
         String(record?.empId ?? record?.id_karyawan ?? record?.employeeId ?? "") === session.empId;
@@ -219,7 +229,7 @@ export async function POST(req: NextRequest) {
     }], env);
     return NextResponse.json({
       ok: true,
-      state: session.role === "admin" ? out : publicState(out),
+      state: session.role === "admin" ? adminState(out) : publicState(out),
       updatedAt: now,
     }, { headers: NO_CACHE });
   } catch (error: any) {
