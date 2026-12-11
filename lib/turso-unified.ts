@@ -7,7 +7,7 @@ export const DEFAULT_CANONICAL_URL =
 export const BUILD_VERSION =
   process.env.NEXT_PUBLIC_BUILD_VERSION ||
   process.env.NEXT_PUBLIC_SERVER_CODE ||
-  `MFR-BUILD-${Date.now()}-LOCAL`;
+  `MFR-BUILD-LOCAL`;
 let schemaReady = false;
 
 function cleanEnv(val?: string): string {
