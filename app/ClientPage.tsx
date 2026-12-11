@@ -258,6 +258,27 @@ export default function FastAbsensiProApp() {
 
     if (typeof window !== "undefined") {
       try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k) continue;
+          const v = localStorage.getItem(k) || "";
+          if (v.includes("app.github.dev") || v.includes("trycloudflare.com")) {
+            localStorage.setItem(
+              k,
+              v
+                .replace(/https?:\\\/\\\/[a-zA-Z0-9-]+\.app\.github\.dev\\\/?/g, window.location.origin)
+                .replace(/https?:\/\/[a-zA-Z0-9-]+\.app\.github\.dev\/?/g, window.location.origin)
+                .replace(/https?:\\\/\\\/[a-zA-Z0-9-]+\.trycloudflare\.com\\\/?/g, window.location.origin)
+                .replace(/https?:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com\/?/g, window.location.origin)
+            );
+          }
+        }
+      } catch (_) {}
+    }
+
+
+    if (typeof window !== "undefined") {
+      try {
         document.documentElement.style.overflowY = "auto";
         document.documentElement.style.height = "auto";
         document.body.style.overflow = "visible";

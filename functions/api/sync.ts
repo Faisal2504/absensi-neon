@@ -1,4 +1,15 @@
 
+function scrubDeadUrls(obj: any): any {
+  if (!obj || typeof obj !== "object") return obj;
+  const raw = JSON.stringify(obj)
+    .replace(/https?:\\\/\\\/[a-zA-Z0-9-]+\.app\.github\.dev\\\/?/g, "https://absensi-neon.pages.dev")
+    .replace(/https?:\/\/[a-zA-Z0-9-]+\.app\.github\.dev\/?/g, "https://absensi-neon.pages.dev")
+    .replace(/https?:\\\/\\\/[a-zA-Z0-9-]+\.trycloudflare\.com\\\/?/g, "https://absensi-neon.pages.dev")
+    .replace(/https?:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com\/?/g, "https://absensi-neon.pages.dev");
+  try { return JSON.parse(raw); } catch (_) { return obj; }
+}
+
+
 function getTursoConfig(envObj?: any) {
   const rawUrl = String(envObj?.TURSO_DATABASE_URL || process.env.TURSO_DATABASE_URL || "").trim();
   const token = String(envObj?.TURSO_AUTH_TOKEN || process.env.TURSO_AUTH_TOKEN || "").trim();
@@ -76,7 +87,7 @@ export async function onRequestGet(context: any) {
     if (since > 0 && updatedAt > 0 && updatedAt <= since) {
       return Response.json({ ok: true, unchanged: true, updatedAt });
     }
-    return Response.json({ ok: true, state: typeof rawData === "string" ? JSON.parse(rawData) : rawData, updatedAt });
+    return Response.json({ ok: true, state: scrubDeadUrls(typeof rawData === "string" ? JSON.parse(rawData) : rawData), updatedAt });
   } catch (err: any) {
     return Response.json({ ok: false, error: String(err?.message || err) }, { status: 500 });
   }
@@ -85,7 +96,7 @@ export async function onRequestGet(context: any) {
 export async function onRequestPost(context: any) {
   try {
     const body = await context.request.json();
-    const incoming = body?.state;
+    const incoming = scrubDeadUrls(body?.state);
     const forceReplace = Boolean(body?.forceReplace);
     if (!incoming || typeof incoming !== "object") {
       return Response.json({ ok: false, error: "Payload state tidak valid" }, { status: 400 });

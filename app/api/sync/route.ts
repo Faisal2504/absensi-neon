@@ -1,3 +1,14 @@
+
+function scrubDeadUrls(obj: any): any {
+  if (!obj || typeof obj !== "object") return obj;
+  const raw = JSON.stringify(obj)
+    .replace(/https?:\\\/\\\/[a-zA-Z0-9-]+\.app\.github\.dev\\\/?/g, "https://absensi-neon.pages.dev")
+    .replace(/https?:\/\/[a-zA-Z0-9-]+\.app\.github\.dev\/?/g, "https://absensi-neon.pages.dev")
+    .replace(/https?:\\\/\\\/[a-zA-Z0-9-]+\.trycloudflare\.com\\\/?/g, "https://absensi-neon.pages.dev")
+    .replace(/https?:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com\/?/g, "https://absensi-neon.pages.dev");
+  try { return JSON.parse(raw); } catch (_) { return obj; }
+}
+
 import { NextRequest, NextResponse } from "next/server";
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -78,7 +89,7 @@ export async function GET(req: NextRequest) {
     if (since > 0 && updatedAt > 0 && updatedAt <= since) {
       return NextResponse.json({ ok: true, unchanged: true, updatedAt });
     }
-    return NextResponse.json({ ok: true, state: typeof rawData === "string" ? JSON.parse(rawData) : rawData, updatedAt });
+    return NextResponse.json({ ok: true, state: scrubDeadUrls(typeof rawData === "string" ? JSON.parse(rawData) : rawData), updatedAt });
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: String(err?.message || err) }, { status: 500 });
   }
@@ -87,7 +98,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const incoming = body?.state;
+    const incoming = scrubDeadUrls(body?.state);
     const forceReplace = Boolean(body?.forceReplace);
     if (!incoming || typeof incoming !== "object") {
       return NextResponse.json({ ok: false, error: "Payload state tidak valid" }, { status: 400 });
