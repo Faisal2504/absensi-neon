@@ -6,8 +6,10 @@ import React, { useEffect } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
-const APP_VERSION = "V.1.0.7.0-ETERNAL-VAULT";
-const SERVER_SYNC_CODE = "MFR-TURSO-MASTER-VAULT";
+// ============================================================
+// Dynamic build code – follows GitHub Action / Termux push (MFR-BUILD-...)
+const APP_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION || "V.1.0.7.0-ETERNAL-VAULT";
+const SERVER_SYNC_CODE = process.env.NEXT_PUBLIC_SERVER_CODE || process.env.NEXT_PUBLIC_BUILD_VERSION || `MFR-BUILD-${Date.now()}-LOCAL`;
 // ============================================================
 
 const CUSTOM_LUXURY_CSS = `
