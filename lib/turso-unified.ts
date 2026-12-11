@@ -1,9 +1,13 @@
-export const DEFAULT_SERVER_CODE = "MFR-V2-2026";
+export const DEFAULT_SERVER_CODE =
+  process.env.NEXT_PUBLIC_SERVER_CODE ||
+  process.env.NEXT_PUBLIC_BUILD_VERSION ||
+  "MFR-BUILD-DEFAULT";
 export const DEFAULT_CANONICAL_URL =
   process.env.NEXT_PUBLIC_CANONICAL_URL || "https://absensi-neon.pages.dev";
 export const BUILD_VERSION =
-  process.env.NEXT_PUBLIC_BUILD_VERSION || "MFR-2026.12.10-1PINTU";
-
+  process.env.NEXT_PUBLIC_BUILD_VERSION ||
+  process.env.NEXT_PUBLIC_SERVER_CODE ||
+  `MFR-BUILD-${Date.now()}-LOCAL`;
 let schemaReady = false;
 
 function cleanEnv(val?: string): string {
