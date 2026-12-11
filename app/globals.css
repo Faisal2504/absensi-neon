@@ -283,3 +283,45 @@ html, body {
 #admin-boards-list *, #emp-weekly-schedule-grid * {
   min-width: 0;
 }
+
+
+  /* === UNLOCK TOTAL SCROLL 1 JARI (ANDROID CHROME / PWA / WINDOWS) === */
+  html {
+    height: auto !important;
+    min-height: 100% !important;
+    overflow-x: clip !important;
+    overflow-y: auto !important;
+    touch-action: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  body {
+    height: auto !important;
+    min-height: 100vh !important;
+    overflow: visible !important;
+    position: static !important;
+    touch-action: auto !important;
+    overscroll-behavior-y: auto !important;
+  }
+  main, #__next, #login-gate, #employee-dashboard, #admin-dashboard,
+  .obsidian-gold-card, .obsidian-silver-gold-card, .gold-4k-card, .silver-4k-card {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    content-visibility: visible !important;
+    contain: none !important;
+    touch-action: auto !important;
+  }
+  .overflow-x-auto {
+    overflow-x: auto !important;
+    overflow-y: visible !important;
+    touch-action: pan-x pan-y !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  .purple-glitter-bg::before {
+    pointer-events: none !important;
+  }
+  #employee-dashboard #emp-boards-list,
+  #employee-dashboard [data-emp-departure-board] {
+    display: none !important;
+  }
+

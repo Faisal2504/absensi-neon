@@ -8,7 +8,7 @@ import React, { useEffect } from "react";
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
 // ============================================================
 // Dynamic build code – follows GitHub Action / Termux push (MFR-BUILD-...)
-const APP_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION || "V.1.0.7.0-ETERNAL-VAULT";
+const APP_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION || "V.1.0.7.2-SCROLL-SYNC-FIX";
 const SERVER_SYNC_CODE = process.env.NEXT_PUBLIC_SERVER_CODE || process.env.NEXT_PUBLIC_BUILD_VERSION || `MFR-BUILD-${Date.now()}-LOCAL`;
 // ============================================================
 
@@ -209,40 +209,72 @@ const CUSTOM_LUXURY_CSS = `
     outline: none !important;
   }
 
-  /* FIX SENTUHAN 1 JARI NORMAL & SEMBUNYIKAN PAPAN JADWAL DI KARYAWAN */
-  html, body {
-    touch-action: pan-y !important;
-    overscroll-behavior-y: contain !important;
-    overscroll-behavior-x: none !important;
-    overflow-x: hidden !important;
+  
+
+  /* === UNLOCK TOTAL SCROLL 1 JARI (ANDROID CHROME / PWA / WINDOWS) === */
+  html {
+    height: auto !important;
+    min-height: 100% !important;
+    overflow-x: clip !important;
     overflow-y: auto !important;
+    touch-action: auto !important;
     -webkit-overflow-scrolling: touch !important;
   }
-  #login-gate, #employee-dashboard, #admin-dashboard,
+  body {
+    height: auto !important;
+    min-height: 100vh !important;
+    overflow: visible !important;
+    position: static !important;
+    touch-action: auto !important;
+    overscroll-behavior-y: auto !important;
+  }
+  main, #__next, #login-gate, #employee-dashboard, #admin-dashboard,
   .obsidian-gold-card, .obsidian-silver-gold-card, .gold-4k-card, .silver-4k-card {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
     content-visibility: visible !important;
     contain: none !important;
-    touch-action: pan-y !important;
+    touch-action: auto !important;
   }
   .overflow-x-auto {
+    overflow-x: auto !important;
+    overflow-y: visible !important;
     touch-action: pan-x pan-y !important;
     -webkit-overflow-scrolling: touch !important;
   }
-  .hidden {
-    pointer-events: none !important;
-  }
   .purple-glitter-bg::before {
     pointer-events: none !important;
-    touch-action: none !important;
   }
   #employee-dashboard #emp-boards-list,
   #employee-dashboard [data-emp-departure-board] {
     display: none !important;
   }
+
 `;
 
 export default function FastAbsensiProApp() {
   useEffect(() => {
+
+    if (typeof window !== "undefined") {
+      try {
+        document.documentElement.style.overflowY = "auto";
+        document.documentElement.style.height = "auto";
+        document.body.style.overflow = "visible";
+        document.body.style.height = "auto";
+        document.body.style.position = "static";
+        if ("serviceWorker" in navigator) {
+          navigator.serviceWorker.getRegistrations().then((regs) => {
+            regs.forEach((r) => r.unregister());
+          });
+        }
+        if ("caches" in window && !localStorage.getItem("cache_cleared_v1072")) {
+          caches.keys().then((keys) => keys.forEach((k) => caches.delete(k)));
+          localStorage.setItem("cache_cleared_v1072", "1");
+        }
+      } catch (_) {}
+    }
+
     const w = window as any;
     if (w.__FAST_ABSENSI_NEXT_BOOTED__) return;
     w.__FAST_ABSENSI_NEXT_BOOTED__ = true;
