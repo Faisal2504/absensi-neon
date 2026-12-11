@@ -143,13 +143,13 @@ const CUSTOM_LUXURY_CSS = `
 
 
   /* Performa scroll & menu */
-  html, body { overscroll-behavior: none; -webkit-overflow-scrolling: touch; }
+  html, body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
   #login-gate, #employee-dashboard, #admin-dashboard {
-    content-visibility: auto;
-    contain: layout style;
+    content-visibility: visible;
+    contain: none;
   }
   .obsidian-gold-card, .obsidian-silver-gold-card, .gold-4k-card {
-    content-visibility: auto;
+    content-visibility: visible;
     contain-intrinsic-size: auto 120px;
   }
   * { -webkit-tap-highlight-color: transparent; }
@@ -207,6 +207,37 @@ const CUSTOM_LUXURY_CSS = `
     border-color: rgba(250, 204, 21, 0.75) !important;
     box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.18) !important;
     outline: none !important;
+  }
+
+  /* FIX SENTUHAN 1 JARI NORMAL & SEMBUNYIKAN PAPAN JADWAL DI KARYAWAN */
+  html, body {
+    touch-action: pan-y !important;
+    overscroll-behavior-y: contain !important;
+    overscroll-behavior-x: none !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  #login-gate, #employee-dashboard, #admin-dashboard,
+  .obsidian-gold-card, .obsidian-silver-gold-card, .gold-4k-card, .silver-4k-card {
+    content-visibility: visible !important;
+    contain: none !important;
+    touch-action: pan-y !important;
+  }
+  .overflow-x-auto {
+    touch-action: pan-x pan-y !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  .hidden {
+    pointer-events: none !important;
+  }
+  .purple-glitter-bg::before {
+    pointer-events: none !important;
+    touch-action: none !important;
+  }
+  #employee-dashboard #emp-boards-list,
+  #employee-dashboard [data-emp-departure-board] {
+    display: none !important;
   }
 `;
 
@@ -1549,7 +1580,16 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
             const res = await fetch(syncUrl, {
               method: "POST",
               headers: { "Content-Type": "application/json", "Cache-Control": "no-cache" },
-              body: JSON.stringify({ state: stateObj, forceReplace: !!forceReplace })
+              body: JSON.stringify({
+                state: {
+                  ...stateObj,
+                  settings: {
+                    ...(stateObj?.settings || {}),
+                    customCompanyLogo: stateObj?.settings?.customCompanyLogo === OFFICIAL_COMPANY_LOGO ? "" : (stateObj?.settings?.customCompanyLogo || "")
+                  }
+                },
+                forceReplace: !!forceReplace
+              })
             });
             const data = await res.json().catch(() => null);
             if (!res.ok || !data || data.ok !== true) {
