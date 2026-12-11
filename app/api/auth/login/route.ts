@@ -39,10 +39,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const state = await readPrimaryState(env);
-    let session: AuthSession;
-    let publicUser: Record<string, string>;
-
     if (role === "admin") {
       const configuredPin = env.FAST_ABSENSI_ADMIN_PIN?.trim() || "";
       if (configuredPin.length < 16) {
@@ -57,6 +53,13 @@ export async function POST(request: NextRequest) {
           { status: 401, headers: { "Cache-Control": "no-store" } },
         );
       }
+    }
+
+    const state = await readPrimaryState(env);
+    let session: AuthSession;
+    let publicUser: Record<string, string>;
+
+    if (role === "admin") {
       const adminId = String(state.settings?.adminId || "ADMIN-0000").trim();
       const now = Math.floor(Date.now() / 1000);
       session = { role: "admin", adminId, iat: now, exp: now + SESSION_SECONDS };

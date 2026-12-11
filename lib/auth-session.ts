@@ -7,34 +7,35 @@ function createAutoMigrateClient(cfg: any) {
     authToken: String(cfg?.authToken || "").trim().replace(/^["']|["']$/g, ""),
   };
   const raw = createClient(cleanCfg);
+  const origExec = raw.execute.bind(raw);
   let schemaPromise: Promise<void> | null = null;
 
   const ensureSchema = () => {
     if (!schemaPromise) {
       schemaPromise = (async () => {
         try {
-          await raw.execute(`CREATE TABLE IF NOT EXISTS app_state (
+          await origExec(`CREATE TABLE IF NOT EXISTS app_state (
             id TEXT PRIMARY KEY,
             data TEXT NOT NULL DEFAULT '{}',
             updated_at INTEGER NOT NULL DEFAULT 0
           )`);
-          const info = await raw.execute(`PRAGMA table_info(app_state)`);
+          const info = await origExec(`PRAGMA table_info(app_state)`);
           const cols = (info.rows || []).map((r: any) =>
             String(r.name ?? r[1] ?? "").toLowerCase()
           );
           if (!cols.includes("data")) {
-            await raw.execute(`ALTER TABLE app_state ADD COLUMN data TEXT NOT NULL DEFAULT '{}'`);
+            await origExec(`ALTER TABLE app_state ADD COLUMN data TEXT NOT NULL DEFAULT '{}'`);
             const oldCol = ["state_json", "payload", "state", "json", "value", "content"].find(
               (c) => cols.includes(c)
             );
             if (oldCol) {
-              await raw.execute(
+              await origExec(
                 `UPDATE app_state SET data = ${oldCol} WHERE ${oldCol} IS NOT NULL AND ${oldCol} != ''`
               );
             }
           }
           if (!cols.includes("updated_at")) {
-            await raw.execute(`ALTER TABLE app_state ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`);
+            await origExec(`ALTER TABLE app_state ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`);
           }
         } catch (err) {
           schemaPromise = null;
@@ -44,7 +45,6 @@ function createAutoMigrateClient(cfg: any) {
     return schemaPromise;
   };
 
-  const origExec = raw.execute.bind(raw);
   (raw as any).execute = async (...args: any[]) => {
     await ensureSchema();
     return (origExec as any)(...args);
