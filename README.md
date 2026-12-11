@@ -2,7 +2,7 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Secure login and deployment
 
-The production app requires Cloudflare Pages Functions. GitHub Pages static hosting cannot run the login and session API routes.
+The production app requires Cloudflare Pages Functions with the `nodejs_compat` flag. GitHub Pages static hosting cannot run the login and session API routes. The repository's `wrangler.toml` configures this compatibility flag for deployment.
 
 Configure these values as **runtime secrets** in the Cloudflare Pages project (and in `.env.local` for local development):
 
