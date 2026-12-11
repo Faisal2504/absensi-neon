@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { writeUnifiedState } from "@/lib/turso-unified";
+import { readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -7,16 +7,36 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
-    const newCode = String(body?.serverCode || `MFR-V2-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`).trim();
-    const { state, updatedAt, serverCode } = await writeUnifiedState(
-      { employees: body?.employees, settings: body?.settings },
-      { actorRole: "admin", forceNewServerCode: newCode }
-    );
+    const newCode = String(
+      body?.serverCode ||
+      `MFR-BUILD-\( {Date.now()}- \){Math.random().toString(36).slice(2, 6).toUpperCase()}`
+    ).trim();
+
+    // SELALU pertahankan data & foto lama. Hanya update kode server jika diminta admin.
+    const current = await readUnifiedState();
+    const result = await writeUnifiedState({
+      state: current.state,
+      role: "admin",
+      replaceAll: false,
+      serverCode: newCode,
+    });
+
     return NextResponse.json(
-      { ok: true, purgedOldServer: true, serverCode, state, updatedAt },
+      {
+        ok: true,
+        purgedOldServer: false,
+        preserved: true,
+        serverCode: result.serverCode,
+        buildVersion: result.buildVersion,
+        state: result.state,
+        updatedAt: result.updatedAtIso,
+      },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err: any) {
-    return NextResponse.json({ ok: false, error: err?.message || "Reset server gagal" }, { status: 500 });
+    return NextResponse.json(
+      { ok: false, error: err?.message || "Reset server gagal (data tetap aman)" },
+      { status: 500 }
+    );
   }
 }
