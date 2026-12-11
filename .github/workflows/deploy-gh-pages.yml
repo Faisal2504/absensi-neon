@@ -27,33 +27,21 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Generate dynamic MFR-BUILD code
+        id: buildcode
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          TS=$(date +%s)
+          BUILD_CODE="MFR-BUILD-\( {TS}- \){SHORT_SHA}"
+          echo "code=${BUILD_CODE}" >> $GITHUB_OUTPUT
+          echo "NEXT_PUBLIC_BUILD_VERSION=${BUILD_CODE}" >> $GITHUB_ENV
+          echo "NEXT_PUBLIC_SERVER_CODE=${BUILD_CODE}" >> $GITHUB_ENV
+          echo "Generated build code: ${BUILD_CODE}"
+
       - name: Install dependensi
         run: npm install --legacy-peer-deps || npm install --force
 
       - name: Build Next.js Static Export
         env:
           NEXT_PUBLIC_TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
-          NEXT_PUBLIC_TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
-          NEXT_PUBLIC_CANONICAL_URL: https://faisal2504.github.io/absensi-neon
-          NEXT_PUBLIC_BUILD_VERSION: ${{ github.sha }}
-        run: |
-          rm -rf app/api middleware.ts
-          npm run build
-          mkdir -p out
-          touch out/.nojekyll
-
-      - name: Upload artefak GitHub Pages
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: ./out
-
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Deploy ke GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          NEXT_PUBLIC_TURSO_AUTH_TOKEN: ${{ secrets.TURSO_
