@@ -1,119 +1,128 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getRequestContext } from "@cloudflare/next-on-pages";
-import { AuthEnv, getSessionFromRequest } from "@/lib/auth-session";
+import { getRequestSession, isSameOriginRequest } from "@/lib/request-auth";
 import { purgePhotoEverywhereInTurso } from "@/lib/turso-unified";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
-async function isAdmin(req: NextRequest) {
-  const env = getRequestContext().env as unknown as AuthEnv;
-  const secret = env.AUTH_SESSION_SECRET?.trim();
-  if (!secret || secret.length < 32) return false;
-  const session = await getSessionFromRequest(req, secret);
-  return session?.role === "admin";
-}
-
 async function deleteFromImageKitPermanent(options: {
   fileId?: string;
   photoUrl?: string;
-  searchHints?: string[];
-}) {
-  const privateKey = (process.env.IMAGEKIT_PRIVATE_KEY || "")
-    .trim()
-    .replace(/^["']|["']$/g, "");
+}, configuredPrivateKey: string) {
+  const privateKey = configuredPrivateKey.trim().replace(/^["']|["']$/g, "");
   if (!privateKey) return { deletedCount: 0, skipped: true };
+  if (!options.fileId && !(options.photoUrl || "").startsWith("http")) {
+    return { deletedCount: 0, skipped: true };
+  }
 
   const authHeader = `Basic ${btoa(`${privateKey}:`)}`;
-  const idsToDelete = new Set();
+  const idsToDelete = new Set<string>();
   if (options.fileId && options.fileId.trim()) {
     idsToDelete.add(options.fileId.trim());
   }
 
-  const namesToSearch = new Set();
   if (options.photoUrl && options.photoUrl.startsWith("http")) {
     try {
-      const u = new URL(options.photoUrl);
-      const base = u.pathname.split("/").pop() || "";
-      if (base) namesToSearch.add(base);
-    } catch (_) {}
-  }
-  for (const hint of options.searchHints || []) {
-    if (hint && hint.trim()) namesToSearch.add(hint.trim());
-  }
-
-  for (const name of Array.from(namesToSearch)) {
-    try {
-      const cleanName = String(name).replace(/"/g, "");
-      const q = encodeURIComponent(`name = "${cleanName}"`);
-      const searchRes = await fetch(`https://api.imagekit.io/v1/files?searchQuery=${q}&limit=20`, {
-        headers: { Authorization: authHeader },
-      });
-      if (searchRes.ok) {
-        const list: any[] = await searchRes.json().catch(() => []);
-        for (const f of Array.isArray(list) ? list : []) {
-          if (f?.fileId) idsToDelete.add(String(f.fileId));
+      const targetUrl = new URL(options.photoUrl);
+      if (targetUrl.hostname !== "ik.imagekit.io") {
+        return { deletedCount: 0, skipped: true };
+      }
+      const name = targetUrl.pathname.split("/").pop() || "";
+      if (name) {
+        const q = encodeURIComponent(`name = "${name.replace(/"/g, "")}"`);
+        const searchRes = await fetch(`https://api.imagekit.io/v1/files?searchQuery=${q}&limit=20`, {
+          headers: { Authorization: authHeader },
+        });
+        if (!searchRes.ok) {
+          throw new Error(`ImageKit pencarian file gagal (HTTP ${searchRes.status}).`);
+        }
+        const files: any[] = await searchRes.json();
+        for (const file of Array.isArray(files) ? files : []) {
+          if (file?.url === options.photoUrl && file?.fileId) idsToDelete.add(String(file.fileId));
         }
       }
-    } catch (_) {}
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("ImageKit")) throw error;
+      throw new Error("URL foto ImageKit tidak valid.");
+    }
   }
 
   let deletedCount = 0;
-  for (const id of Array.from(idsToDelete)) {
-    try {
-      const delRes = await fetch(`https://api.imagekit.io/v1/files/${encodeURIComponent(String(id))}`, {
-        method: "DELETE",
-        headers: { Authorization: authHeader },
-      });
-      if (delRes.ok || delRes.status === 404) {
-        deletedCount++;
-      }
-    } catch (_) {}
+  for (const id of idsToDelete) {
+    const delRes = await fetch(`https://api.imagekit.io/v1/files/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+      headers: { Authorization: authHeader },
+    });
+    if (!delRes.ok && delRes.status !== 404) {
+      throw new Error(`ImageKit gagal menghapus file (HTTP ${delRes.status}).`);
+    }
+    deletedCount++;
   }
-
   return { deletedCount, skipped: false };
 }
 
 export async function POST(req: NextRequest) {
   try {
-    if (!await isAdmin(req)) {
+    const { session, env } = await getRequestSession(req);
+    if (session?.role !== "admin") {
       return NextResponse.json(
         { ok: false, error: "Akses Admin diperlukan." },
         { status: 401, headers: { "Cache-Control": "no-store" } },
       );
     }
-    const body = await req.json().catch(() => ({}));
-    const recordId = String(body?.recordId || body?.id || "").trim();
-    const sideValue = String(body?.side || "").trim();
-    if (sideValue && !["in", "out", "both", "all"].includes(sideValue)) {
+    if (!isSameOriginRequest(req)) {
       return NextResponse.json(
-        { ok: false, error: "Nilai side tidak valid." },
-        { status: 400, headers: { "Cache-Control": "no-store" } },
+        { ok: false, error: "Permintaan lintas situs ditolak." },
+        { status: 403, headers: { "Cache-Control": "no-store" } },
       );
     }
-    const side = sideValue ? sideValue as "in" | "out" | "both" | "all" : undefined;
-    const photoUrl = String(body?.photoUrl || body?.url || "").trim();
-    const fileId = String(body?.fileId || "").trim();
-    const searchHints = Array.isArray(body?.searchHints) ? body.searchHints.map(String) : [];
+    const body = await req.json().catch(() => ({}));
+    const rawPhotos = Array.isArray(body?.photos) ? body.photos : [body];
+    if (rawPhotos.length > 50 || rawPhotos.length === 0) {
+      return NextResponse.json({ ok: false, error: "Permintaan harus berisi 1 sampai 50 foto." }, { status: 400 });
+    }
+    const photos = rawPhotos.map((photo: any) => ({
+      recordId: String(photo?.recordId || photo?.id || "").trim(),
+      side: String(photo?.side || "").trim(),
+      photoUrl: String(photo?.photoUrl || photo?.url || "").trim(),
+      fileId: String(photo?.fileId || "").trim(),
+    }));
+    if (photos.some((photo: any) => photo.side && !["in", "out", "izin", "both", "all"].includes(photo.side))) {
+      return NextResponse.json({ ok: false, error: "Nilai side tidak valid." }, { status: 400 });
+    }
+    if (photos.some((photo: any) => photo.fileId && !/^[a-zA-Z0-9_-]{1,200}$/.test(photo.fileId))) {
+      return NextResponse.json({ ok: false, error: "ID file ImageKit tidak valid." }, { status: 400 });
+    }
+    if (photos.some((photo: any) =>
+      (!photo.recordId && !photo.photoUrl && !photo.fileId) || photo.photoUrl.length > 500_000
+    )) {
+      return NextResponse.json({ ok: false, error: "Identitas foto tidak valid." }, { status: 400 });
+    }
 
-    const [ikResult, tursoResult] = await Promise.all([
-      deleteFromImageKitPermanent({ fileId, photoUrl, searchHints }),
-      purgePhotoEverywhereInTurso({ recordId, side, photoUrl }),
-    ]);
+    const imagekitResults = await Promise.all(
+      photos.map((photo: any) => deleteFromImageKitPermanent({
+        fileId: photo.fileId,
+        photoUrl: photo.photoUrl,
+      }, env.IMAGEKIT_PRIVATE_KEY || "")),
+    );
+    const tursoResult = await purgePhotoEverywhereInTurso({ photos });
+    const imagekitSkipped = imagekitResults.some((result) => result.skipped);
 
     return NextResponse.json(
       {
         ok: true,
         purged: true,
-        imagekitDeleted: ikResult.deletedCount,
+        imagekitDeleted: imagekitResults.reduce((count, result) => count + result.deletedCount, 0),
+        imagekitSkipped,
         purgedCount: tursoResult.purgedCount,
+        warning: imagekitSkipped ? "Sebagian media tidak dapat diverifikasi/dihapus di ImageKit; periksa konfigurasi dan file ID." : undefined,
       },
-      { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } }
+      { headers: { "Cache-Control": "no-store, no-cache, must-revalidate" } },
     );
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || "Gagal menghapus foto secara permanen" },
-      { status: 500, headers: { "Cache-Control": "no-store" } }
+      { ok: false, error: err?.message || "Gagal menghapus foto secara permanen." },
+      { status: 502, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

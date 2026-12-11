@@ -1,3 +1,5 @@
+import { getRequestContext } from "@cloudflare/next-on-pages";
+
 export const DEFAULT_SERVER_CODE =
   process.env.NEXT_PUBLIC_SERVER_CODE ||
   process.env.NEXT_PUBLIC_BUILD_VERSION ||
@@ -15,11 +17,20 @@ function cleanEnv(val?: string): string {
 }
 
 function getTursoConfig() {
+  let bindingEnv: Record<string, string | undefined> = {};
+  try {
+    bindingEnv = getRequestContext().env as Record<string, string | undefined>;
+  } catch {
+    bindingEnv = {};
+  }
+
   const rawUrl =
+    bindingEnv.TURSO_DATABASE_URL ||
     process.env.TURSO_DATABASE_URL ||
     process.env.NEXT_PUBLIC_TURSO_DATABASE_URL ||
     "";
   const rawToken =
+    bindingEnv.TURSO_AUTH_TOKEN ||
     process.env.TURSO_AUTH_TOKEN ||
     process.env.NEXT_PUBLIC_TURSO_AUTH_TOKEN ||
     "";
@@ -82,7 +93,6 @@ export async function executeTursoSql(sql: string, args: unknown[] = []) {
         { type: "close" },
       ],
     }),
-    cache: "no-store",
   });
 
   if (!res.ok) {
@@ -411,53 +421,94 @@ export async function purgePhotoEverywhereInTurso(params: {
   nik?: string;
   tanggal?: string;
   date?: string;
-  side?: "in" | "out" | "both" | "all";
+  side?: "in" | "out" | "izin" | "both" | "all";
   photoUrl?: string;
   url?: string;
+  fileId?: string;
+  photos?: Array<{
+    recordId?: string;
+    side?: "in" | "out" | "izin" | "both" | "all";
+    photoUrl?: string;
+    fileId?: string;
+  }>;
   purgeAll?: boolean;
 } = {}) {
   const current = await readUnifiedState();
-  const list = Array.isArray(current.state.absensi) ? current.state.absensi : [];
-  const targetId = String(params.recordId || params.id || "").trim();
-  const targetNik = String(params.nik || "").trim();
-  const targetDate = String(params.tanggal || params.date || "").trim();
-  const targetUrl = String(params.photoUrl || params.url || "").trim();
-  const side = params.side || "both";
-
+  const targets = params.photos?.length
+    ? params.photos
+    : [{
+        recordId: params.recordId || params.id,
+        side: params.side,
+        photoUrl: params.photoUrl || params.url,
+        fileId: params.fileId,
+      }];
+  const photoFields = [
+    { side: "in", field: "photoIn" },
+    { side: "out", field: "photoOut" },
+    { side: "izin", field: "izinPhoto" },
+  ] as const;
+  const deletedPhotoKeys = new Set(
+    Array.isArray(current.state.deletedPhotoKeys)
+      ? current.state.deletedPhotoKeys.map(String)
+      : [],
+  );
+  const purgedPhotoUrls = new Set(
+    Array.isArray(current.state.purgedPhotoUrls)
+      ? current.state.purgedPhotoUrls.map(String)
+      : [],
+  );
   let purgedCount = 0;
+  let changed = false;
+  const nextState = { ...current.state };
 
-  const updatedAbsensi = list.map((rec: any) => {
-    if (!rec || typeof rec !== "object") return rec;
-    const matchById = targetId && String(rec.id || "") === targetId;
-    const matchByNikDate =
-      targetNik &&
-      targetDate &&
-      String(rec.nik || "") === targetNik &&
-      String(rec.tanggal || rec.date || "") === targetDate;
-    const matchByUrl =
-      targetUrl && (rec.photoIn === targetUrl || rec.photoOut === targetUrl);
+  for (const listKey of ["records", "absensi"]) {
+    const records = Array.isArray(nextState[listKey]) ? nextState[listKey] : [];
+    nextState[listKey] = records.map((record: any) => {
+      if (!record || typeof record !== "object") return record;
+      let updated = record;
 
-    if (params.purgeAll || matchById || matchByNikDate || matchByUrl) {
-      const next = { ...rec };
-      if (side === "in" || side === "both" || side === "all" || (targetUrl && rec.photoIn === targetUrl)) {
-        next.photoIn = "";
-        next._photoInDeleted = true;
+      for (const target of targets) {
+        const targetId = String(target.recordId || (target === targets[0] ? params.id : "") || "").trim();
+        const targetUrl = String(target.photoUrl || "").trim();
+        const targetFileId = String(target.fileId || "").trim();
+        const targetNik = String(target === targets[0] ? params.nik || "" : "").trim();
+        const targetDate = String(target === targets[0] ? params.tanggal || params.date || "" : "").trim();
+        const matchesRecord = Boolean(
+          params.purgeAll ||
+          (targetId && String(record.id || "") === targetId) ||
+          (targetNik && targetDate &&
+            String(record.nik || record.empId || "") === targetNik &&
+            String(record.tanggal || record.date || record.dateKey || "") === targetDate),
+        );
+
+        for (const photo of photoFields) {
+          const field = photo.field;
+          const fileIdField = `${field}FileId`;
+          const matchesPhoto =
+            (targetUrl && String(record[field] || "") === targetUrl) ||
+            (targetFileId && String(record[fileIdField] || "") === targetFileId);
+          const matchesSide = !target.side || target.side === "both" || target.side === "all" || target.side === photo.side;
+          if (!matchesSide || (!params.purgeAll && !matchesRecord && !matchesPhoto)) continue;
+          if (!record[field] && !record[fileIdField] && !record[`_${field}Deleted`]) continue;
+
+          updated = { ...updated, [field]: "", [fileIdField]: "", [`_${field}Deleted`]: true };
+          if (record.id) deletedPhotoKeys.add(`${record.id}:${photo.side}`);
+          if (record[field]) purgedPhotoUrls.add(String(record[field]));
+          if (targetUrl) purgedPhotoUrls.add(targetUrl);
+          purgedCount += 1;
+          changed = true;
+        }
       }
-      if (side === "out" || side === "both" || side === "all" || (targetUrl && rec.photoOut === targetUrl)) {
-        next.photoOut = "";
-        next._photoOutDeleted = true;
-      }
-      purgedCount += 1;
-      return next;
-    }
-    return rec;
-  });
 
-  await writeUnifiedState({
-    state: { ...current.state, absensi: updatedAbsensi },
-    role: "admin",
-    replaceAll: true,
-  });
+      return updated;
+    });
+  }
+
+  if (changed) {
+    nextState.deletedPhotoKeys = Array.from(deletedPhotoKeys).slice(-5000);
+    nextState.purgedPhotoUrls = Array.from(purgedPhotoUrls).slice(-5000);
+    await writeUnifiedState({ state: nextState, role: "admin" });
+  }
 
   return { ok: true, purgedCount };
 }

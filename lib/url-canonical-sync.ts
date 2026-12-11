@@ -18,6 +18,23 @@ export function resolveDynamicBaseUrl(): string {
   }
 
   const savedCanonical = localStorage.getItem(STORAGE_CANONICAL_URL);
+  if (savedCanonical) {
+    try {
+      const savedHost = new URL(savedCanonical).hostname.toLowerCase();
+      if (
+        savedHost === "localhost" ||
+        savedHost === "127.0.0.1" ||
+        savedHost.endsWith(".app.github.dev") ||
+        savedHost === "trycloudflare.com" ||
+        savedHost.endsWith(".trycloudflare.com")
+      ) {
+        localStorage.removeItem(STORAGE_CANONICAL_URL);
+        return "";
+      }
+    } catch {
+      localStorage.removeItem(STORAGE_CANONICAL_URL);
+    }
+  }
   if (savedCanonical && savedCanonical.startsWith("http") && savedCanonical !== origin) {
     return savedCanonical.replace(/\/+$/, "");
   }

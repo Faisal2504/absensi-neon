@@ -1,35 +1,44 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getRequestSession, isSameOriginRequest } from "@/lib/request-auth";
 
 export const runtime = "edge";
 
 export async function POST(req: NextRequest) {
   try {
+    const { env, session } = await getRequestSession(req);
+    if (!session) {
+      return NextResponse.json({ ok: false, error: "Sesi login diperlukan." }, { status: 401 });
+    }
+    if (!isSameOriginRequest(req)) {
+      return NextResponse.json({ ok: false, error: "Permintaan lintas situs ditolak." }, { status: 403 });
+    }
     const body = await req.json();
-    const to = String(body?.to || "muhammadfaisal250497@gmail.com");
-    const subject = String(body?.subject || "[FastAbsensi] Error");
-    const errorCode = String(body?.errorCode || "UNKNOWN");
-    const detail = String(body?.detail || "");
-    const fixHint = String(body?.fixHint || "");
-    const appVersion = String(body?.appVersion || "");
-    const syncCode = String(body?.syncCode || "");
-    const at = String(body?.at || new Date().toISOString());
+    const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    })[char] || char);
+    const subject = String(body?.subject || "[FastAbsensi] Error").replace(/[\r\n]/g, " ").slice(0, 120);
+    const errorCode = String(body?.errorCode || "UNKNOWN").slice(0, 64);
+    const detail = String(body?.detail || "").slice(0, 1500);
+    const fixHint = String(body?.fixHint || "").slice(0, 1000);
 
-    const apiKey = (process.env.RESEND_API_KEY || "").trim();
+    const apiKey = (env.RESEND_API_KEY || "").trim();
     if (!apiKey) {
       return NextResponse.json({ ok: false, error: "RESEND_API_KEY belum di-set" }, { status: 503 });
     }
 
-    const from = (process.env.RESEND_FROM || "Fast Absensi Pro <onboarding@resend.dev>").trim();
+    const to = (env.BUG_NOTIFY_TO_EMAIL || "muhammadfaisal250497@gmail.com").trim();
+    const from = (env.RESEND_FROM_EMAIL || env.RESEND_FROM || "Fast Absensi Pro <onboarding@resend.dev>").trim();
     const html = `
       <h2>Laporan Error Fast Absensi Pro</h2>
-      <p><b>Kode:</b> ${errorCode}</p>
-      <p><b>Waktu:</b> ${at}</p>
-      <p><b>Versi:</b> ${appVersion}</p>
-      <p><b>Sync:</b> ${syncCode}</p>
-      <h3>Detail</h3>
-      <pre style="background:#111;color:#eee;padding:12px;border-radius:8px;white-space:pre-wrap">${detail.replace(/</g, "&lt;")}</pre>
-      <h3>Saran Perbaikan</h3>
-      <pre style="background:#062;color:#fff;padding:12px;border-radius:8px;white-space:pre-wrap">${fixHint.replace(/</g, "&lt;")}</pre>
+      <p><b>Kode:</b> ${escapeHtml(errorCode)}</p>
+      <p><b>Peran:</b> ${escapeHtml(session.role)}</p>
+      <p><b>Waktu:</b> ${new Date().toISOString()}</p>
+      <h3>Detail</h3><pre>${escapeHtml(detail)}</pre>
+      <h3>Saran Perbaikan</h3><pre>${escapeHtml(fixHint)}</pre>
     `;
 
     const res = await fetch("https://api.resend.com/emails", {
