@@ -68,7 +68,9 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const recordId = String(body?.recordId || body?.id || "").trim();
-    const side = String(body?.side || "").trim();
+    const rawSide = String(body?.side || "").trim().toLowerCase();
+    const side: "in" | "out" | "both" | "all" =
+      ["in", "out", "both", "all"].includes(rawSide) ? rawSide as "in" | "out" | "both" | "all" : "both";
     const photoUrl = String(body?.photoUrl || body?.url || "").trim();
     const fileId = String(body?.fileId || "").trim();
     const deleteWholeRecord = Boolean(body?.deleteWholeRecord);

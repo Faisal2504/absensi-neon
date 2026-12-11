@@ -6,11 +6,10 @@ export const dynamic = "force-dynamic";
 
 const NO_CACHE = { "Cache-Control": "no-store, no-cache, must-revalidate" };
 
-export async function GET(req: NextRequest) {
+export async function GET() {
   try {
-    const lightMode = req.nextUrl.searchParams.get("mode") === "light";
-    const { state, updatedAt, serverCode } = await readUnifiedState({ lightMode });
-    return NextResponse.json({ ok: true, serverCode, records: state.records, data: state.records, updatedAt }, { headers: NO_CACHE });
+    const { state, updatedAt, serverCode } = await readUnifiedState();
+    return NextResponse.json({ ok: true, serverCode, records: Array.isArray(state.records) ? state.records : (state.absensi || []), data: Array.isArray(state.records) ? state.records : (state.absensi || []), updatedAt }, { headers: NO_CACHE });
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err?.message || "GET absen gagal" }, { status: 500, headers: NO_CACHE });
   }
@@ -29,7 +28,7 @@ export async function POST(req: NextRequest) {
 
     const normalizedList = rawList.map(ensureRecordIdentity).filter(Boolean);
     const actorRole = String(body?.role || "karyawan").toLowerCase() === "admin" ? "admin" : "karyawan";
-    const { state, updatedAt, serverCode } = await writeUnifiedState({ records: normalizedList }, { actorRole });
+    const { state, updatedAt, serverCode } = await writeUnifiedState({ state: { records: normalizedList }, role: actorRole });
 
     return NextResponse.json(
       { ok: true, serverCode, record: normalizedList[0] || null, records: state.records, updatedAt },

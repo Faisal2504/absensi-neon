@@ -18,8 +18,8 @@ export async function GET() {
       {
         ok: true,
         vault: "eternal_vault",
-        recordCount: state.records.length,
-        employeeCount: state.employees.length,
+        recordCount: Array.isArray(state.records) ? state.records.length : 0,
+        employeeCount: Array.isArray(state.employees) ? state.employees.length : 0,
         registeredPhotos: photoCount,
         updatedAt,
       },
@@ -37,13 +37,13 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json().catch(() => ({}));
     const incoming = body?.state ?? body;
-    const { state, updatedAt } = await writeUnifiedState(incoming || {}, { actorRole: "admin" });
+    const { state, updatedAt } = await writeUnifiedState({ state: incoming || {}, role: "admin", replaceAll: body?.forceReplace === true });
     return NextResponse.json(
       {
         ok: true,
         backedUp: true,
-        recordCount: state.records.length,
-        employeeCount: state.employees.length,
+        recordCount: Array.isArray(state.records) ? state.records.length : 0,
+        employeeCount: Array.isArray(state.employees) ? state.employees.length : 0,
         updatedAt,
       },
       { headers: NO_CACHE }

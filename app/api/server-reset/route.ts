@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const newCode = String(
       body?.serverCode ||
-      `MFR-BUILD-\( {Date.now()}- \){Math.random().toString(36).slice(2, 6).toUpperCase()}`
+      `MFR-BUILD-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
     ).trim();
 
     // SELALU pertahankan data & foto lama. Hanya update kode server jika diminta admin.
