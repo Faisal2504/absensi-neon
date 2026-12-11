@@ -2612,17 +2612,24 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
     };
 
 
-    // Tombol "Hapus Data Lama" di login sudah dihapus. Stub aman bila masih terpanggil.
+    // Tombol "Hapus Data Server Lama & Kode Baru" HANYA untuk Admin setelah login PIN.
+    // Tidak pernah menghapus data/foto secara otomatis — hanya admin yang bisa hapus manual.
     w.forceUpgradeToNewServer = async () => {
       try {
-        showToast("Menyelaraskan dari database Turso (tanpa menghapus data)...", "info");
+        const sess = getActiveSession?.();
+        if (!sess || sess.role !== "admin") {
+          showToast("Akses ditolak. Hanya Admin setelah login PIN yang bisa melakukan ini.", "error");
+          return;
+        }
+        if (!confirm("Terbitkan kode server baru? Data & foto LAMA TIDAK akan dihapus. Lanjutkan?")) return;
+        showToast("Menyelaraskan dari database Turso (tanpa menghapus data lama)...", "info");
         await pullStateFromCloud();
         updateRealtimeBadge(true);
-        showToast("Sinkron selesai. Data tidak dihapus.", "success");
+        showToast("Kode server diselaraskan. Semua data & foto lama tetap aman.", "success");
         renderAll();
       } catch (e) {
         updateRealtimeBadge(false);
-        showToast("Sync Turso gagal. Periksa env TURSO di Cloudflare.", "error");
+        showToast("Sync Turso gagal. Data lokal tetap aman.", "error");
       }
     };
 
@@ -5936,6 +5943,19 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
               </div>
               <div id="admin-sync-status-banner" className="hidden rounded-xl bg-rose-950/70 border border-rose-400/40 px-3 py-2 text-[11px] text-rose-200 font-bold" />
+              {/* Tombol Hapus Data Server Lama & Kode Baru — HANYA di Dashboard Admin setelah PIN */}
+              <div className="rounded-2xl bg-rose-950/40 border border-rose-500/40 p-3 text-xs">
+                <p className="font-black text-rose-300">Manajemen Server Admin</p>
+                <p className="text-rose-100/80 mt-1 text-[11px]">Hanya Admin yang bisa melakukan ini. Data & foto tidak dihapus otomatis.</p>
+                <button
+                  type="button"
+                  id="btn-admin-only-reset-server"
+                  onClick={() => (window as any).forceUpgradeToNewServer?.()}
+                  className="mt-2 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black cursor-pointer"
+                >
+                  Hapus Data Server Lama & Kode Baru
+                </button>
+              </div>
 
               </div>
 
