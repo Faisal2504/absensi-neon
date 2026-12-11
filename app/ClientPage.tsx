@@ -8,7 +8,7 @@ import React, { useEffect } from "react";
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
 // ============================================================
 // Dynamic build code – follows GitHub Action / Termux push (MFR-BUILD-...)
-const APP_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION || "V.1.0.7.4-STABLE-PRO";
+const APP_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION || "V.1.0.7.5-FIXED-URL";
 const SERVER_SYNC_CODE = process.env.NEXT_PUBLIC_SERVER_CODE || process.env.NEXT_PUBLIC_BUILD_VERSION || `MFR-BUILD-${Date.now()}-LOCAL`;
 // ============================================================
 
