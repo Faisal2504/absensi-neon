@@ -168,6 +168,9 @@ export async function ensureUnifiedSchema(): Promise<void> {
       [
         "primary",
         JSON.stringify({
+          employees: [],
+          records: [],
+          lateAlerts: [],
           karyawan: [],
           absensi: [],
           schedules: {},
@@ -203,19 +206,20 @@ export function ensureRecordIdentity<T extends Record<string, any>>(
   };
 }
 
-function mergeById(existing: any[] = [], incoming: any[] = []): any[] {
+function mergeById(existing: any[] = [], incoming: any[] = [], deletedIds: string[] = []): any[] {
+  const deleted = new Set((deletedIds || []).map(String));
   const map = new Map<string, any>();
 
   for (const item of existing) {
     if (!item || typeof item !== "object") continue;
     const key = String(item.id || `${item.nik || item.nama || ""}_${item.tanggal || item.date || ""}`);
-    if (key) map.set(key, item);
+    if (key && !deleted.has(key) && !deleted.has(String(item.id || ""))) map.set(key, item);
   }
 
   for (const item of incoming) {
     if (!item || typeof item !== "object") continue;
     const key = String(item.id || `${item.nik || item.nama || ""}_${item.tanggal || item.date || ""}`);
-    if (!key) continue;
+    if (!key || deleted.has(key) || deleted.has(String(item.id || ""))) continue;
 
     const prev = map.get(key);
     if (!prev) {
@@ -224,7 +228,7 @@ function mergeById(existing: any[] = [], incoming: any[] = []): any[] {
     }
 
     if (prev._deleted || item._deleted) {
-      map.set(key, { ...prev, ...item, _deleted: true });
+      map.delete(key);
       continue;
     }
 
@@ -237,11 +241,10 @@ function mergeById(existing: any[] = [], incoming: any[] = []): any[] {
       merged.photoOut = "";
       merged._photoOutDeleted = true;
     }
-
     map.set(key, merged);
   }
 
-  return Array.from(map.values()).filter((x) => !x._deleted);
+  return Array.from(map.values()).filter((item) => !item._deleted && !deleted.has(String(item.id || "")));
 }
 
 export async function getUnifiedMeta() {
@@ -284,6 +287,14 @@ export async function readUnifiedState() {
     parsed = {};
   }
 
+  const state: Record<string, any> = parsed && typeof parsed === "object" && !Array.isArray(parsed)
+    ? { ...parsed }
+    : {};
+  // records is the app's active attendance key; absensi remains a legacy fallback.
+  if (!Array.isArray(state.records)) state.records = Array.isArray(state.absensi) ? state.absensi : [];
+  if (!Array.isArray(state.employees)) state.employees = Array.isArray(state.karyawan) ? state.karyawan : [];
+  if (!Array.isArray(state.lateAlerts)) state.lateAlerts = [];
+
   const rev = Number(row?.rev || 1);
   const updatedAtIso = String(row?.updated_at || new Date().toISOString());
 
@@ -297,7 +308,7 @@ export async function readUnifiedState() {
     updatedAt: Date.parse(updatedAtIso) || rev,
     updatedAtIso,
     serverTime: Date.now(),
-    state: parsed,
+    state,
   };
 }
 
@@ -309,29 +320,51 @@ export async function writeUnifiedState(payload: {
   canonicalUrl?: string;
 }) {
   const current = await readUnifiedState();
+  const currentState = current.state || {};
   const incoming = payload.state || {};
   const isAdmin = payload.role === "admin";
 
-  let nextState: Record<string, any>;
+  const deletedRecordIds = Array.from(new Set([
+    ...(Array.isArray(currentState.deletedRecordIds) ? currentState.deletedRecordIds : []),
+    ...(Array.isArray(incoming.deletedRecordIds) ? incoming.deletedRecordIds : []),
+  ].map(String)));
+  const deletedLateAlertIds = Array.from(new Set([
+    ...(Array.isArray(currentState.deletedLateAlertIds) ? currentState.deletedLateAlertIds : []),
+    ...(Array.isArray(incoming.deletedLateAlertIds) ? incoming.deletedLateAlertIds : []),
+  ].map(String)));
 
+  let nextState: Record<string, any>;
   if (isAdmin && payload.replaceAll) {
     nextState = { ...incoming };
   } else {
+    const existingRecords = Array.isArray(currentState.records)
+      ? currentState.records
+      : (Array.isArray(currentState.absensi) ? currentState.absensi : []);
     nextState = {
-      ...current.state,
+      ...currentState,
       ...(isAdmin ? incoming : {}),
-      absensi: mergeById(current.state.absensi || [], incoming.absensi || []),
-      karyawan: isAdmin
-        ? incoming.karyawan ?? current.state.karyawan ?? []
-        : mergeById(current.state.karyawan || [], incoming.karyawan || []),
-      hukumanList: mergeById(
-        current.state.hukumanList || [],
-        incoming.hukumanList || []
+      records: mergeById(existingRecords, Array.isArray(incoming.records) ? incoming.records : [], deletedRecordIds),
+      lateAlerts: mergeById(
+        Array.isArray(currentState.lateAlerts) ? currentState.lateAlerts : [],
+        Array.isArray(incoming.lateAlerts) ? incoming.lateAlerts : [],
+        deletedLateAlertIds
       ),
+      employees: isAdmin && Array.isArray(incoming.employees)
+        ? incoming.employees
+        : (Array.isArray(currentState.employees) ? currentState.employees : (currentState.karyawan || [])),
+      absensi: Array.isArray(incoming.absensi)
+        ? mergeById(currentState.absensi || [], incoming.absensi)
+        : (currentState.absensi || []),
+      karyawan: isAdmin
+        ? incoming.karyawan ?? currentState.karyawan ?? []
+        : mergeById(currentState.karyawan || [], incoming.karyawan || []),
+      hukumanList: mergeById(currentState.hukumanList || [], incoming.hukumanList || []),
       patroliTerlambatList: mergeById(
-        current.state.patroliTerlambatList || [],
+        currentState.patroliTerlambatList || [],
         incoming.patroliTerlambatList || []
       ),
+      deletedRecordIds: deletedRecordIds.slice(-2000),
+      deletedLateAlertIds: deletedLateAlertIds.slice(-1000),
     };
   }
 
@@ -415,51 +448,80 @@ export async function purgePhotoEverywhereInTurso(params: {
   photoUrl?: string;
   url?: string;
   purgeAll?: boolean;
+  deleteWholeRecord?: boolean;
 } = {}) {
   const current = await readUnifiedState();
-  const list = Array.isArray(current.state.absensi) ? current.state.absensi : [];
+  const records = Array.isArray(current.state.records)
+    ? current.state.records
+    : (Array.isArray(current.state.absensi) ? current.state.absensi : []);
+  const lateAlerts = Array.isArray(current.state.lateAlerts) ? current.state.lateAlerts : [];
   const targetId = String(params.recordId || params.id || "").trim();
   const targetNik = String(params.nik || "").trim();
   const targetDate = String(params.tanggal || params.date || "").trim();
   const targetUrl = String(params.photoUrl || params.url || "").trim();
   const side = params.side || "both";
-
   let purgedCount = 0;
 
-  const updatedAbsensi = list.map((rec: any) => {
-    if (!rec || typeof rec !== "object") return rec;
-    const matchById = targetId && String(rec.id || "") === targetId;
-    const matchByNikDate =
-      targetNik &&
-      targetDate &&
-      String(rec.nik || "") === targetNik &&
-      String(rec.tanggal || rec.date || "") === targetDate;
-    const matchByUrl =
-      targetUrl && (rec.photoIn === targetUrl || rec.photoOut === targetUrl);
+  let updatedRecords: any[];
+  let updatedLateAlerts = lateAlerts;
+  let deletedRecordIds = Array.isArray(current.state.deletedRecordIds)
+    ? current.state.deletedRecordIds.map(String)
+    : [];
 
-    if (params.purgeAll || matchById || matchByNikDate || matchByUrl) {
-      const next = { ...rec };
-      if (side === "in" || side === "both" || side === "all" || (targetUrl && rec.photoIn === targetUrl)) {
+  if (params.deleteWholeRecord && targetId) {
+    updatedRecords = records.filter((record: any) => String(record?.id || "") !== targetId);
+    updatedLateAlerts = lateAlerts.filter((record: any) => String(record?.id || "") !== targetId);
+    if (updatedRecords.length !== records.length || updatedLateAlerts.length !== lateAlerts.length) {
+      purgedCount = records.length - updatedRecords.length + lateAlerts.length - updatedLateAlerts.length;
+      deletedRecordIds = Array.from(new Set([...deletedRecordIds, targetId])).slice(-2000);
+    }
+  } else {
+    updatedRecords = records.map((record: any) => {
+      if (!record || typeof record !== "object") return record;
+      const matchById = !!targetId && String(record.id || "") === targetId;
+      const matchByNikDate = !!targetNik && !!targetDate &&
+        String(record.nik || "") === targetNik &&
+        String(record.tanggal || record.date || "") === targetDate;
+      const matchByUrl = !!targetUrl &&
+        (record.photoIn === targetUrl || record.photoOut === targetUrl);
+      if (!(params.purgeAll || matchById || matchByNikDate || matchByUrl)) return record;
+
+      const next = { ...record };
+      const clearIn = targetUrl
+        ? record.photoIn === targetUrl
+        : (params.purgeAll || side === "in" || side === "both" || side === "all");
+      const clearOut = targetUrl
+        ? record.photoOut === targetUrl
+        : (params.purgeAll || side === "out" || side === "both" || side === "all");
+
+      let changed = false;
+      if (clearIn && record.photoIn) {
         next.photoIn = "";
         next._photoInDeleted = true;
+        changed = true;
       }
-      if (side === "out" || side === "both" || side === "all" || (targetUrl && rec.photoOut === targetUrl)) {
+      if (clearOut && record.photoOut) {
         next.photoOut = "";
         next._photoOutDeleted = true;
+        changed = true;
       }
-      purgedCount += 1;
+      if (changed) purgedCount += 1;
       return next;
-    }
-    return rec;
-  });
+    });
+  }
 
-  await writeUnifiedState({
-    state: { ...current.state, absensi: updatedAbsensi },
+  const saved = await writeUnifiedState({
+    state: {
+      ...current.state,
+      records: updatedRecords,
+      lateAlerts: updatedLateAlerts,
+      deletedRecordIds,
+    },
     role: "admin",
     replaceAll: true,
   });
 
-  return { ok: true, purgedCount };
+  return { ok: true, purgedCount, state: saved.state, updatedAt: saved.updatedAt };
 }
 
 export async function tursoPipeline(
