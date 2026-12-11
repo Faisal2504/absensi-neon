@@ -1001,7 +1001,6 @@ function purgeLocalPhotos(o: any) {
 if (typeof window !== "undefined" && !(window as any)._turboRtOn) {
   (window as any)._turboRtOn = true;
   const syncNow = () => { if (typeof pullStateFromCloud === "function") pullStateFromCloud().catch(() => {}); };
-  setInterval(() => { if (document.visibilityState === "visible" && navigator.onLine) syncNow(); }, 3000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); });
   window.addEventListener("online", syncNow);
   if (_tc) _tc.onmessage = syncNow;
@@ -1258,7 +1257,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
   };
 
   const _pollDynamicMaster = async (forceFull = false) => {
-    if (!navigator.onLine) return;
+    if (!navigator.onLine || !getActiveSession()) return;
     try {
       const role = typeof detectActiveAppRole === "function" ? detectActiveAppRole() : "karyawan";
       const sinceParam = forceFull ? 0 : _lastAppliedMasterAt;
@@ -1285,7 +1284,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
         // Amankan dulu seluruh data lokal sebelum memuat koding baru
         try {
           const st = typeof getState === "function" ? getState() : null;
-          if (st) {
+          if (st && getActiveSession()) {
             const role = typeof detectActiveAppRole === "function" ? detectActiveAppRole() : "karyawan";
             await fetch("/api/sync", {
               method: "POST",
@@ -1305,13 +1304,13 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
   setTimeout(() => {
     restoreServerSession();
-    _pollDynamicMaster(true);
+    if (getActiveSession()) _pollDynamicMaster(true);
     _checkNewCodingDeployment();
   }, 300);
 
   setInterval(() => {
-    if (document.visibilityState === "visible") _pollDynamicMaster(false);
-  }, 2500);
+    if (document.visibilityState === "visible" && getActiveSession()) _pollDynamicMaster(false);
+  }, 5000);
 
   setInterval(() => {
     if (document.visibilityState === "visible") _checkNewCodingDeployment();
@@ -1319,7 +1318,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
-      _pollDynamicMaster(false);
+      if (getActiveSession()) _pollDynamicMaster(false);
       _checkNewCodingDeployment();
     }
   });
@@ -1609,6 +1608,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
     w.reportErrorToAdmin = reportErrorToAdmin;
 
     async function pushStateToCloud(stateObj: any, forceReplace = false) {
+      if (!getActiveSession()) return false;
       const syncUrl = getSyncEndpointUrl(stateObj);
       if (_isPushing) {
         clearTimeout(_cloudPushTimer);
@@ -1644,6 +1644,11 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
               })
             });
             const data = await res.json().catch(() => null);
+            if (res.status === 401) {
+              setActiveSession(null);
+              renderAll();
+              return;
+            }
             if (!res.ok || !data || data.ok !== true) {
               throw new Error(data?.error || `HTTP ${res.status}: Turso POST gagal`);
             }
@@ -1677,7 +1682,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
     }
 
     async function pullStateFromCloud() {
-      if (_isPulling) return;
+      if (_isPulling || !getActiveSession()) return;
       const st = getState();
       const syncUrl = getSyncEndpointUrl(st);
       _isPulling = true;
@@ -1691,6 +1696,11 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
               headers: { "Cache-Control": "no-cache" }
             });
             data = await res.json().catch(() => null);
+            if (res.status === 401) {
+              setActiveSession(null);
+              renderAll();
+              return;
+            }
             if (!res.ok || !data || data.ok !== true) {
               throw new Error(data?.error || `HTTP ${res.status}: gagal membaca Turso`);
             }
@@ -1854,11 +1864,15 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
     }
 
     function setActiveSession(sess: any) {
+      const wasAuthenticated = Boolean(_memorySession);
       _memorySession = sess || null;
       try {
         localStorage.removeItem(SESSION_KEY);
         sessionStorage.removeItem(SESSION_KEY);
       } catch (e) {}
+      if (wasAuthenticated !== Boolean(_memorySession)) {
+        window.dispatchEvent(new CustomEvent("mfr:session-updated", { detail: Boolean(_memorySession) }));
+      }
     }
 
     async function restoreServerSession() {
@@ -5611,10 +5625,10 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
     tick();
     const timer = setInterval(tick, 1000);
 
-    // REALTIME POLLING CEPAT SETIAP 800ms — Turso sebagai sumber utama
+    // Sinkronkan secara berkala hanya selama sesi login aktif.
     const syncPoller = setInterval(() => {
-      pullStateFromCloud().catch(() => {});
-    }, 800);
+      if (getActiveSession()) pullStateFromCloud().catch(() => {});
+    }, 5000);
 
     const onFocusSync = () => pullStateFromCloud();
     const onVisibilitySync = () => { if (!document.hidden) pullStateFromCloud(); };

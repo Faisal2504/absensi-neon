@@ -12,6 +12,7 @@ export default function TurboSyncEngine() {
 
   useEffect(() => {
     let alive = true;
+    let authenticated = false;
 
     async function pullFullStateIfNeeded(force = false) {
       if (syncingRef.current || !alive) return;
@@ -60,15 +61,21 @@ export default function TurboSyncEngine() {
       }
     }
 
-    pullFullStateIfNeeded(true);
+    const onSessionUpdated = (event: Event) => {
+      authenticated = (event as CustomEvent<boolean>).detail === true;
+      if (authenticated) pullFullStateIfNeeded(true);
+    };
 
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
+      if (authenticated && document.visibilityState === "visible") {
         pullFullStateIfNeeded(false);
       }
     }, 5000);
 
-    const onWake = () => pullFullStateIfNeeded(true);
+    const onWake = () => {
+      if (authenticated) pullFullStateIfNeeded(true);
+    };
+    window.addEventListener("mfr:session-updated", onSessionUpdated);
     window.addEventListener("visibilitychange", onWake);
     window.addEventListener("focus", onWake);
     window.addEventListener("online", onWake);
@@ -77,6 +84,7 @@ export default function TurboSyncEngine() {
     return () => {
       alive = false;
       window.clearInterval(timer);
+      window.removeEventListener("mfr:session-updated", onSessionUpdated);
       window.removeEventListener("visibilitychange", onWake);
       window.removeEventListener("focus", onWake);
       window.removeEventListener("online", onWake);
