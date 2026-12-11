@@ -8,7 +8,7 @@ import React, { useEffect } from "react";
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
 // ============================================================
 // Dynamic build code – follows GitHub Action / Termux push (MFR-BUILD-...)
-const APP_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION || "V.1.0.7.2-SCROLL-SYNC-FIX";
+const APP_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION || "V.1.0.7.4-STABLE-PRO";
 const SERVER_SYNC_CODE = process.env.NEXT_PUBLIC_SERVER_CODE || process.env.NEXT_PUBLIC_BUILD_VERSION || `MFR-BUILD-${Date.now()}-LOCAL`;
 // ============================================================
 
@@ -251,10 +251,14 @@ const CUSTOM_LUXURY_CSS = `
     display: none !important;
   }
 
+
+html{height:auto!important;min-height:100%!important;overflow-x:clip!important;overflow-y:auto!important;touch-action:auto!important;-webkit-overflow-scrolling:touch!important}body{height:auto!important;min-height:100vh!important;overflow:visible!important;position:static!important;touch-action:auto!important}main,#__next,#login-gate,#employee-dashboard,#admin-dashboard,.obsidian-gold-card,.obsidian-silver-gold-card,.gold-4k-card,.silver-4k-card{height:auto!important;max-height:none!important;overflow:visible!important;content-visibility:visible!important;contain:none!important;touch-action:auto!important}.overflow-x-auto{overflow-x:auto!important;overflow-y:visible!important;touch-action:pan-x pan-y!important;-webkit-overflow-scrolling:touch!important}.purple-glitter-bg::before{pointer-events:none!important}#employee-dashboard #emp-boards-list,#employee-dashboard [data-emp-departure-board]{display:none!important}
 `;
 
 export default function FastAbsensiProApp() {
   useEffect(() => {
+if(typeof window!=="undefined"){try{document.documentElement.style.overflowY="auto";document.body.style.overflow="visible";document.body.style.height="auto";if("serviceWorker"in navigator){navigator.serviceWorker.getRegistrations().then(r=>r.forEach(x=>x.unregister()))}}catch(_){}}
+
 
     if (typeof window !== "undefined") {
       try {
