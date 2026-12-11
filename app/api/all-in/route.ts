@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getRequestContext } from "@cloudflare/next-on-pages";
+import { AuthEnv, getSessionFromRequest } from "@/lib/auth-session";
 import { readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
 
 export const runtime = "edge";
@@ -11,10 +13,44 @@ const NO_CACHE_HEADERS = {
   "Expires": "0",
 };
 
-export async function GET() {
+async function authenticatedSession(req: NextRequest) {
+  const env = getRequestContext().env as unknown as AuthEnv;
+  const secret = env.AUTH_SESSION_SECRET?.trim();
+  return secret && secret.length >= 32 ? getSessionFromRequest(req, secret) : null;
+}
+
+function publicState(state: Record<string, any>) {
+  const safe = { ...state };
+  for (const key of ["employees", "karyawan"]) {
+    if (!Array.isArray(safe[key])) continue;
+    safe[key] = safe[key].map((employee: any) => {
+      const copy = { ...employee };
+      delete copy.pin;
+      delete copy.pinCode;
+      delete copy.password;
+      delete copy.passcode;
+      return copy;
+    });
+  }
+  if (safe.settings && typeof safe.settings === "object") {
+    safe.settings = { ...safe.settings };
+    delete safe.settings.adminPin;
+    delete safe.settings.adminPassword;
+  }
+  return safe;
+}
+
+export async function GET(req: NextRequest) {
   try {
+    const session = await authenticatedSession(req);
+    if (!session) {
+      return NextResponse.json({ ok: false, error: "Sesi login diperlukan." }, { status: 401, headers: NO_CACHE_HEADERS });
+    }
     const result = await readUnifiedState();
-    return NextResponse.json(result, { headers: NO_CACHE_HEADERS });
+    return NextResponse.json({
+      ...result,
+      state: session.role === "admin" ? result.state : publicState(result.state),
+    }, { headers: NO_CACHE_HEADERS });
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || "Gagal memuat state terpadu" },
@@ -25,10 +61,17 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await authenticatedSession(req);
+    if (!session) {
+      return NextResponse.json({ ok: false, error: "Sesi login diperlukan." }, { status: 401, headers: NO_CACHE_HEADERS });
+    }
+    if (session.role !== "admin") {
+      return NextResponse.json({ ok: false, error: "Akses Admin diperlukan." }, { status: 403, headers: NO_CACHE_HEADERS });
+    }
     const body = await req.json();
     const result = await writeUnifiedState({
       state: body?.state || body,
-      role: body?.role === "admin" ? "admin" : "karyawan",
+      role: "admin",
       replaceAll: Boolean(body?.replaceAll),
       serverCode: body?.serverCode,
       canonicalUrl: body?.canonicalUrl,

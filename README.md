@@ -1,5 +1,19 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
+## Secure login and deployment
+
+The production app requires Cloudflare Pages Functions. GitHub Pages static hosting cannot run the login and session API routes.
+
+Configure these values as **runtime secrets** in the Cloudflare Pages project (and in `.env.local` for local development):
+
+- `AUTH_SESSION_SECRET`: at least 32 characters, used to sign secure session cookies.
+- `FAST_ABSENSI_ADMIN_PIN`: a case-sensitive admin password of at least 16 characters.
+- `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN`: server-side database credentials.
+
+Do not use `NEXT_PUBLIC_` prefixes for credentials. Configure `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` as GitHub Actions secrets for automatic deployment. The workflow deploys to the Cloudflare Pages project `absensi-neon`.
+
+After deployment, rotate any employee PINs that used the old sample values and configure a Cloudflare rate-limiting rule for `POST /api/auth/login`.
+
 ## Getting Started
 
 First, run the development server:

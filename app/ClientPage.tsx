@@ -709,15 +709,14 @@ if(typeof window!=="undefined"){try{document.documentElement.style.overflowY="au
 
     // Jadwal sesuai dokumen resmi "JADWAL SECURITY DORMITORY" (Des 2026)
     const DEFAULT_EMPLOYEES = [
-      { id: "AP-SCRTY-22112026.0001", pin: "0001", name: "ANGGAR PERMADI", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "M", Sel: "M", Rab: "S", Kam: "OFF", Jum: "M", Sab: "S", Min: "OFF" } },
-      { id: "DDS-SCRTY-22112026.0002", pin: "0002", name: "DANAR SEPTIAN SUGIYANTO", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "S", Sel: "S", Rab: "OFF", Kam: "S", Jum: "S", Sab: "OFF", Min: "S" } },
-      { id: "JRA-SCRTY-22112026.0003", pin: "0003", name: "JULDA REKSA ADI", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "P", Sel: "OFF", Rab: "P", Kam: "P/M", Jum: "OFF", Sab: "P", Min: "P" } },
-      { id: "LJ-SCRTY-22112026.0004", pin: "0004", name: "LATIF JUNIYANTON", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "OFF", Sel: "P", Rab: "M", Kam: "OFF", Jum: "P", Sab: "M", Min: "M" } }
+      { id: "AP-SCRTY-22112026.0001", name: "ANGGAR PERMADI", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "M", Sel: "M", Rab: "S", Kam: "OFF", Jum: "M", Sab: "S", Min: "OFF" } },
+      { id: "DDS-SCRTY-22112026.0002", name: "DANAR SEPTIAN SUGIYANTO", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "S", Sel: "S", Rab: "OFF", Kam: "S", Jum: "S", Sab: "OFF", Min: "S" } },
+      { id: "JRA-SCRTY-22112026.0003", name: "JULDA REKSA ADI", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "P", Sel: "OFF", Rab: "P", Kam: "P/M", Jum: "OFF", Sab: "P", Min: "P" } },
+      { id: "LJ-SCRTY-22112026.0004", name: "LATIF JUNIYANTON", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "OFF", Sel: "P", Rab: "M", Kam: "OFF", Jum: "P", Sab: "M", Min: "M" } }
     ];
 
     const DEFAULT_SETTINGS = {
       adminId: "ADMIN-0000",
-      adminPin: "252325",
       adminEmail: "muhammadfaisal250497@gmail.com",
       gpsRadiusMeters: 150,
       cooldownHours: 0,
@@ -872,10 +871,6 @@ if(typeof window!=="undefined"){try{document.documentElement.style.overflowY="au
       try {
         const st = getState();
         let changed = false;
-        if (st.settings && st.settings.adminPin !== "252325") {
-          st.settings.adminPin = "252325";
-          changed = true;
-        }
         for (let i = 0; i < localStorage.length; i++) {
           const k = localStorage.key(i) || "";
           if (!/FAST_ABSENSI|MFR_/i.test(k) || k === STORAGE_KEY_PRIMARY || k === STORAGE_KEY_MIRROR || k === SESSION_KEY) continue;
@@ -1049,7 +1044,7 @@ const ETERNAL_VAULT_STORAGE_KEY = "MFR_ETERNAL_ADMIN_VAULT_V1";
           records: mergedRecs,
           lateAlerts: mergeArrayById(prev.lateAlerts || [], st.lateAlerts || [], []),
           departureBoards: Array.isArray(st.departureBoards) && st.departureBoards.length > 0 ? st.departureBoards : (prev.departureBoards || []),
-          settings: { ...(prev.settings || {}), ...(st.settings || {}), adminPin: "252325", cooldownHours: 0 },
+          settings: { ...(prev.settings || {}), ...(st.settings || {}), cooldownHours: 0 },
           deletedRecordIds: Array.from(delRecs).slice(-2000),
           deletedPhotoKeys: Array.from(delPhotos).slice(-3000),
           savedAt: Date.now(),
@@ -1075,7 +1070,7 @@ const ETERNAL_VAULT_STORAGE_KEY = "MFR_ETERNAL_ADMIN_VAULT_V1";
           cur.records = mergedRecs;
           cur.employees = mergedEmps;
           cur.deletedRecordIds = Array.from(delRecs);
-          cur.settings = { ...(vault.settings || {}), ...(cur.settings || {}), adminPin: "252325", cooldownHours: 0 };
+          cur.settings = { ...(vault.settings || {}), ...(cur.settings || {}), cooldownHours: 0 };
           localStorage.setItem(STORAGE_KEY_PRIMARY, JSON.stringify(cur));
           localStorage.setItem(STORAGE_KEY_MIRROR, JSON.stringify(cur));
         }
@@ -1186,7 +1181,6 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
     const masterSettings = {
       ...(localObj.settings || {}),
       ...(serverState.settings || {}),
-      adminPin: "252325",
       cooldownHours: 0,
       systemMasterLock: false,
     };
@@ -1310,6 +1304,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
   };
 
   setTimeout(() => {
+    restoreServerSession();
     _pollDynamicMaster(true);
     _checkNewCodingDeployment();
   }, 300);
@@ -1855,29 +1850,37 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
 
     function getActiveSession() {
-      if (_memorySession) return _memorySession;
-      try {
-        const raw = localStorage.getItem(SESSION_KEY) || sessionStorage.getItem(SESSION_KEY);
-        if (raw) {
-          _memorySession = JSON.parse(raw);
-          return _memorySession;
-        }
-      } catch (e) {}
-      return null;
+      return _memorySession;
     }
 
     function setActiveSession(sess: any) {
       _memorySession = sess || null;
       try {
-        if (!sess) {
-          localStorage.removeItem(SESSION_KEY);
-          sessionStorage.removeItem(SESSION_KEY);
-        } else {
-          const serialized = JSON.stringify(sess);
-          localStorage.setItem(SESSION_KEY, serialized);
-          sessionStorage.setItem(SESSION_KEY, serialized);
-        }
+        localStorage.removeItem(SESSION_KEY);
+        sessionStorage.removeItem(SESSION_KEY);
       } catch (e) {}
+    }
+
+    async function restoreServerSession() {
+      try {
+        const response = await fetch("/api/auth/session", {
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.authenticated || !result.user) {
+          setActiveSession(null);
+          renderAll();
+          return;
+        }
+
+        setActiveSession({ ...result.user, loginAt: Date.now() });
+        renderAll();
+      } catch (error) {
+        console.error("Pemulihan sesi server gagal:", error);
+        setActiveSession(null);
+        renderAll();
+      }
     }
 
     function guardActiveServerSession() {
@@ -2628,7 +2631,6 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       return (
         s.includes("pin admin") ||
         s.includes("pin ") ||
-        s.includes("252325") ||
         s.includes("password") ||
         s.includes("token") ||
         s.includes("secret") ||
@@ -3508,102 +3510,41 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       if (ev) ev.preventDefault();
       w.primeSpeechEngine();
       try { w.requestWindowsFullscreen(true); } catch (e) {}
-      // Sync opsional — login tetap jalan meski Turso gagal
-      try { await pullStateFromCloud(); } catch (e) {}
 
       const idInput = document.getElementById("emp-login-id") as HTMLInputElement | null;
       const pinInput = document.getElementById("emp-login-pin") as HTMLInputElement | null;
-      const rawQuery = String(idInput?.value || "").trim();
-      const typedPin = w.cleanPinValue(pinInput?.value || "");
-      if (!rawQuery || !typedPin) {
+      const identity = String(idInput?.value || "").trim();
+      const pin = w.cleanPinValue(pinInput?.value || "");
+      if (!identity || !pin) {
         showToast("Isi ID/Nama dan PIN terlebih dahulu.", "warning");
         return;
       }
 
-      const normalizeId = (v: string) =>
-        w.cleanUserIdValue(v).toLowerCase().replace(/[^a-z0-9]/g, "");
-      const cleanQ = normalizeId(rawQuery);
-      const nameQ = rawQuery.toLowerCase().replace(/\s+/g, " ").trim();
-      const st = getState();
-
-      // Pastikan selalu ada data karyawan (pulihkan default jika kosong setelah wipe)
-      if (!Array.isArray(st.employees) || st.employees.length === 0) {
-        st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
-        try { saveState(st, true, false, true); } catch (e) {}
-      }
-
-      // Buka kunci semua karyawan agar login tidak terblokir isLocked
-      (st.employees || []).forEach((e: any) => { e.isLocked = false; });
-
-      const matchEmp = (e: any) => {
-        const idNorm = normalizeId(e.id || "");
-        const idRaw = w.cleanUserIdValue(e.id || "").toLowerCase();
-        const name = String(e.name || "").toLowerCase().replace(/\s+/g, " ").trim();
-        const pinOk = w.cleanPinValue(e.pin) === typedPin;
-        if (!pinOk) return false;
-        // ID fleksibel: exact, tanpa tanda baca, suffix/prefix, 4 digit akhir
-        if (idNorm === cleanQ || idRaw === rawQuery.toLowerCase().replace(/\s+/g, "")) return true;
-        if (idNorm.endsWith(cleanQ) || cleanQ.endsWith(idNorm)) return true;
-        if (cleanQ.length >= 4 && (idNorm.endsWith(cleanQ.slice(-4)) || cleanQ.endsWith(idNorm.slice(-4)))) return true;
-        // Nama
-        if (name === nameQ || (nameQ.length >= 3 && (name.includes(nameQ) || nameQ.includes(name)))) return true;
-        return false;
-      };
-
-      let emp = (st.employees || []).find(matchEmp);
-
-      // Jika tidak ketemu di state, coba DEFAULT resmi (PIN 0001-0004)
-      if (!emp) {
-        emp = DEFAULT_EMPLOYEES.find(matchEmp) as any;
-        if (emp) {
-          // Masukkan ke state agar sesi konsisten
-          const exists = (st.employees || []).some((e: any) => normalizeId(e.id) === normalizeId(emp.id));
-          if (!exists) {
-            st.employees = [...(st.employees || []), { ...emp, isLocked: false }];
-            try { saveState(st, true, false, true); } catch (e) {}
-          }
+      try {
+        const response = await fetch("/api/auth/login", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: "employee", identity, pin }),
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.ok || !result.user) {
+          showToast(result?.error || "Login karyawan gagal.", "error");
+          return;
         }
-      }
 
-      // Fallback: PIN unik di daftar (hanya 1 orang punya PIN itu) + ID/nama longgar
-      if (!emp) {
-        const byPin = (st.employees || []).filter((e: any) => w.cleanPinValue(e.pin) === typedPin);
-        if (byPin.length === 1) {
-          const e = byPin[0];
-          const idNorm = normalizeId(e.id || "");
-          const name = String(e.name || "").toLowerCase();
-          if (
-            cleanQ.length >= 3 &&
-            (idNorm.includes(cleanQ) || cleanQ.includes(idNorm) || name.includes(nameQ) || nameQ.includes(name.split(" ")[0] || ""))
-          ) {
-            emp = e;
-          }
-        }
+        const emp = result.user;
+        setActiveSession({ ...emp, loginAt: Date.now() });
+        showToast(`Selamat datang, ${emp.empName} — Server Karyawan aktif.`, "success");
+        try { (window as any).playLoginSuccessVideo?.(); } catch (e) {}
+        renderAll();
+        updateEmployeeAbsenButtons();
+        w.refreshGpsPosition(false);
+      } catch (error) {
+        console.error("Login karyawan gagal menghubungi server:", error);
+        showToast("Server login tidak dapat dihubungi. Periksa koneksi lalu coba lagi.", "error");
       }
-
-      if (!emp) {
-        const sample = (st.employees || []).slice(0, 4).map((e: any) => `${e.id} / PIN ${e.pin}`).join(" · ");
-        showToast(
-          sample
-            ? `ID/PIN tidak cocok. Contoh terdaftar: ${sample}`
-            : "ID/Nama atau PIN tidak cocok. Hubungi admin untuk cek data karyawan.",
-          "error"
-        );
-        return;
-      }
-
-      setActiveSession({
-        role: "employee",
-        empId: emp.id,
-        empName: emp.name,
-        loginAt: Date.now()
-      });
-      showToast(`Selamat datang, ${emp.name} — Server Karyawan aktif.`, "success");
-      // Tampilkan animasi video selamat datang dengan audio
-      try { (window as any).playLoginSuccessVideo?.(); } catch (e) {}
-      renderAll();
-      updateEmployeeAbsenButtons();
-      w.refreshGpsPosition(false);
     };
 
     // ========== ANIMASI VIDEO SELAMAT DATANG SETELAH LOGIN KARYAWAN ==========
@@ -3648,39 +3589,58 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       if (ev) ev.preventDefault();
       w.primeSpeechEngine();
       try { w.requestWindowsFullscreen(true); } catch (e) {}
-      await pullStateFromCloud();
       const pinInput = document.getElementById("admin-login-pin") as HTMLInputElement | null;
-      const typedPin = w.cleanPinValue(pinInput?.value || "");
-      const st = getState();
-      const validId = w.cleanUserIdValue(st.settings.adminId || "ADMIN-0000");
-      const validPin = w.cleanPinValue(st.settings.adminPin || "252325");
-      if (typedPin !== validPin && typedPin !== "252325" && typedPin !== "0000") {
-        showToast("PIN Admin Gold 4K salah.", "error");
+      const pin = String(pinInput?.value || "").trim();
+      if (!pin) {
+        showToast("Masukkan PIN Admin.", "warning");
         return;
       }
-      setActiveSession({ role: "admin", adminId: validId, loginAt: Date.now() });
-      // Paksa data admin (daftar karyawan terbaru) naik ke cloud agar HP karyawan ikut
+
       try {
-        const st = getState();
-        st.settings.systemMasterLock = false;
-        st.settings.serverSyncCode = SERVER_SYNC_CODE;
-        (st.employees || []).forEach((e: any) => { e.isLocked = false; });
-        // Jika masih data usang di vault admin, ganti ke default resmi
-        const names = (st.employees || []).map((e: any) => String(e.name || "").toUpperCase()).join("|");
-        if (!names.includes("ANGGAR") && names.includes("RIZKY")) {
-          st.employees = JSON.parse(JSON.stringify(DEFAULT_EMPLOYEES));
+        const response = await fetch("/api/auth/login", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role: "admin", pin }),
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.ok || !result.user) {
+          showToast(result?.error || "Login Admin gagal.", "error");
+          return;
         }
-        saveState(st, true, true, true);
-      } catch (e) {}
-      showToast("Akses Diterima — Server Admin Gold 4K (Mode Full Akses) Aktif.", "success");
-      renderAll();
-      w.refreshGpsPosition(false);
+
+        setActiveSession({ ...result.user, loginAt: Date.now() });
+        showToast("Login Admin berhasil.", "success");
+        renderAll();
+        w.refreshGpsPosition(false);
+      } catch (error) {
+        console.error("Login Admin gagal menghubungi server:", error);
+        showToast("Server login tidak dapat dihubungi. Periksa koneksi lalu coba lagi.", "error");
+      }
     };
 
-    w.logoutUser = () => {
+    w.logoutUser = async () => {
       w.closeCameraModal();
+      let logoutSucceeded = false;
+      try {
+        const response = await fetch("/api/auth/logout", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        logoutSucceeded = true;
+      } catch (error) {
+        console.error("Logout server gagal:", error);
+      }
       setActiveSession(null);
-      showToast("Anda telah keluar dari server.", "info");
+      showToast(
+        logoutSucceeded
+          ? "Anda telah keluar dari server."
+          : "Sesi lokal ditutup, tetapi logout server gagal. Hubungkan perangkat ke internet lalu coba lagi.",
+        logoutSucceeded ? "info" : "error",
+      );
       renderAll();
     };
 
@@ -4039,13 +3999,11 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       const tolerance = Number((document.getElementById("set-late-tolerance") as HTMLInputElement | null)?.value || 15);
       const hourly = Number((document.getElementById("set-hourly-rate") as HTMLInputElement | null)?.value || 0);
       const email = (document.getElementById("set-admin-email") as HTMLInputElement | null)?.value.trim() || "";
-      const newPin = w.cleanPinValue((document.getElementById("set-admin-pin") as HTMLInputElement | null)?.value || "");
       if (radius >= 10) st.settings.gpsRadiusMeters = radius;
       st.settings.cooldownHours = 0;
       if (tolerance >= 0) st.settings.lateToleranceMinutes = tolerance;
       if (hourly >= 0) st.settings.hourlyRate = hourly;
       if (email) st.settings.adminEmail = email;
-      if (newPin.length >= 4) st.settings.adminPin = newPin;
       saveState(st, true, true, true);
       showToast("✓ Semua Pengaturan Server & Radius GPS berhasil dikunci.", "success");
       renderAll();
@@ -5449,14 +5407,12 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       const tolInp = document.getElementById("set-late-tolerance") as HTMLInputElement | null;
       const rateInp = document.getElementById("set-hourly-rate") as HTMLInputElement | null;
       const mailInp = document.getElementById("set-admin-email") as HTMLInputElement | null;
-      const pinInp = document.getElementById("set-admin-pin") as HTMLInputElement | null;
       const cloudInp = document.getElementById("cloud-worker-url") as HTMLInputElement | null;
       if (radInp && document.activeElement !== radInp) radInp.value = String(st.settings.gpsRadiusMeters ?? 150);
       if (coolInp && document.activeElement !== coolInp) coolInp.value = String(st.settings.cooldownHours ?? 6);
       if (tolInp && document.activeElement !== tolInp) tolInp.value = String(st.settings.lateToleranceMinutes ?? 15);
       if (rateInp && document.activeElement !== rateInp) rateInp.value = String(st.settings.hourlyRate ?? 0);
       if (mailInp && document.activeElement !== mailInp) mailInp.value = String(st.settings.adminEmail || "");
-      if (pinInp && document.activeElement !== pinInp) pinInp.value = String(st.settings.adminPin || "252325");
       if (cloudInp && document.activeElement !== cloudInp) cloudInp.value = String(st.settings.cloudWorkerUrl || "");
 
       updateGpsUiIndicators();
@@ -5833,7 +5789,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </p>
 
                 <div className="relative">
-                  <input id="admin-login-pin" type="password" inputMode="numeric" maxLength={10} placeholder="Masukkan PIN Admin" className="w-full px-4 py-3.5 pr-11 rounded-2xl bg-[#07090f] border border-amber-400/40 text-sm sm:text-base font-mono font-bold text-center text-amber-100 placeholder-zinc-400" required />
+                  <input id="admin-login-pin" type="password" inputMode="text" autoComplete="current-password" maxLength={64} placeholder="Masukkan PIN Admin" className="w-full px-4 py-3.5 pr-11 rounded-2xl bg-[#07090f] border border-amber-400/40 text-sm sm:text-base font-mono font-bold text-center text-amber-100 placeholder-zinc-400" required />
                   <button type="button" onClick={() => (window as any).toggleInputVisibility?.("admin-login-pin")} className="absolute right-3 top-1/2 -translate-y-1/2 text-amber-300/75 hover:text-amber-200 p-1 cursor-pointer">
                     <i data-lucide="eye" className="w-4 h-4" />
                   </button>
@@ -6321,8 +6277,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                       </div>
                     </div>
                     <div>
-                      <label className="block text-[10px] text-zinc-400 mb-1">Ganti PIN Login Admin</label>
-                      <input id="set-admin-pin" type="text" defaultValue="252325" className="w-full px-3 py-2 rounded-xl text-xs font-mono" />
+                      <p className="text-[10px] text-zinc-400">PIN Admin dikelola sebagai secret FAST_ABSENSI_ADMIN_PIN di Cloudflare Pages.</p>
                     </div>
                     <div className="flex gap-2">
                       <button type="button" onClick={() => (window as any).saveAdminSettings?.()} className="flex-1 py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Simpan Semua Pengaturan</button>

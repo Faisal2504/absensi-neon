@@ -1,11 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getRequestContext } from "@cloudflare/next-on-pages";
+import { AuthEnv, getSessionFromRequest } from "@/lib/auth-session";
 import { readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+async function isAdmin(req: NextRequest) {
+  const env = getRequestContext().env as unknown as AuthEnv;
+  const secret = env.AUTH_SESSION_SECRET?.trim();
+  if (!secret || secret.length < 32) return false;
+  const session = await getSessionFromRequest(req, secret);
+  return session?.role === "admin";
+}
+
+export async function GET(req: NextRequest) {
   try {
+    if (!await isAdmin(req)) {
+      return NextResponse.json({ ok: false, error: "Akses Admin diperlukan." }, { status: 401 });
+    }
     const { state, updatedAt } = await readUnifiedState();
     const employees = state?.employees || [];
     return NextResponse.json({ ok: true, employees, data: employees, updatedAt });
@@ -19,6 +32,9 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!await isAdmin(req)) {
+      return NextResponse.json({ ok: false, error: "Akses Admin diperlukan." }, { status: 401 });
+    }
     const body = await req.json();
     const { state: currentState } = await readUnifiedState();
     let nextEmployees = currentState?.employees || [];
@@ -38,7 +54,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const { state, updatedAt } = await writeUnifiedState({ employees: nextEmployees });
+    const { state, updatedAt } = await writeUnifiedState({
+      state: { employees: nextEmployees },
+      role: "admin",
+    });
     return NextResponse.json({ ok: true, employees: state.employees, updatedAt });
   } catch (err: any) {
     return NextResponse.json(

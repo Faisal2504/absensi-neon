@@ -74,10 +74,11 @@ export type AuthEnv = {
   TURSO_DATABASE_URL?: string;
   TURSO_AUTH_TOKEN?: string;
   AUTH_SESSION_SECRET?: string;
+  FAST_ABSENSI_ADMIN_PIN?: string;
 };
 
 const COOKIE_NAME = "fast_absensi_session";
-const SESSION_SECONDS = 60 * 60 * 24 * 7;
+export const SESSION_SECONDS = 60 * 60 * 12;
 
 function toBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -146,10 +147,7 @@ export function getSessionFromRequest(request: Request, secret: string): Promise
 }
 
 /**
- * Read the same canonical state row used by /api/sync.
- * The previous implementation queried fast_absensi_vault.data, a table/column
- * that is not part of this application's current Turso sync schema.
- * This is read-only: it does not create, alter, delete, or overwrite data.
+ * Read the canonical application state row used by /api/sync.
  */
 export async function readPrimaryState(env: AuthEnv): Promise<Record<string, any>> {
   const url = env.TURSO_DATABASE_URL?.trim();
@@ -160,7 +158,7 @@ export async function readPrimaryState(env: AuthEnv): Promise<Record<string, any
   try {
     const result = await client.execute({
       sql: "SELECT data FROM app_state WHERE id = ? LIMIT 1",
-      args: ["default"],
+      args: ["primary"],
     });
 
     if (!result.rows.length) {
