@@ -860,10 +860,10 @@ if(typeof window!=="undefined"){try{document.documentElement.style.overflowY="au
 
     // Jadwal sesuai dokumen resmi "JADWAL SECURITY DORMITORY" (Des 2026)
     const DEFAULT_EMPLOYEES = [
-      { id: "AP-SCRTY-22112026.0001", name: "ANGGAR PERMADI", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "M", Sel: "M", Rab: "S", Kam: "OFF", Jum: "M", Sab: "S", Min: "OFF" } },
-      { id: "DDS-SCRTY-22112026.0002", name: "DANAR SEPTIAN SUGIYANTO", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "S", Sel: "S", Rab: "OFF", Kam: "S", Jum: "S", Sab: "OFF", Min: "S" } },
-      { id: "JRA-SCRTY-22112026.0003", name: "JULDA REKSA ADI", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "P", Sel: "OFF", Rab: "P", Kam: "P/M", Jum: "OFF", Sab: "P", Min: "P" } },
-      { id: "LJ-SCRTY-22112026.0004", name: "LATIF JUNIYANTON", wa: "", qrEnabled: false, isLocked: false, schedule: { Sen: "OFF", Sel: "P", Rab: "M", Kam: "OFF", Jum: "P", Sab: "M", Min: "M" } }
+      { id: "AP-SCRTY-22112026.0001", name: "ANGGAR PERMADI", wa: "", qrEnabled: false, isLocked: false, profileLocked: true, schedule: { Sen: "M", Sel: "M", Rab: "S", Kam: "OFF", Jum: "M", Sab: "S", Min: "OFF" } },
+      { id: "DDS-SCRTY-22112026.0002", name: "DANAR SEPTIAN SUGIYANTO", wa: "", qrEnabled: false, isLocked: false, profileLocked: true, schedule: { Sen: "S", Sel: "S", Rab: "OFF", Kam: "S", Jum: "S", Sab: "OFF", Min: "S" } },
+      { id: "JRA-SCRTY-22112026.0003", name: "JULDA REKSA ADI", wa: "", qrEnabled: false, isLocked: false, profileLocked: true, schedule: { Sen: "P", Sel: "OFF", Rab: "P", Kam: "P/M", Jum: "OFF", Sab: "P", Min: "P" } },
+      { id: "LJ-SCRTY-22112026.0004", name: "LATIF JUNIYANTON", wa: "", qrEnabled: false, isLocked: false, profileLocked: true, schedule: { Sen: "OFF", Sel: "P", Rab: "M", Kam: "OFF", Jum: "P", Sab: "M", Min: "M" } }
     ];
 
     const DEFAULT_SETTINGS = {
@@ -1202,8 +1202,18 @@ const ETERNAL_VAULT_STORAGE_KEY = "MFR_ETERNAL_ADMIN_VAULT_V1";
           if (delPhotos.has(r.id + ":out")) r.photoOut = "";
           if (delPhotos.has(r.id + ":izin")) r.izinPhoto = "";
         }
+        const deletedEmployeeIds = new Set<string>([
+          ...(Array.isArray(prev.deletedEmployeeIds) ? prev.deletedEmployeeIds : []),
+          ...(Array.isArray(st.deletedEmployeeIds) ? st.deletedEmployeeIds : []),
+        ].map(String));
+        for (const id of Array.isArray(st.restoredEmployeeIds) ? st.restoredEmployeeIds : []) {
+          deletedEmployeeIds.delete(String(id));
+        }
         const vaultPayload = {
-          employees: Array.isArray(st.employees) && st.employees.length > 0 ? st.employees : (prev.employees || []),
+          employees: (Array.isArray(st.employees) ? st.employees : (prev.employees || []))
+            .filter((employee: any) => !deletedEmployeeIds.has(String(employee?.id || ""))),
+          deletedEmployeeIds: Array.from(deletedEmployeeIds).slice(-5000),
+          restoredEmployeeIds: Array.isArray(st.restoredEmployeeIds) ? st.restoredEmployeeIds : [],
           records: mergedRecs,
           lateAlerts: mergeArrayById(prev.lateAlerts || [], st.lateAlerts || [], []),
           departureBoards: Array.isArray(st.departureBoards) && st.departureBoards.length > 0 ? st.departureBoards : (prev.departureBoards || []),
@@ -1223,15 +1233,43 @@ const ETERNAL_VAULT_STORAGE_KEY = "MFR_ETERNAL_ADMIN_VAULT_V1";
         const vault = JSON.parse(vaultRaw);
         if (!vault || typeof vault !== "object") return;
         const cur = getState();
+        const hasStoredLocalState = Boolean(
+          localStorage.getItem(STORAGE_KEY_PRIMARY) || localStorage.getItem(STORAGE_KEY_MIRROR)
+        );
         const delRecs = new Set<string>([
           ...(cur.deletedRecordIds || []).map(String),
           ...(vault.deletedRecordIds || []).map(String),
         ]);
         const mergedRecs = mergeArrayById(vault.records || [], cur.records || [], Array.from(delRecs));
-        const mergedEmps = (cur.employees && cur.employees.length > 0) ? cur.employees : (vault.employees || []);
-        if (mergedRecs.length > (cur.records || []).length || mergedEmps.length > (cur.employees || []).length) {
+        const deletedEmployeeIds = new Set<string>([
+          ...(Array.isArray(cur.deletedEmployeeIds) ? cur.deletedEmployeeIds : []),
+          ...(Array.isArray(vault.deletedEmployeeIds) ? vault.deletedEmployeeIds : []),
+        ].map(String));
+        const restoredEmployeeIds = new Set<string>([
+          ...(Array.isArray(cur.restoredEmployeeIds) ? cur.restoredEmployeeIds : []),
+          ...(Array.isArray(vault.restoredEmployeeIds) ? vault.restoredEmployeeIds : []),
+        ].map(String));
+        for (const id of restoredEmployeeIds) deletedEmployeeIds.delete(id);
+        const employeeMap = new Map<string, any>();
+        const recoveredEmployees = [
+          ...(Array.isArray(vault.employees) ? vault.employees : []),
+          ...(hasStoredLocalState && Array.isArray(cur.employees) ? cur.employees : []),
+        ];
+        for (const employee of recoveredEmployees) {
+          const id = String(employee?.id || "");
+          if (id && !deletedEmployeeIds.has(id)) employeeMap.set(id, employee);
+        }
+        const mergedEmps = Array.from(employeeMap.values());
+        if (
+          !hasStoredLocalState ||
+          mergedRecs.length > (cur.records || []).length ||
+          mergedEmps.length > (cur.employees || []).length ||
+          JSON.stringify(Array.from(deletedEmployeeIds)) !== JSON.stringify(cur.deletedEmployeeIds || [])
+        ) {
           cur.records = mergedRecs;
           cur.employees = mergedEmps;
+          cur.deletedEmployeeIds = Array.from(deletedEmployeeIds);
+          cur.restoredEmployeeIds = Array.from(restoredEmployeeIds);
           cur.deletedRecordIds = Array.from(delRecs);
           cur.settings = { ...(vault.settings || {}), ...(cur.settings || {}), cooldownHours: 0 };
           localStorage.setItem(STORAGE_KEY_PRIMARY, JSON.stringify(cur));
@@ -1338,8 +1376,14 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
     );
 
     // Otoritas Master Admin: Karyawan selalu mengikuti daftar karyawan, pengaturan & jadwal dari Admin
-    const masterEmployees = Array.isArray(serverState.employees) && serverState.employees.length > 0
-      ? serverState.employees
+    const deletedEmployeeIds = new Set<string>(
+      (Array.isArray(serverState.deletedEmployeeIds) ? serverState.deletedEmployeeIds : []).map(String)
+    );
+    for (const id of Array.isArray(serverState.restoredEmployeeIds) ? serverState.restoredEmployeeIds : []) {
+      deletedEmployeeIds.delete(String(id));
+    }
+    const masterEmployees = Array.isArray(serverState.employees)
+      ? serverState.employees.filter((employee: any) => !deletedEmployeeIds.has(String(employee?.id || "")))
       : (localObj.employees || []);
     const masterSettings = {
       ...(localObj.settings || {}),
@@ -1373,6 +1417,8 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
     const nextState = {
       ...localObj,
       employees: masterEmployees,
+      deletedEmployeeIds: Array.from(deletedEmployeeIds),
+      restoredEmployeeIds: Array.isArray(serverState.restoredEmployeeIds) ? serverState.restoredEmployeeIds : [],
       settings: masterSettings,
       departureBoards: masterBoards,
       departureBoardsUpdatedAt: Math.max(Number(localObj.departureBoardsUpdatedAt) || 0, Number(serverState.departureBoardsUpdatedAt) || 0),
@@ -1563,8 +1609,12 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
         mergedSettings.customCompanyLogoIsPdf = false;
       }
 
-      let employees = Array.isArray(raw.employees) && raw.employees.length > 0
-        ? raw.employees.map((e: any) => ({ ...e, isLocked: false }))
+      let employees = Array.isArray(raw.employees)
+        ? raw.employees.map((e: any) => ({
+            ...e,
+            isLocked: false,
+            profileLocked: e?.profileLocked !== false,
+          }))
         : base.employees;
 
       // Buang data karyawan usang yang sering tertinggal di HP lama
@@ -1575,9 +1625,11 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
         const isStale = staleNames.some((s) => nm.includes(s));
         if (isStale && !defaultIds.has(e.id)) return false;
         return true;
-      }).map((e: any) => ({ ...e, isLocked: false }));
-
-      if (!employees.length) employees = base.employees;
+      }).map((e: any) => ({
+        ...e,
+        isLocked: false,
+        profileLocked: e?.profileLocked !== false,
+      }));
 
       return {
         employees,
@@ -1591,7 +1643,9 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
         departureBoardsUpdatedAt: Number(raw.departureBoardsUpdatedAt) || 0,
         bugLogs: Array.isArray(raw.bugLogs) ? raw.bugLogs : [],
         deletedRecordIds: Array.isArray(raw.deletedRecordIds) ? raw.deletedRecordIds : [],
-        deletedLateAlertIds: Array.isArray(raw.deletedLateAlertIds) ? raw.deletedLateAlertIds : []
+        deletedLateAlertIds: Array.isArray(raw.deletedLateAlertIds) ? raw.deletedLateAlertIds : [],
+        deletedEmployeeIds: Array.isArray(raw.deletedEmployeeIds) ? raw.deletedEmployeeIds : [],
+        restoredEmployeeIds: Array.isArray(raw.restoredEmployeeIds) ? raw.restoredEmployeeIds : []
       };
     }
 
@@ -1902,9 +1956,19 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
           // Daftar karyawan dari server Admin menjadi sumber utama.
           const authoritativeEmployees =
-            Array.isArray(remote.employees) && remote.employees.length > 0
+            Array.isArray(remote.employees)
               ? remote.employees
               : st.employees;
+          const deletedEmployeeIds = Array.from(new Set([
+            ...((st as any).deletedEmployeeIds || []),
+            ...((remote as any).deletedEmployeeIds || []),
+          ].map(String)));
+          const restoredEmployeeIds = Array.from(new Set([
+            ...((st as any).restoredEmployeeIds || []),
+            ...((remote as any).restoredEmployeeIds || []),
+          ].map(String)));
+          const deletedEmployeeIdSet = new Set(deletedEmployeeIds);
+          for (const id of restoredEmployeeIds) deletedEmployeeIdSet.delete(id);
 
           const mergedSettings = Object.assign({}, remote.settings || {}, {
             systemMasterLock: Boolean(remote.settings?.systemMasterLock ?? st.settings?.systemMasterLock),
@@ -1915,6 +1979,8 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
           const merged = sanitizeState({
             employees: authoritativeEmployees,
+            deletedEmployeeIds: Array.from(deletedEmployeeIdSet),
+            restoredEmployeeIds,
             settings: mergedSettings,
             records: mergeArrayById(st.records, remote.records, [
               ...((st as any).deletedRecordIds || []),
@@ -4166,9 +4232,11 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
         showToast("User ID sudah terdaftar!", "error"); return;
       }
       st.employees.push({
-        id, pin, name, wa, qrEnabled: false, isLocked: false,
+        id, pin, name, wa, qrEnabled: false, isLocked: false, profileLocked: true,
         schedule: { Sen: "P", Sel: "P", Rab: "S", Kam: "S", Jum: "M", Sab: "M", Min: "OFF" }
       });
+      if (!Array.isArray(st.restoredEmployeeIds)) st.restoredEmployeeIds = [];
+      st.restoredEmployeeIds.push(id);
       saveState(st, true, true, true);
       ev.target.reset();
       showToast(`✓ Akun ${name} (${id}) didaftarkan & tersinkron ke semua HP.`, "success");
@@ -4180,6 +4248,17 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === empId);
       if (emp) { emp.isLocked = !emp.isLocked; saveState(st, true, true, true); renderAll(); }
+    };
+
+    w.toggleEmployeeProfileLock = (empId: string) => {
+      if (!requireAdminPrivilege("Kunci Profil Karyawan")) return;
+      const st = getState();
+      const emp = st.employees.find((e: any) => e.id === empId);
+      if (!emp) return;
+      emp.profileLocked = emp.profileLocked === false;
+      saveState(st, true, true, true);
+      renderAll();
+      showToast(emp.profileLocked ? "Profil karyawan dikunci." : "Profil dibuka untuk perubahan Admin.", "info");
     };
 
     w.toggleAdminEmployeeListLock = () => {
@@ -4195,13 +4274,38 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       const emp = st.employees.find((e: any) => e.id === empId);
       if (!emp) return;
       const nameEl = document.getElementById(`edit-emp-name-${empId}`) as HTMLInputElement | null;
+      const idEl = document.getElementById(`edit-emp-id-${empId}`) as HTMLInputElement | null;
       const pinEl = document.getElementById(`edit-emp-pin-${empId}`) as HTMLInputElement | null;
       const waEl = document.getElementById(`edit-emp-wa-${empId}`) as HTMLInputElement | null;
-      if (nameEl?.value.trim()) emp.name = nameEl.value.trim();
-      if (pinEl && w.cleanPinValue(pinEl.value).length >= 4) emp.pin = w.cleanPinValue(pinEl.value);
+      if (emp.profileLocked !== false) {
+        showToast("Buka kunci profil terlebih dahulu untuk mengubah data.", "warning");
+        return;
+      }
+      const nextName = nameEl?.value.trim() || "";
+      const nextId = w.cleanUserIdValue(idEl?.value || emp.id);
+      const nextPin = w.cleanPinValue(pinEl?.value || "");
+      if (!nextName || !nextId) {
+        showToast("Nama dan ID wajib diisi.", "warning");
+        return;
+      }
+      if (nextId.toLowerCase() !== String(emp.id).toLowerCase() &&
+          st.employees.some((other: any) => other.id.toLowerCase() === nextId.toLowerCase())) {
+        showToast("User ID sudah terdaftar.", "error");
+        return;
+      }
+      const oldId = String(emp.id);
+      const pinChanged = nextPin.length >= 4 && nextPin !== w.cleanPinValue(emp.pin || "");
+      if (idEl && nextId !== oldId) {
+        st.deletedEmployeeIds = Array.from(new Set([...(st.deletedEmployeeIds || []), oldId]));
+        st.restoredEmployeeIds = Array.from(new Set([...(st.restoredEmployeeIds || []), nextId]));
+        emp.id = nextId;
+      }
+      emp.name = nextName;
+      if (pinChanged) emp.pin = nextPin;
       if (waEl) emp.wa = waEl.value.trim();
+      emp.profileLocked = true;
       saveState(st, true, true, true);
-      showToast(`✓ Data akun ${emp.name} diperbarui & tersinkron.`, "success");
+      showToast(`✓ Data akun ${emp.name} diperbarui${pinChanged ? " dan PIN terkunci otomatis" : ""}.`, "success");
       renderAll();
     };
 
@@ -4210,7 +4314,8 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === empId);
       if (!emp) return;
-      /* kunci akun dinonaktifkan */
+      st.deletedEmployeeIds = Array.from(new Set([...(st.deletedEmployeeIds || []), String(empId)]));
+      st.restoredEmployeeIds = (st.restoredEmployeeIds || []).filter((id: string) => String(id) !== String(empId));
       st.employees = st.employees.filter((e: any) => e.id !== empId);
       saveState(st, true, true, true);
       renderAll();
@@ -5561,16 +5666,17 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
           empList.innerHTML = employeeListUnlocked ? st.employees.map((e: any) => `
             <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-2.5 space-y-2 text-xs">
               <div class="space-y-1">
-                <input id="edit-emp-name-${e.id}" type="text" value="${escapeHtml(e.name)}" class="w-full px-2 py-1.5 rounded bg-zinc-900 border border-amber-400/25 text-xs font-bold text-amber-100" />
+                <input id="edit-emp-name-${e.id}" type="text" value="${escapeHtml(e.name)}" ${e.profileLocked !== false ? "disabled" : ""} class="w-full px-2 py-1.5 rounded bg-zinc-900 border border-amber-400/25 text-xs font-bold text-amber-100 disabled:opacity-60" />
                 <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="font-mono text-[10px] text-zinc-400 truncate">${escapeHtml(e.id)}</span>
-                  <input id="edit-emp-pin-${e.id}" type="text" value="${escapeHtml(e.pin)}" placeholder="PIN" class="w-16 px-2 py-0.5 rounded bg-zinc-900 border border-amber-400/25 text-[10px] font-mono text-amber-200" />
-                  <input id="edit-emp-wa-${e.id}" type="text" value="${escapeHtml(e.wa || "")}" placeholder="No WA" class="w-28 px-2 py-0.5 rounded bg-zinc-900 border border-amber-400/25 text-[10px] font-mono text-zinc-200" />
+                  <input id="edit-emp-id-${e.id}" type="text" value="${escapeHtml(e.id)}" ${e.profileLocked !== false ? "disabled" : ""} class="w-40 px-2 py-0.5 rounded bg-zinc-900 border border-amber-400/25 text-[10px] font-mono text-zinc-200 disabled:opacity-60" />
+                  <input id="edit-emp-pin-${e.id}" type="password" value="${escapeHtml(e.pin)}" placeholder="PIN" ${e.profileLocked !== false ? "disabled" : ""} class="w-16 px-2 py-0.5 rounded bg-zinc-900 border border-amber-400/25 text-[10px] font-mono text-amber-200 disabled:opacity-60" />
+                  <input id="edit-emp-wa-${e.id}" type="text" value="${escapeHtml(e.wa || "")}" placeholder="No WA" ${e.profileLocked !== false ? "disabled" : ""} class="w-28 px-2 py-0.5 rounded bg-zinc-900 border border-amber-400/25 text-[10px] font-mono text-zinc-200 disabled:opacity-60" />
                 </div>
               </div>
               <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" onclick="toggleEmployeeProfileLock('${e.id}')" class="px-2.5 py-1 rounded-lg ${e.profileLocked !== false ? "bg-emerald-700" : "bg-amber-600"} text-white text-[10px] font-black">${e.profileLocked !== false ? "🔒 Buka Kunci Profil" : "🔓 Kunci Profil"}</button>
                 <button type="button" onclick="focusEmployeeInlineEdit('${e.id}')" class="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[10px] font-black">Edit</button>
-                <button type="button" onclick="saveEmployeeInlineEdit('${e.id}')" class="px-2.5 py-1 rounded-lg gold-btn text-[10px] font-black">Simpan</button>
+                <button type="button" onclick="saveEmployeeInlineEdit('${e.id}')" ${e.profileLocked !== false ? "disabled" : ""} class="px-2.5 py-1 rounded-lg gold-btn text-[10px] font-black disabled:opacity-50">Simpan</button>
                 <button type="button" onclick="deleteEmployeeAccount('${e.id}')" class="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[10px] font-black">Hapus</button>
                 <button type="button" onclick="showEmployeeLoginQr('${e.id}')" class="px-2.5 py-1 rounded-lg bg-fuchsia-700 text-white text-[10px] font-black">QR Login</button>
               </div>

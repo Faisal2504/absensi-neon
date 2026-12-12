@@ -304,6 +304,72 @@ export async function readUnifiedState() {
   };
 }
 
+export function mergeEmployeeState(
+  currentState: Record<string, any> = {},
+  incomingState: Record<string, any> = {}
+) {
+  const currentEmployees = Array.isArray(currentState.employees) ? currentState.employees : [];
+  const incomingEmployees = Array.isArray(incomingState.employees) ? incomingState.employees : [];
+  const deletedIds = new Set<string>([
+    ...(Array.isArray(currentState.deletedEmployeeIds) ? currentState.deletedEmployeeIds : []),
+    ...(Array.isArray(incomingState.deletedEmployeeIds) ? incomingState.deletedEmployeeIds : []),
+  ].map(String));
+
+  for (const id of Array.isArray(incomingState.restoredEmployeeIds) ? incomingState.restoredEmployeeIds : []) {
+    deletedIds.delete(String(id));
+  }
+
+  const incomingById = new Map<string, any>();
+  for (const employee of incomingEmployees) {
+    const id = String(employee?.id || "");
+    if (id && !deletedIds.has(id)) incomingById.set(id, employee);
+  }
+
+  const employees: any[] = [];
+  const seenIds = new Set<string>();
+  for (const currentEmployee of currentEmployees) {
+    const id = String(currentEmployee?.id || "");
+    if (!id || deletedIds.has(id) || seenIds.has(id)) continue;
+    const incomingEmployee = incomingById.get(id);
+    if (!incomingEmployee) {
+      employees.push({
+        ...currentEmployee,
+        profileLocked: currentEmployee.profileLocked !== false,
+      });
+      seenIds.add(id);
+      continue;
+    }
+
+    incomingById.delete(id);
+    const wasLocked = currentEmployee.profileLocked !== false;
+    const profileLocked = incomingEmployee.profileLocked === undefined
+      ? currentEmployee.profileLocked !== false
+      : incomingEmployee.profileLocked !== false;
+    employees.push(wasLocked
+      ? {
+          ...currentEmployee,
+          ...incomingEmployee,
+          id: currentEmployee.id,
+          name: currentEmployee.name,
+          pin: currentEmployee.pin,
+          profileLocked,
+        }
+      : { ...currentEmployee, ...incomingEmployee, profileLocked });
+    seenIds.add(id);
+  }
+
+  for (const [id, employee] of incomingById) {
+    if (!deletedIds.has(id) && !seenIds.has(id)) {
+      employees.push({ ...employee, profileLocked: employee.profileLocked !== false });
+    }
+  }
+
+  return {
+    employees,
+    deletedEmployeeIds: Array.from(deletedIds).slice(-5000),
+  };
+}
+
 export async function writeUnifiedState(payload: {
   state?: Record<string, any>;
   role?: "admin" | "karyawan";
@@ -336,6 +402,13 @@ export async function writeUnifiedState(payload: {
         incoming.patroliTerlambatList || []
       ),
     };
+  }
+
+  if (isAdmin) {
+    const employeeState = mergeEmployeeState(current.state, incoming);
+    nextState.employees = employeeState.employees;
+    nextState.deletedEmployeeIds = employeeState.deletedEmployeeIds;
+    delete nextState.restoredEmployeeIds;
   }
 
   const nextRev = current.rev + 1;

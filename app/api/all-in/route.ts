@@ -21,6 +21,8 @@ async function authenticatedSession(req: NextRequest) {
 
 function publicState(state: Record<string, any>, empId: string) {
   const safe = { ...state };
+  delete safe.deletedEmployeeIds;
+  delete safe.restoredEmployeeIds;
   for (const key of ["employees", "karyawan"]) {
     if (!Array.isArray(safe[key])) continue;
     safe[key] = safe[key].filter((employee: any) =>

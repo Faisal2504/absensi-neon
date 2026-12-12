@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { AuthEnv, getSessionFromRequest } from "@/lib/auth-session";
+import { mergeEmployeeState } from "@/lib/turso-unified";
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,8 @@ const NO_CACHE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-ag
 
 function publicState(state: any, empId: string) {
   const safe = { ...state };
+  delete safe.deletedEmployeeIds;
+  delete safe.restoredEmployeeIds;
   for (const key of ["employees", "karyawan"]) {
     if (Array.isArray(state?.[key])) {
       safe[key] = state[key]
@@ -208,6 +211,10 @@ export async function POST(req: NextRequest) {
       });
     } else {
       out = inc;
+    }
+    if (session.role === "admin") {
+      Object.assign(out, mergeEmployeeState(cur || {}, inc));
+      delete out.restoredEmployeeIds;
     }
     if (cur && Array.isArray(out.records)) {
       const deletedPhotoKeys = Array.from(new Set([

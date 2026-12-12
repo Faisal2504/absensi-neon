@@ -55,7 +55,11 @@ export async function POST(req: NextRequest) {
     }
 
     const { state, updatedAt } = await writeUnifiedState({
-      state: { employees: nextEmployees },
+      state: {
+        employees: nextEmployees,
+        deletedEmployeeIds: body?.deletedEmployeeIds,
+        restoredEmployeeIds: body?.restoredEmployeeIds,
+      },
       role: "admin",
     });
     return NextResponse.json({ ok: true, employees: state.employees, updatedAt });
