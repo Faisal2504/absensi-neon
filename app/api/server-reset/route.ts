@@ -15,10 +15,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: "Permintaan lintas situs ditolak." }, { status: 403 });
     }
     const body = await req.json().catch(() => ({}));
-    const newCode = String(
-      body?.serverCode ||
-      `MFR-BUILD-\( {Date.now()}- \){Math.random().toString(36).slice(2, 6).toUpperCase()}`
-    ).trim();
+    const requestedBuildNumber = String(body?.serverCode || "").match(/\d+$/)?.[0];
+    const newCode = `MFR-BUILD-${requestedBuildNumber || Date.now()}`;
 
     // SELALU pertahankan data & foto lama. Hanya update kode server jika diminta admin.
     const current = await readUnifiedState();

@@ -14,23 +14,32 @@ const cleanUrl = (v: any) => {
 
 const NO_CACHE = { "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0" };
 
-function publicState(state: any) {
+function publicState(state: any, empId: string) {
   const safe = { ...state };
-  if (Array.isArray(state?.employees)) {
-    safe.employees = state.employees.map((employee: any) => {
+  for (const key of ["employees", "karyawan"]) {
+    if (Array.isArray(state?.[key])) {
+      safe[key] = state[key]
+        .filter((employee: any) => String(employee?.id || employee?.empId || "") === empId)
+        .map((employee: any) => {
       const copy = { ...employee };
       delete copy.pin;
       delete copy.pinCode;
       delete copy.password;
       delete copy.passcode;
       return copy;
-    });
+        });
+    }
   }
+  delete safe.departureBoards;
+  delete safe.departureBoardsUpdatedAt;
   if (safe.settings && typeof safe.settings === "object") {
     safe.settings = { ...safe.settings };
     delete safe.settings.adminPin;
     delete safe.settings.adminPassword;
     delete safe.settings.adminPinVerifier;
+    delete safe.settings.boardAnnouncement;
+    delete safe.settings.mpiQrToken;
+    delete safe.settings.qrAttendanceEnabled;
   }
   return safe;
 }
@@ -99,12 +108,13 @@ export async function GET(req: NextRequest) {
     const updatedAt = Number(rows[0][1]?.value ?? rows[0][1] ?? Date.now());
     if (since > 0 && updatedAt > 0 && updatedAt <= since) return NextResponse.json({ ok: true, unchanged: true, updatedAt }, { headers: NO_CACHE });
     const state = cleanUrl(typeof raw === "string" ? JSON.parse(raw) : raw);
-    const visibleState = session.role === "admin" ? adminState(state) : publicState(state);
+    const visibleState = session.role === "admin" ? adminState(state) : publicState(state, session.empId || "");
     if (session.role === "employee") {
       const isOwnRecord = (record: any) =>
         String(record?.empId ?? record?.id_karyawan ?? record?.employeeId ?? "") === session.empId;
       if (Array.isArray(visibleState?.records)) visibleState.records = visibleState.records.filter(isOwnRecord);
       if (Array.isArray(visibleState?.lateAlerts)) visibleState.lateAlerts = visibleState.lateAlerts.filter(isOwnRecord);
+      if (Array.isArray(visibleState?.absensi)) visibleState.absensi = visibleState.absensi.filter(isOwnRecord);
     }
     return NextResponse.json({
       ok: true,
@@ -229,7 +239,7 @@ export async function POST(req: NextRequest) {
     }], env);
     return NextResponse.json({
       ok: true,
-      state: session.role === "admin" ? adminState(out) : publicState(out),
+      state: session.role === "admin" ? adminState(out) : publicState(out, session.empId || ""),
       updatedAt: now,
     }, { headers: NO_CACHE });
   } catch (error: any) {

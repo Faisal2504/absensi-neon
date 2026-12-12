@@ -19,11 +19,13 @@ async function authenticatedSession(req: NextRequest) {
   return secret && secret.length >= 32 ? getSessionFromRequest(req, secret) : null;
 }
 
-function publicState(state: Record<string, any>) {
+function publicState(state: Record<string, any>, empId: string) {
   const safe = { ...state };
   for (const key of ["employees", "karyawan"]) {
     if (!Array.isArray(safe[key])) continue;
-    safe[key] = safe[key].map((employee: any) => {
+    safe[key] = safe[key].filter((employee: any) =>
+      String(employee?.id || employee?.empId || "") === empId
+    ).map((employee: any) => {
       const copy = { ...employee };
       delete copy.pin;
       delete copy.pinCode;
@@ -32,11 +34,21 @@ function publicState(state: Record<string, any>) {
       return copy;
     });
   }
+  delete safe.departureBoards;
+  delete safe.departureBoardsUpdatedAt;
   if (safe.settings && typeof safe.settings === "object") {
     safe.settings = { ...safe.settings };
     delete safe.settings.adminPin;
     delete safe.settings.adminPassword;
     delete safe.settings.adminPinVerifier;
+    delete safe.settings.boardAnnouncement;
+    delete safe.settings.mpiQrToken;
+    delete safe.settings.qrAttendanceEnabled;
+  }
+  const isOwnRecord = (record: any) =>
+    String(record?.empId ?? record?.id_karyawan ?? record?.employeeId ?? "") === empId;
+  for (const key of ["records", "lateAlerts", "absensi"]) {
+    if (Array.isArray(safe[key])) safe[key] = safe[key].filter(isOwnRecord);
   }
   return safe;
 }
@@ -59,7 +71,7 @@ export async function GET(req: NextRequest) {
     const result = await readUnifiedState();
     return NextResponse.json({
       ...result,
-      state: session.role === "admin" ? adminState(result.state) : publicState(result.state),
+      state: session.role === "admin" ? adminState(result.state) : publicState(result.state, session.empId || ""),
     }, { headers: NO_CACHE_HEADERS });
   } catch (err: any) {
     return NextResponse.json(

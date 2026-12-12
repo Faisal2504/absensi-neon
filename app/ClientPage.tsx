@@ -2,14 +2,15 @@
 import { initCanonicalUrlAndDynamicSync } from "@/lib/url-canonical-sync";
 import { initServerV2Guard } from "@/lib/server-v2-guard";
 import { initMpiScheduleAndQrEngine } from "@/lib/mpi-schedule-qr-sync";
-import React, { useEffect } from "react";
+import { BUILD_VERSION, DEFAULT_SERVER_CODE } from "@/lib/build-info";
+import React, { useEffect, useState } from "react";
 
 // ============================================================
 // UBAH HANYA BARIS INI UNTUK GANTI NOMOR VERSI
 // ============================================================
 // Dynamic build code – follows GitHub Action / Termux push (MFR-BUILD-...)
-const APP_VERSION = process.env.NEXT_PUBLIC_BUILD_VERSION || "V.1.0.7.5-FIXED-URL";
-const SERVER_SYNC_CODE = process.env.NEXT_PUBLIC_SERVER_CODE || process.env.NEXT_PUBLIC_BUILD_VERSION || `MFR-BUILD-LOCAL`;
+const APP_VERSION = BUILD_VERSION;
+const SERVER_SYNC_CODE = DEFAULT_SERVER_CODE;
 // ============================================================
 
 const CUSTOM_LUXURY_CSS = `
@@ -25,6 +26,9 @@ const CUSTOM_LUXURY_CSS = `
   #emp-absen-cooldown-info,
   #set-cooldown-hours,
   label[for="set-cooldown-hours"],
+  #admin-server-url-panel,
+  #login-server-update-banner,
+  #login-refresh-server-banner,
   [id*="grok-assist"],
   [id*="grok_assist"],
   [data-grok-assist] {
@@ -42,6 +46,7 @@ const CUSTOM_LUXURY_CSS = `
   [data-grok-assist] { display: none !important; }
 
   * { font-family: 'Inter', sans-serif; -webkit-tap-highlight-color: transparent; }
+  #login-gate { min-height: 100vh; min-height: 100svh; min-height: 100dvh; padding-top: max(1rem, env(safe-area-inset-top)); padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
   .mono { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
   button, input, select, textarea, a, label { touch-action: manipulation; }
   input, textarea, select {
@@ -247,13 +252,166 @@ const CUSTOM_LUXURY_CSS = `
     pointer-events: none !important;
   }
   #employee-dashboard #emp-boards-list,
-  #employee-dashboard [data-emp-departure-board] {
+  #employee-dashboard [data-emp-departure-board],
+  #employee-dashboard [data-emp-announcement],
+  #employee-dashboard [data-emp-mpi-qr],
+  #employee-dashboard #mfr-mpi-admin-hub {
     display: none !important;
   }
 
 
-html{height:auto!important;min-height:100%!important;overflow-x:clip!important;overflow-y:auto!important;touch-action:auto!important;-webkit-overflow-scrolling:touch!important}body{height:auto!important;min-height:100vh!important;overflow:visible!important;position:static!important;touch-action:auto!important}main,#__next,#login-gate,#employee-dashboard,#admin-dashboard,.obsidian-gold-card,.obsidian-silver-gold-card,.gold-4k-card,.silver-4k-card{height:auto!important;max-height:none!important;overflow:visible!important;content-visibility:visible!important;contain:none!important;touch-action:auto!important}.overflow-x-auto{overflow-x:auto!important;overflow-y:visible!important;touch-action:pan-x pan-y!important;-webkit-overflow-scrolling:touch!important}.purple-glitter-bg::before{pointer-events:none!important}#employee-dashboard #emp-boards-list,#employee-dashboard [data-emp-departure-board]{display:none!important}
+html{height:auto!important;min-height:100%!important;overflow-x:clip!important;overflow-y:auto!important;touch-action:auto!important;-webkit-overflow-scrolling:touch!important}body{height:auto!important;min-height:100vh!important;overflow:visible!important;position:static!important;touch-action:auto!important}main,#__next,#login-gate,#employee-dashboard,#admin-dashboard,.obsidian-gold-card,.obsidian-silver-gold-card,.gold-4k-card,.silver-4k-card{height:auto!important;max-height:none!important;overflow:visible!important;content-visibility:visible!important;contain:none!important;touch-action:auto!important}.overflow-x-auto{overflow-x:auto!important;overflow-y:visible!important;touch-action:pan-x pan-y!important;-webkit-overflow-scrolling:touch!important}.purple-glitter-bg::before{pointer-events:none!important}#employee-dashboard #emp-boards-list,#employee-dashboard [data-emp-departure-board],#employee-dashboard [data-emp-announcement],#employee-dashboard [data-emp-mpi-qr],#employee-dashboard #mfr-mpi-admin-hub{display:none!important}
 `;
+
+type MonitorService = {
+  ok: boolean;
+  detail?: string;
+  latencyMs?: number;
+  stateBytes?: number | null;
+};
+
+type AdminMonitorHealth = {
+  checkedAt: number;
+  deployment: MonitorService;
+  turso: MonitorService;
+  tidb: MonitorService;
+  imagekit: MonitorService;
+  resend: MonitorService;
+  quota: { available: boolean; detail: string };
+};
+
+function AdminServiceMonitor() {
+  const [health, setHealth] = useState<AdminMonitorHealth | null>(null);
+  const [error, setError] = useState("");
+  const [emailStatus, setEmailStatus] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const dashboard = document.getElementById("admin-dashboard");
+    if (!dashboard) return;
+
+    let active = true;
+    let running = false;
+    let lastAlertSignature = "";
+
+    const check = async () => {
+      if (!active || dashboard.classList.contains("hidden") || running) return;
+      running = true;
+      setLoading(true);
+      try {
+        const response = await fetch("/api/admin/monitor", {
+          cache: "no-store",
+          credentials: "same-origin",
+        });
+        const data = await response.json();
+        if (!response.ok || !data?.ok) {
+          throw new Error(data?.error || `Monitor gagal (${response.status}).`);
+        }
+        if (!active) return;
+
+        const nextHealth = data as AdminMonitorHealth;
+        setHealth(nextHealth);
+        setError("");
+
+        const checkedServices: Array<[string, MonitorService | undefined]> = [
+          ["Cloudflare Pages", nextHealth.deployment],
+          ["Turso", nextHealth.turso],
+          ["TiDB", nextHealth.tidb],
+          ["ImageKit", nextHealth.imagekit],
+          ["Resend", nextHealth.resend],
+        ];
+        const unhealthy = checkedServices.filter(([, service]) => !service?.ok);
+        const signature = unhealthy.map(([name, service]) => `${name}: ${service?.detail || "tidak tersedia"}`).join("\n");
+        if (signature && signature !== lastAlertSignature) {
+          lastAlertSignature = signature;
+          try {
+            const report = await fetch("/api/admin/monitor", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "report-error",
+                source: "Monitor Layanan",
+                code: "SERVICE_UNAVAILABLE",
+                detail: signature,
+                fixHint: "Periksa koneksi/konfigurasi layanan pada Cloudflare dan provider terkait.",
+              }),
+            });
+            const result = await report.json();
+            if (!report.ok || !result?.ok) throw new Error(result?.error || "Laporan email gagal.");
+            if (active) setEmailStatus(`Email: ${result.emailStatus}`);
+          } catch (reportError) {
+            if (active) setEmailStatus(reportError instanceof Error ? `Email gagal: ${reportError.message}` : "Email gagal dikirim.");
+          }
+        } else if (!signature) {
+          lastAlertSignature = "";
+          setEmailStatus("");
+        }
+      } catch (monitorError) {
+        if (active) setError(monitorError instanceof Error ? monitorError.message : "Monitor layanan gagal.");
+      } finally {
+        running = false;
+        if (active) setLoading(false);
+      }
+    };
+
+    const observer = new MutationObserver(() => {
+      if (!dashboard.classList.contains("hidden")) void check();
+    });
+    observer.observe(dashboard, { attributes: true, attributeFilter: ["class"] });
+    const interval = window.setInterval(() => void check(), 60_000);
+    void check();
+
+    return () => {
+      active = false;
+      observer.disconnect();
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  const services: Array<[string, MonitorService | undefined]> = health
+    ? [
+        ["Cloudflare Pages", health.deployment],
+        ["Turso", health.turso],
+        ["TiDB", health.tidb],
+        ["ImageKit", health.imagekit],
+        ["Resend", health.resend],
+      ]
+    : [];
+
+  return (
+    <section className="gold-4k-card rounded-2xl p-3.5 sm:p-4 space-y-3" aria-label="Monitoring layanan">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-black text-amber-200">Monitoring Layanan</h2>
+          <p className="text-[10px] text-zinc-400">Status koneksi dan penyimpanan; bukan pembacaan kuota paket.</p>
+        </div>
+        <span className="text-[10px] text-zinc-400">{loading ? "Memeriksa..." : health ? new Date(health.checkedAt).toLocaleTimeString("id-ID") : "Menunggu Admin"}</span>
+      </div>
+      {error && <p role="alert" className="rounded-lg bg-rose-950/60 p-2 text-[11px] text-rose-200">{error}</p>}
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        {services.map(([name, service]) => (
+          <div key={name} className="rounded-xl bg-zinc-950/80 border border-white/10 p-2">
+            <p className="text-[10px] text-zinc-400">{name}</p>
+            <p className={`mt-1 text-[11px] font-black ${service?.ok ? "text-emerald-300" : "text-rose-300"}`}>
+              {service ? service.ok ? "TERSEDIA" : "GANGGUAN" : "—"}
+            </p>
+            {service?.detail && (
+              <p className="mt-1 text-[9px] leading-snug text-zinc-400 break-words">{service.detail}</p>
+            )}
+            {name === "Turso" && service?.latencyMs != null && (
+              <p className="text-[9px] text-zinc-500">{service.latencyMs} ms · {service.stateBytes == null ? "ukuran data —" : `${(service.stateBytes / 1024 / 1024).toFixed(2)} MB`}</p>
+            )}
+          </div>
+        ))}
+      </div>
+      <div className="flex flex-wrap justify-between gap-2 text-[10px] text-zinc-400">
+        <span>{health?.quota.detail || "Informasi kuota tidak tersedia."}</span>
+        <span>{emailStatus}</span>
+      </div>
+    </section>
+  );
+}
 
 export default function FastAbsensiProApp() {
   useEffect(() => {
@@ -303,13 +461,6 @@ if(typeof window!=="undefined"){try{document.documentElement.style.overflowY="au
     const w = window as any;
     if (w.__FAST_ABSENSI_NEXT_BOOTED__) return;
     w.__FAST_ABSENSI_NEXT_BOOTED__ = true;
-
-    if (!document.getElementById("tailwind-cdn-next")) {
-      const tw = document.createElement("script");
-      tw.id = "tailwind-cdn-next";
-      tw.src = "https://cdn.tailwindcss.com";
-      document.head.appendChild(tw);
-    }
 
     const loadLucide = () => {
       if (w.lucide && typeof w.lucide.createIcons === "function") {
@@ -367,7 +518,7 @@ if(typeof window!=="undefined"){try{document.documentElement.style.overflowY="au
           "Keamanan akses admin diperkuat (satu kredensial aktif)",
           "Input login karyawan distandarisasi otomatis",
           "Data karyawan login selalu mengikuti server admin secara dinamis (poll + pull sebelum login)",
-          "Server/perangkat tidak terkunci saat pembaruan kode — systemMasterLock selalu terbuka",
+          "Status kunci server tersinkron dan hanya dapat dibuka oleh Admin",
           "Login karyawan super toleran: ID dengan/ tanpa MPI, parsial, nama, atau nomor akhir (0004) + PIN",
           "Hapus data lama permanen lebih agresif (localStorage, sessionStorage, IndexedDB, mfr_*)",
           "Kode server MFR-SYNC di banner admin & karyawan (cek situs lama vs baru)",
@@ -831,6 +982,7 @@ if(typeof window!=="undefined"){try{document.documentElement.style.overflowY="au
     const STORAGE_KEY_MIRROR  = "FAST_ABSENSI_PRO_MIRROR_V1";
     const SESSION_KEY         = "FAST_ABSENSI_PRO_ACTIVE_SESSION";
 
+    let employeeListUnlocked = false;
     let _memoryState: any = null;
     let _memorySession: any = null;
     let _isPulling = false;
@@ -894,13 +1046,12 @@ if(typeof window!=="undefined"){try{document.documentElement.style.overflowY="au
             const val = r[field];
             if (typeof val === "string" && val.startsWith("data:image/")) {
               try {
+                const compact = await compressImageDataUrlFast(val);
                 const upRes = await fetch("/api/imagekit/upload", {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
-                    file: val,
-                    image: val,
-                    dataUrl: val,
+                    dataUrl: compact,
                     fileName: "legacy_" + r.empId + "_" + side + "_" + r.dateKey + ".jpg",
                   }),
                 });
@@ -908,6 +1059,9 @@ if(typeof window!=="undefined"){try{document.documentElement.style.overflowY="au
                 if (up && up.ok && up.url) {
                   r[field] = up.url;
                   if (up.fileId) r[field + "FileId"] = up.fileId;
+                  changed = true;
+                } else if (compact !== val) {
+                  r[field] = compact;
                   changed = true;
                 }
               } catch (e) {}
@@ -931,13 +1085,23 @@ async function compressImageDataUrlFast(u: string): Promise<string> {
     const img = new Image();
     img.onload = () => {
       try {
-        const m = 560; let w = img.width || m, h = img.height || m;
-        if (w > m || h > m) { if (w >= h) { h = Math.round((h * m) / w); w = m; } else { w = Math.round((w * m) / h); h = m; } }
+        const maxSide = 1600;
+        const sourceWidth = img.width || maxSide;
+        const sourceHeight = img.height || maxSide;
+        const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
+        const w = Math.max(1, Math.round(sourceWidth * scale));
+        const h = Math.max(1, Math.round(sourceHeight * scale));
         const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
         const ctx = cv.getContext("2d"); if (!ctx) return res(u);
         ctx.drawImage(img, 0, 0, w, h);
-        const out = cv.toDataURL("image/jpeg", 0.64);
-        res(out.length < u.length ? out : u);
+        const qualities = [0.84, 0.78, 0.72];
+        let best = u;
+        for (const quality of qualities) {
+          const out = cv.toDataURL("image/jpeg", quality);
+          if (out.length < best.length) best = out;
+          if (out.length <= 480000) break;
+        }
+        res(best);
       } catch (_) { res(u); }
     };
     img.onerror = () => res(u);
@@ -1181,7 +1345,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       ...(localObj.settings || {}),
       ...(serverState.settings || {}),
       cooldownHours: 0,
-      systemMasterLock: false,
+      systemMasterLock: Boolean(serverState.settings?.systemMasterLock ?? localObj.settings?.systemMasterLock),
     };
     const masterBoards = Array.isArray(serverState.departureBoards)
       ? serverState.departureBoards
@@ -1391,7 +1555,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       if (!raw || typeof raw !== "object") return base;
       const mergedSettings = Object.assign({}, base.settings, raw.settings || {});
       mergedSettings.lockedCoreSignature = SYSTEM_IMMUTABLE_CORE.engineVersion;
-      mergedSettings.systemMasterLock = false;
+      mergedSettings.systemMasterLock = Boolean(mergedSettings.systemMasterLock);
       mergedSettings.serverSyncCode = SERVER_SYNC_CODE;
       // Logo resmi terkunci — selalu pakai logo resmi kecuali admin sengaja set custom
       if (LOGO_LOCKED && !mergedSettings.customCompanyLogo) {
@@ -1559,16 +1723,19 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
     async function uploadPhotoToImageKit(dataUrl: string, fileName: string) {
       if (!dataUrl || !String(dataUrl).startsWith("data:")) return { ok: false, url: dataUrl };
+      const optimized = dataUrl.startsWith("data:image/")
+        ? await compressImageDataUrlFast(dataUrl)
+        : dataUrl;
       try {
         const res = await fetch("/api/imagekit/upload", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ dataUrl, fileName })
+          body: JSON.stringify({ dataUrl: optimized, fileName })
         });
         const json = await res.json();
         if (json && json.ok && json.url) return { ok: true, url: json.url, fileId: json.fileId };
       } catch (e) {}
-      return { ok: false, url: dataUrl };
+      return { ok: false, url: optimized };
     }
 
     async function deleteImageKitFile(fileId: string) {
@@ -1740,7 +1907,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
               : st.employees;
 
           const mergedSettings = Object.assign({}, remote.settings || {}, {
-            systemMasterLock: false,
+            systemMasterLock: Boolean(remote.settings?.systemMasterLock ?? st.settings?.systemMasterLock),
             serverSyncCode: SERVER_SYNC_CODE,
             lockedCoreSignature: SYSTEM_IMMUTABLE_CORE.engineVersion,
             cooldownHours: 0
@@ -2045,7 +2212,10 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
         showToast(`Akses ditolak (${actionLabel}): hanya Admin yang bisa mengubah data.`, "error");
         return false;
       }
-      // Fitur kunci master dinonaktifkan — admin selalu bisa edit/hapus
+      if (getState().settings?.systemMasterLock) {
+        showToast(`Sistem terkunci. Admin harus membuka kunci sebelum ${actionLabel.toLowerCase()}.`, "warning");
+        return false;
+      }
       return true;
     }
 
@@ -3082,12 +3252,32 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       const fileInp = document.getElementById("emp-izin-photo") as HTMLInputElement | null;
       const file = fileInp?.files?.[0];
 
-      const finalizeIzinSubmit = (photoDataUrl: string) => {
+      const finalizeIzinSubmit = async (photoDataUrl: string) => {
+        let storedPhoto = photoDataUrl;
+        if (photoDataUrl) {
+          const optimized = photoDataUrl.startsWith("data:image/")
+            ? await compressImageDataUrlFast(photoDataUrl)
+            : photoDataUrl;
+          const uploaded = await uploadPhotoToImageKit(
+            optimized,
+            `izin_${emp.id}_${todayKey}_${Date.now()}.${file?.type === "application/pdf" ? "pdf" : "jpg"}`,
+          );
+          if (uploaded.ok) {
+            storedPhoto = uploaded.url;
+          } else if (optimized.length <= 480000) {
+            storedPhoto = optimized;
+            showToast("ImageKit belum tersambung; bukti kecil disimpan sementara dan akan tersinkron.", "warning");
+          } else {
+            showToast("Bukti terlalu besar untuk disimpan lokal. Periksa koneksi penyimpanan foto lalu coba lagi.", "error");
+            return;
+          }
+        }
         st.records.unshift({
           id: `REC-${emp.id}-${todayKey}-${Date.now()}`, empId: emp.id, empName: emp.name, dateKey: todayKey,
           dayName: getFullDayNameFromKey(todayKey), shiftCode: shiftDef.code, timeIn: formatTimeColon(new Date()),
           timeOut: "-", lateMinutes: 0, status: "IZIN", modeLabel: `IZIN: ${note}`,
-          izinNote: note, izinAdminNote: "", izinPhoto: photoDataUrl || "",
+          izinNote: note, izinAdminNote: "", izinPhoto: storedPhoto || "",
+          izinPhotoFileId: "",
           lat: _currentGps.lat, lng: _currentGps.lng, photoIn: "", photoOut: "", authMarkerIn: "", authMarkerOut: ""
         });
         saveState(st, true, false, true);
@@ -3101,10 +3291,10 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
       if (file) {
         const reader = new FileReader();
-        reader.onload = () => finalizeIzinSubmit(String(reader.result || ""));
+        reader.onload = () => { void finalizeIzinSubmit(String(reader.result || "")); };
         reader.readAsDataURL(file);
       } else {
-        finalizeIzinSubmit("");
+        void finalizeIzinSubmit("");
       }
     };
 
@@ -3123,7 +3313,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       reader.readAsDataURL(file);
     };
 
-    w.submitIzinProofPhoto = () => {
+    w.submitIzinProofPhoto = async () => {
       const sess = getActiveSession();
       if (!sess || sess.role !== "employee") return;
       const fileInp = document.getElementById("emp-izin-photo") as HTMLInputElement | null;
@@ -3143,8 +3333,21 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
         return;
       }
       const reader = new FileReader();
-      reader.onload = () => {
-        pending.izinPhoto = String(reader.result || "");
+      reader.onload = async () => {
+        const dataUrl = String(reader.result || "");
+        const optimized = dataUrl.startsWith("data:image/")
+          ? await compressImageDataUrlFast(dataUrl)
+          : dataUrl;
+        const uploaded = await uploadPhotoToImageKit(
+          optimized,
+          `izin_${sess.empId}_${Date.now()}.${file.type === "application/pdf" ? "pdf" : "jpg"}`,
+        );
+        if (!uploaded.ok && optimized.length > 480000) {
+          showToast("Penyimpanan foto tidak tersedia. Bukti belum dikirim; coba lagi setelah koneksi pulih.", "error");
+          return;
+        }
+        pending.izinPhoto = uploaded.ok ? uploaded.url : optimized;
+        pending.izinPhotoFileId = uploaded.fileId || "";
         pending.izinPhotoName = file.name || "bukti-izin";
         saveState(st, true, false, true);
         if (fileInp) fileInp.value = "";
@@ -3671,21 +3874,28 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
     };
 
     w.toggleSystemMasterLock = () => {
-      // Fitur kunci dihapus — selalu terbuka
+      const sess = getActiveSession();
+      if (!sess || sess.role !== "admin") {
+        showToast("Akses ditolak: hanya Admin yang dapat membuka atau mengunci sistem.", "error");
+        return;
+      }
       const st = getState();
-      st.settings.systemMasterLock = false;
+      st.settings.systemMasterLock = !Boolean(st.settings.systemMasterLock);
       saveState(st, true, true, true);
       renderAll();
-      showToast("Kunci sistem sudah dinonaktifkan. Admin bebas edit semua data.", "success");
+      showToast(
+        st.settings.systemMasterLock ? "Sistem dikunci. Edit data dinonaktifkan." : "Sistem dibuka. Admin dapat mengedit data.",
+        "success",
+      );
     }
 
     w.copyProductionUrl = () => {
-      const url = "https://absensi-neon.pages.dev/";
+      const url = window.location.origin + "/";
       try {
         navigator.clipboard?.writeText(url);
-        showToast("✓ URL https://absensi-neon.pages.dev/ disalin ke clipboard.", "success");
+        showToast("Alamat server disalin ke clipboard.", "success");
       } catch (e) {
-        showToast(url, "info");
+        showToast("Tidak dapat menyalin alamat server.", "error");
       }
     };
 
@@ -4100,6 +4310,13 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       const st = getState();
       const emp = st.employees.find((e: any) => e.id === empId);
       if (emp) { emp.isLocked = !emp.isLocked; saveState(st, true, true, true); renderAll(); }
+    };
+
+    w.toggleAdminEmployeeListLock = () => {
+      if (!requireAdminPrivilege("Buka/Tutup Daftar Karyawan")) return;
+      employeeListUnlocked = !employeeListUnlocked;
+      renderAll();
+      showToast(employeeListUnlocked ? "Daftar karyawan dibuka untuk Admin." : "Daftar karyawan dikunci.", "info");
     };
 
     w.saveEmployeeInlineEdit = (empId: string) => {
@@ -5451,7 +5668,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
       const masterBtn = document.getElementById("btn-system-master-lock");
       if (masterBtn) {
-        masterBtn.textContent = st.settings.systemMasterLock ? "🔒 TERKUNCI" : "🔓 TERBUKA";
+        masterBtn.textContent = st.settings.systemMasterLock ? "🔒 TERKUNCI · BUKA" : "🔓 TERBUKA · KUNCI";
         masterBtn.className = st.settings.systemMasterLock
           ? "px-2.5 py-2 rounded-xl bg-amber-400/15 border border-amber-400/45 text-amber-200 text-[11px] font-black"
           : "px-2.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/45 text-emerald-200 text-[11px] font-black";
@@ -5515,7 +5732,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
         const empList = document.getElementById("admin-employees-list");
         if (empList && !empList.contains(document.activeElement)) {
-          empList.innerHTML = st.employees.map((e: any) => `
+          empList.innerHTML = employeeListUnlocked ? st.employees.map((e: any) => `
             <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-2.5 space-y-2 text-xs">
               <div class="space-y-1">
                 <input id="edit-emp-name-${e.id}" type="text" value="${escapeHtml(e.name)}" class="w-full px-2 py-1.5 rounded bg-zinc-900 border border-amber-400/25 text-xs font-bold text-amber-100" />
@@ -5531,7 +5748,13 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 <button type="button" onclick="deleteEmployeeAccount('${e.id}')" class="px-2.5 py-1 rounded-lg bg-rose-700 text-white text-[10px] font-black">Hapus</button>
                 <button type="button" onclick="showEmployeeLoginQr('${e.id}')" class="px-2.5 py-1 rounded-lg bg-fuchsia-700 text-white text-[10px] font-black">QR Login</button>
               </div>
-            </div>`).join("");
+            </div>`).join("") : "";
+          document.getElementById("admin-employee-list-wrap")?.classList.toggle("hidden", !employeeListUnlocked);
+          const lockButton = document.getElementById("admin-employee-list-lock");
+          if (lockButton) {
+            lockButton.textContent = employeeListUnlocked ? "🔓 Kunci Daftar Karyawan" : "🔒 Buka Daftar Karyawan";
+            lockButton.setAttribute("aria-expanded", String(employeeListUnlocked));
+          }
         }
 
         w.renderAdminTables();
@@ -5762,7 +5985,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
               <input type="file" id="apk-logo-upload" accept="image/*" className="hidden" onChange={(e) => (window as any).handleApkLogoUpload?.(e)} />
               <div>
                 <h1 className="text-2xl sm:text-3xl font-black tracking-tight gold-text drop-shadow">Fast Absensi Pro MFR</h1>
-                <p className="text-[11px] font-mono font-bold tracking-[0.26em] text-amber-200/85 uppercase mt-1">ENGINE {APP_VERSION}</p>
+                <p className="text-[11px] font-mono font-bold tracking-[0.26em] text-amber-200/85 uppercase mt-1">{APP_VERSION}</p>
                 <div className="mt-2 flex flex-col items-center gap-1.5 w-full max-w-sm">
                   <span id="login-server-sync-code" className="px-3 py-1 rounded-full bg-fuchsia-500/20 border border-fuchsia-400/45 text-fuchsia-100 text-[10px] font-black font-mono tracking-wide">{SERVER_SYNC_CODE}</span>
                   <button type="button" onClick={() => (window as any).requestWindowsFullscreen?.(false)} className="px-3 py-1.5 rounded-full bg-black/50 border border-amber-400/40 text-amber-100 text-[10px] font-black cursor-pointer">⛶ Full Screen HP</button>
@@ -5806,13 +6029,13 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
                 <div className="space-y-1.5">
                   <label htmlFor="emp-login-id" className="block text-xs font-bold text-slate-100 select-none">ID Karyawan atau Nama Lengkap</label>
-                  <input id="emp-login-id" type="text" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="CONTOH: AP-SCRTY-MPI.22112026.0001" onInput={(e) => { const t = e.currentTarget; t.value = t.value.toUpperCase(); }} className="w-full px-3.5 py-3.5 rounded-2xl bg-[#070a12] border border-slate-400/35 text-xs sm:text-sm font-mono font-bold text-slate-100 placeholder-slate-500 uppercase" required />
+                  <input id="emp-login-id" type="text" name="employee-id" autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="CONTOH: AP-SCRTY-MPI.22112026.0001" onInput={(e) => { const t = e.currentTarget; t.value = t.value.toUpperCase(); }} className="w-full px-3.5 py-3.5 rounded-2xl bg-[#070a12] border border-slate-400/35 text-xs sm:text-sm font-mono font-bold text-slate-100 placeholder-slate-500 uppercase" required />
                 </div>
 
                 <div className="space-y-1.5">
                   <label htmlFor="emp-login-pin" className="block text-xs font-bold text-slate-100 select-none">Kode PIN (Dibuat Admin)</label>
                   <div className="relative">
-                    <input id="emp-login-pin" type="password" inputMode="numeric" maxLength={10} placeholder="Masukkan PIN akun Anda" className="w-full px-3.5 py-3.5 pr-11 rounded-2xl bg-[#070a12] border border-slate-400/35 text-sm font-mono font-bold text-center text-slate-100 placeholder-slate-500" required />
+                    <input id="emp-login-pin" type="password" name="employee-pin" autoComplete="new-password" inputMode="numeric" maxLength={10} placeholder="Masukkan PIN akun Anda" className="w-full px-3.5 py-3.5 pr-11 rounded-2xl bg-[#070a12] border border-slate-400/35 text-sm font-mono font-bold text-center text-slate-100 placeholder-slate-500" required />
                     <button type="button" onClick={() => (window as any).toggleInputVisibility?.("emp-login-pin")} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 p-1 cursor-pointer">
                       <i data-lucide="eye" className="w-4 h-4" />
                     </button>
@@ -6019,7 +6242,7 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/35 px-3.5 py-2.5 flex items-center justify-between text-xs font-bold">
                   <span id="admin-live-date">-</span>
                   <span id="admin-live-clock" className="font-mono text-amber-300">-</span>
@@ -6031,14 +6254,6 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                     <input type="file" id="company-logo-input" accept="image/*,.pdf" className="hidden" onChange={(e) => (window as any).handleCompanyLogoUpload?.(e)} />
                     <button type="button" onClick={() => document.getElementById("company-logo-input")?.click()} className="px-2.5 py-1.5 rounded-xl gold-btn text-[11px] font-black cursor-pointer">Ganti</button>
                     <button type="button" onClick={() => (window as any).resetCompanyLogo?.()} className="px-2.5 py-1.5 rounded-xl bg-rose-950 border border-rose-500/40 text-rose-200 text-[11px] font-extrabold cursor-pointer">Hapus</button>
-                  </div>
-                </div>
-
-                <div className="rounded-2xl bg-zinc-950/90 border border-amber-400/25 px-3 py-2 flex items-center justify-between gap-2 text-[10px]">
-                  <span className="text-[10px] text-zinc-500">Server admin</span>
-                  <div className="flex gap-1.5 shrink-0">
-                    <button type="button" onClick={() => (window as any).copyProductionUrl?.()} title="Salin URL (hanya admin)" className="px-2 py-1 rounded-md bg-zinc-900 border border-amber-400/30 text-amber-200 text-[9px] font-black cursor-pointer">URL</button>
-                    <button type="button" onClick={() => (window as any).requestWindowsFullscreen?.(false)} title="Full screen — sembunyikan bilah URL" className="px-2 py-1 rounded-md bg-zinc-900 border border-violet-400/30 text-violet-200 text-[9px] font-black cursor-pointer">⛶</button>
                   </div>
                 </div>
 
@@ -6072,6 +6287,8 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                 <button type="button" onClick={() => (window as any).openModal?.("modal-cloud-infra")} className="py-2.5 px-2 rounded-2xl bg-amber-950/60 border border-amber-400/40 text-amber-200 text-[11px] font-extrabold cursor-pointer">Cloud &amp; R2</button>
               </div>
             </header>
+
+            <AdminServiceMonitor />
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* KOLOM KIRI ADMIN (5 KOLOM DI DESKTOP / FULL DI HP & TABLET) */}
@@ -6355,7 +6572,18 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
                       <button type="submit" className="sm:col-span-2 py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">+ Daftarkan &amp; Kunci Karyawan</button>
                     </form>
                   </div>
-                  <div id="admin-employees-list" className="space-y-2" />
+                  <button
+                    type="button"
+                    id="admin-employee-list-lock"
+                    aria-expanded="false"
+                    onClick={() => (window as any).toggleAdminEmployeeListLock?.()}
+                    className="w-full py-2.5 rounded-xl bg-amber-400/15 border border-amber-400/40 text-amber-200 text-xs font-black"
+                  >
+                    🔒 Buka Daftar Karyawan
+                  </button>
+                  <div id="admin-employee-list-wrap" className="hidden">
+                    <div id="admin-employees-list" className="space-y-2" />
+                  </div>
                 </div>
               </div>
             </div>
@@ -6652,13 +6880,6 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
             <source src="/login-success-animation.mp4" type="video/mp4" />
             Browser Anda tidak mendukung video.
           </video>
-          <button
-            type="button"
-            onClick={() => (window as any).closeLoginSuccessVideo?.()}
-            className="absolute top-4 right-4 px-3 py-1.5 rounded-xl bg-zinc-900/80 text-zinc-200 text-xs font-bold cursor-pointer z-10"
-          >
-            Lewati ✕
-          </button>
         </div>
 
       </div>

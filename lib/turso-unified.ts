@@ -1,15 +1,8 @@
 import { getRequestContext } from "@cloudflare/next-on-pages";
+import { BUILD_VERSION, DEFAULT_SERVER_CODE } from "./build-info";
 
-export const DEFAULT_SERVER_CODE =
-  process.env.NEXT_PUBLIC_SERVER_CODE ||
-  process.env.NEXT_PUBLIC_BUILD_VERSION ||
-  "MFR-BUILD-DEFAULT";
 export const DEFAULT_CANONICAL_URL =
   process.env.NEXT_PUBLIC_CANONICAL_URL || "https://absensi-neon.pages.dev";
-export const BUILD_VERSION =
-  process.env.NEXT_PUBLIC_BUILD_VERSION ||
-  process.env.NEXT_PUBLIC_SERVER_CODE ||
-  `MFR-BUILD-LOCAL`;
 let schemaReady = false;
 
 function cleanEnv(val?: string): string {

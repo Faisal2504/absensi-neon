@@ -230,14 +230,15 @@ export function initMpiScheduleAndQrEngine(deps: {
   };
 
   function renderAdminMpiHub() {
-    const isAdmin =
-      Boolean(document.querySelector('[id*="admin-panel"], [id*="admin-dashboard"]')) ||
-      /PIN Admin|Kelola Karyawan|Galeri Bukti Foto/i.test(document.body?.innerText || "");
-    if (!isAdmin) return;
+    const adminDashboard = document.getElementById("admin-dashboard");
+    if (!adminDashboard || adminDashboard.classList.contains("hidden")) {
+      document.getElementById("mfr-mpi-admin-hub")?.remove();
+      return;
+    }
 
     const anchor =
-      (document.querySelector('[id*="departure"], [id*="jadwal"], [id*="shift"]') as HTMLElement) ||
-      (Array.from(document.querySelectorAll("h2,h3,div")).find((el) =>
+      (adminDashboard.querySelector('[id*="departure"], [id*="jadwal"], [id*="shift"]') as HTMLElement) ||
+      (Array.from(adminDashboard.querySelectorAll("h2,h3,div")).find((el) =>
         /Papan Jadwal|Editor Jadwal|Kelola Karyawan/i.test(el.textContent || "")
       ) as HTMLElement);
     if (!anchor || !anchor.parentElement) return;
@@ -277,9 +278,7 @@ export function initMpiScheduleAndQrEngine(deps: {
       .join("");
 
     hub.innerHTML = `
-      {/* Papan Jadwal Keberangkatan khusus Admin */}
-{role === 'admin' && (
-<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.12);">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.12);">
         <div>
           <div style="font-size:15px;font-weight:800;color:#f5c542;">📋 Papan Jadwal Keberangkatan, Pengumuman & MPI QR Code</div>
           <div style="font-size:11px;color:#9ca3af;">Sinkron dinamis 2 arah: Import File ↔ Editor Shift Manual ↔ Saklar QR ↔ Server Karyawan</div>
@@ -288,7 +287,6 @@ export function initMpiScheduleAndQrEngine(deps: {
           🔘 Saklar QR: ${qrOn ? "ON (AKTIF)" : "OFF (CADANGAN)"}
         </button>
       </div>
-)}
 
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:12px;">
         <div style="background:#0f0d1d;border:1px solid rgba(245,197,66,0.3);border-radius:12px;padding:12px;text-align:center;">
@@ -545,12 +543,10 @@ export function initMpiScheduleAndQrEngine(deps: {
 
   setTimeout(() => {
     renderAdminMpiHub();
-    renderEmployeeQrAndBoard();
   }, 800);
   setInterval(() => {
     if (document.visibilityState === "visible") {
       if (!document.getElementById("mfr-mpi-admin-hub")) renderAdminMpiHub();
-      if (!document.getElementById("mfr-emp-qr-board-box")) renderEmployeeQrAndBoard();
     }
   }, 3000);
 }
