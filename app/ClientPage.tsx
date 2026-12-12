@@ -4085,136 +4085,6 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
       renderAll();
     };
 
-    // -------------------------------------------------------------------------
-    // PAPAN JADWAL KEBERANGKATAN & PENGUMUMAN (SUPER REAL-TIME & DINAMIS)
-    // -------------------------------------------------------------------------
-    w.handleDepartureBoardUpload = (ev: any) => {
-      ev.preventDefault();
-      if (!requireAdminPrivilege("Terbitkan Papan Jadwal")) return;
-      const title = (document.getElementById("board-title-input") as HTMLInputElement | null)?.value.trim() || "";
-      const note = (document.getElementById("board-note-input") as HTMLInputElement | null)?.value.trim() || "";
-      const fileInp = document.getElementById("board-file-input") as HTMLInputElement | null;
-      const file = fileInp?.files?.[0];
-      if (!file) { showToast("Pilih file foto atau PDF jadwal terlebih dahulu.", "warning"); return; }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const st = getState();
-        const nowTs = Date.now();
-        _lastLocalBoardMutationAt = nowTs;
-        st.departureBoards.unshift({
-          id: "BRD-" + nowTs,
-          title,
-          note,
-          fileName: file.name,
-          isPdf: file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf"),
-          dataUrl: reader.result,
-          createdAt: formatFullIndoDate(new Date()),
-          updatedAt: nowTs
-        });
-        st.departureBoardsUpdatedAt = nowTs;
-        saveState(st, true, true, true);
-        ev.target.reset();
-        renderAll();
-        showToast("⚡ Papan Jadwal diterbitkan & tampil secepat kilat di Server Karyawan!", "success");
-      };
-      reader.readAsDataURL(file);
-    };
-
-    w.editDepartureBoard = (boardId: string) => {
-      if (!requireAdminPrivilege("Edit Papan Jadwal")) return;
-      const st = getState();
-      const board = st.departureBoards.find((b: any) => b.id === boardId);
-      if (!board) return;
-      const idEl = document.getElementById("edit-board-id") as HTMLInputElement | null;
-      const titleEl = document.getElementById("edit-board-title") as HTMLInputElement | null;
-      const noteEl = document.getElementById("edit-board-note") as HTMLInputElement | null;
-      const fileEl = document.getElementById("edit-board-file") as HTMLInputElement | null;
-      if (idEl) idEl.value = board.id;
-      if (titleEl) titleEl.value = board.title || "";
-      if (noteEl) noteEl.value = board.note || "";
-      if (fileEl) fileEl.value = "";
-      w.openModal("modal-edit-board");
-    };
-
-    w.saveEditedDepartureBoard = (ev: any) => {
-      ev.preventDefault();
-      if (!requireAdminPrivilege("Simpan Edit Papan Jadwal")) return;
-      const boardId = (document.getElementById("edit-board-id") as HTMLInputElement | null)?.value || "";
-      const st = getState();
-      const board = st.departureBoards.find((b: any) => b.id === boardId);
-      if (!board) return;
-
-      const newTitle = (document.getElementById("edit-board-title") as HTMLInputElement | null)?.value.trim();
-      const newNote = (document.getElementById("edit-board-note") as HTMLInputElement | null)?.value.trim() || "";
-      const fileInp = document.getElementById("edit-board-file") as HTMLInputElement | null;
-      const replacementFile = fileInp?.files?.[0];
-
-      const finalizeBoardEdit = (newDataUrl?: any, newFileName?: string, newIsPdf?: boolean) => {
-        const nowTs = Date.now();
-        _lastLocalBoardMutationAt = nowTs;
-        if (newTitle) board.title = newTitle;
-        board.note = newNote;
-        if (newDataUrl) {
-          board.dataUrl = newDataUrl;
-          board.fileName = newFileName || board.fileName;
-          board.isPdf = Boolean(newIsPdf);
-        }
-        board.updatedAt = nowTs;
-        board.createdAt = `${formatFullIndoDate(new Date())} (Diperbarui ${formatClockWib(new Date())})`;
-        st.departureBoardsUpdatedAt = nowTs;
-
-        saveState(st, true, true, true);
-        w.closeModal("modal-edit-board");
-        renderAll();
-        showToast("⚡ Perubahan Papan Jadwal & Gambar langsung tersinkron real-time!", "success");
-      };
-
-      if (replacementFile) {
-        const reader = new FileReader();
-        reader.onload = () => {
-          finalizeBoardEdit(
-            reader.result,
-            replacementFile.name,
-            replacementFile.type === "application/pdf" || replacementFile.name.toLowerCase().endsWith(".pdf")
-          );
-        };
-        reader.readAsDataURL(replacementFile);
-      } else {
-        finalizeBoardEdit();
-      }
-    };
-
-    w.deleteDepartureBoard = (boardId: string) => {
-      if (!requireAdminPrivilege("Hapus Papan Jadwal")) return;
-      const st = getState();
-      const nowTs = Date.now();
-      _lastLocalBoardMutationAt = nowTs;
-      st.departureBoards = st.departureBoards.filter((b: any) => b.id !== boardId);
-      st.departureBoardsUpdatedAt = nowTs;
-      saveState(st, true, true, true);
-      renderAll();
-      showToast("⚡ Papan jadwal dihapus & langsung hilang real-time di Server Karyawan!", "info");
-    };
-
-    w.inspectDepartureBoard = (boardId: string) => {
-      const st = getState();
-      const board = st.departureBoards.find((b: any) => b.id === boardId);
-      if (!board) return;
-      const body = document.getElementById("inspect-modal-body");
-      if (body) {
-        body.innerHTML = `
-          ${board.isPdf
-            ? `<div class="p-6 text-center bg-zinc-950 rounded-2xl border border-amber-400/30 space-y-2"><p class="text-xs font-bold text-amber-200">${escapeHtml(board.fileName)}</p><a href="${board.dataUrl}" download="${escapeHtml(board.fileName || "Jadwal.pdf")}" class="inline-block px-4 py-2 rounded-xl gold-btn text-xs font-black">Unduh Dokumen PDF</a></div>`
-            : `<img loading="lazy" decoding="async" src="${board.dataUrl}" alt="${escapeHtml(board.title)}" class="w-full rounded-2xl border border-amber-400/40 shadow-xl" />`}
-          <div class="rounded-2xl bg-zinc-950 border border-amber-400/30 p-3 space-y-1 text-xs">
-            <p class="font-black text-amber-200">${escapeHtml(board.title)}</p>
-            <p class="text-[10px] text-zinc-400">${escapeHtml(board.createdAt)}</p>
-            ${board.note ? `<p class="text-zinc-200 pt-1">${escapeHtml(board.note)}</p>` : ""}
-          </div>`;
-      }
-      w.openModal("modal-photo-inspect");
-    };
-
     w.saveAdminSettings = () => {
       if (!requireAdminPrivilege("Simpan Pengaturan Server")) return;
       const st = getState();
@@ -5594,50 +5464,6 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
             }).join("");
       }
 
-      // Render Papan Jadwal Keberangkatan & Pengumuman (Admin & Karyawan Sinkron Instan)
-      const boardList = document.getElementById("admin-boards-list");
-      const empBoardList = document.getElementById("emp-boards-list");
-      const empBoardCount = document.getElementById("emp-boards-count");
-      if (empBoardCount) empBoardCount.textContent = `${st.departureBoards.length} ITEM LIVE`;
-
-      if (boardList) {
-        boardList.innerHTML = st.departureBoards.length === 0
-          ? `<p class="text-center text-[11px] text-zinc-400 py-2">Belum ada papan jadwal yang diterbitkan.</p>`
-          : st.departureBoards.map((b: any) => `
-              <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-3 space-y-2 text-xs">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <p class="font-black text-amber-200">${escapeHtml(b.title)}</p>
-                    <p class="text-[10px] text-zinc-400">${escapeHtml(b.createdAt)}${b.note ? ` • ${escapeHtml(b.note)}` : ""}</p>
-                  </div>
-                  <div class="flex items-center gap-1 shrink-0">
-                    <button type="button" onclick="editDepartureBoard('${b.id}')" class="px-2 py-1 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold">Edit</button>
-                    <button type="button" onclick="deleteDepartureBoard('${b.id}')" class="px-2 py-1 rounded bg-rose-950 border border-rose-500/40 text-rose-200 text-[10px] font-bold">Hapus</button>
-                  </div>
-                </div>
-                ${b.isPdf
-                  ? `<a href="${b.dataUrl}" download="${escapeHtml(b.fileName || "Jadwal.pdf")}" class="inline-block px-3 py-1.5 rounded-xl gold-btn text-[11px] font-black">Buka Dokumen PDF (${escapeHtml(b.fileName)})</a>`
-                  : `<img loading="lazy" decoding="async" src="${b.dataUrl}" alt="${escapeHtml(b.title)}" onClick="inspectDepartureBoard('${b.id}')" class="w-full max-h-72 object-contain bg-black/50 rounded-xl border border-amber-400/25 cursor-pointer" />`}
-              </div>`).join("");
-      }
-
-      if (empBoardList) {
-        empBoardList.innerHTML = st.departureBoards.length === 0
-          ? `<p class="text-center text-[11px] text-zinc-400 py-2">Belum ada papan jadwal baru dari Admin.</p>`
-          : st.departureBoards.map((b: any) => `
-              <div class="rounded-2xl bg-zinc-950/90 border border-amber-400/25 p-3 space-y-2 text-xs">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <p class="font-black text-amber-200">${escapeHtml(b.title)}</p>
-                    <p class="text-[10px] text-zinc-400">${escapeHtml(b.createdAt)}${b.note ? ` • ${escapeHtml(b.note)}` : ""}</p>
-                  </div>
-                  <button type="button" onclick="inspectDepartureBoard('${b.id}')" class="px-2 py-1 rounded-lg bg-amber-400/15 border border-amber-400/35 text-amber-200 text-[10px] font-bold shrink-0">Perbesar</button>
-                </div>
-                ${b.isPdf
-                  ? `<a href="${b.dataUrl}" download="${escapeHtml(b.fileName || "Jadwal.pdf")}" class="inline-block px-3 py-1.5 rounded-xl gold-btn text-[11px] font-black">Unduh Jadwal PDF</a>`
-                  : `<img loading="lazy" decoding="async" src="${b.dataUrl}" alt="${escapeHtml(b.title)}" onClick="inspectDepartureBoard('${b.id}')" class="w-full max-h-72 object-contain bg-black/50 rounded-xl border border-amber-400/25 cursor-pointer" />`}
-              </div>`).join("");
-      }
     };
 
     let _renderAllRaf = 0;
@@ -6442,29 +6268,10 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
 
               {/* KOLOM KANAN ADMIN (7 KOLOM DI DESKTOP / FULL DI HP & TABLET) */}
               <div className="lg:col-span-7 space-y-4">
-                {/* 5. PAPAN JADWAL KEBERANGKATAN & PENGUMUMAN (SUPER REAL-TIME) */}
-                <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-black uppercase text-amber-300">5. Papan Jadwal Keberangkatan &amp; Pengumuman</h3>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px] font-black">⚡ Live Instan Karyawan</span>
-                  </div>
-                  <form onSubmit={(e) => (window as any).handleDepartureBoardUpload?.(e)} className="space-y-2">
-                    <input id="board-title-input" type="text" placeholder="Judul Jadwal / Pengumuman (Contoh: Jadwal Patroli Minggu Ini)" className="w-full px-3 py-2 rounded-xl text-xs" required />
-                    <div className="flex items-center gap-2">
-                      <input id="board-file-input" type="file" accept="image/*,.pdf" className="w-full px-2.5 py-2 rounded-xl text-[11px]" required />
-                    </div>
-                    <div className="flex gap-2">
-                      <input id="board-note-input" type="text" placeholder="Catatan tambahan (opsional)" className="flex-1 px-3 py-2 rounded-xl text-xs" />
-                      <button type="submit" className="px-3.5 py-2 rounded-xl gold-btn text-xs font-black shrink-0 cursor-pointer">+ Terbitkan Jadwal</button>
-                    </div>
-                  </form>
-                  <div id="admin-boards-list" className="space-y-2" />
-                </div>
-
-                {/* 6. EDITOR JADWAL SHIFT MANUAL & SAKLAR QR */}
+                {/* EDITOR JADWAL SHIFT MANUAL & SAKLAR QR */}
                 <div className="obsidian-gold-card rounded-3xl p-3.5 sm:p-4 space-y-3 w-full max-w-full overflow-hidden">
                   <div>
-                    <h3 className="text-xs font-black uppercase text-amber-300">6. Editor Jadwal Shift Manual &amp; Saklar QR</h3>
+                    <h3 className="text-xs font-black uppercase text-amber-300">Editor Jadwal Shift Manual &amp; Saklar QR</h3>
                     <p className="text-[10px] text-zinc-400 mt-0.5">Ketuk sel hari pada tabel untuk ubah cepat, atau atur manual di bawah:</p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[10px] font-bold">
@@ -6779,30 +6586,6 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
               <input id="edit-rec-mode" type="text" placeholder="FOTO GPS / ADMIN EDIT" className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-amber-400/30 text-xs" />
             </div>
             <button type="submit" className="w-full py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Simpan Perubahan</button>
-          </form>
-        </div>
-
-        {/* MODAL EDIT PAPAN JADWAL KEBERANGKATAN & GANTI GAMBAR REAL-TIME */}
-        <div id="modal-edit-board" className="fixed inset-0 z-[95] bg-black/90 hidden items-center justify-center p-3">
-          <form onSubmit={(e) => (window as any).saveEditedDepartureBoard?.(e)} className="gold-4k-card w-full max-w-sm rounded-3xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black gold-text">Edit Papan Jadwal &amp; Gambar</h3>
-              <button type="button" onClick={() => (window as any).closeModal?.("modal-edit-board")} className="p-2 rounded-xl bg-zinc-900 text-zinc-300 cursor-pointer">✕</button>
-            </div>
-            <input id="edit-board-id" type="hidden" />
-            <div>
-              <label className="block text-[10px] text-zinc-400 mb-1">Judul Jadwal / Pengumuman</label>
-              <input id="edit-board-title" type="text" required className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-amber-400/30 text-xs" />
-            </div>
-            <div>
-              <label className="block text-[10px] text-zinc-400 mb-1">Ganti Gambar / PDF Baru (Opsional)</label>
-              <input id="edit-board-file" type="file" accept="image/*,.pdf" className="w-full px-2.5 py-2 rounded-xl bg-zinc-950 border border-amber-400/30 text-[11px]" />
-            </div>
-            <div>
-              <label className="block text-[10px] text-zinc-400 mb-1">Catatan Tambahan</label>
-              <input id="edit-board-note" type="text" className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-amber-400/30 text-xs" />
-            </div>
-            <button type="submit" className="w-full py-2.5 rounded-xl gold-btn text-xs font-black cursor-pointer">Simpan &amp; Sinkron Real-Time</button>
           </form>
         </div>
 
