@@ -60,7 +60,6 @@ export default function KaryawanQrLogoSync() {
     }
 
     const script = document.createElement('script');
-    script.src = '/murinda-sync.js';
     script.async = true;
     script.setAttribute('data-murinda-karyawan-script', '1');
     script.onload = jalankan;
