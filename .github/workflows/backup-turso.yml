@@ -1,49 +1,73 @@
 name: Encrypted Turso production backup
 
 on:
-  schedule:
-    - cron: "30 19 * * *"
   workflow_dispatch:
+  schedule:
+    - cron: "0 19 * * *"
+    - cron: "30 19 1 * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: turso-production-backup
+  cancel-in-progress: false
 
 jobs:
   backup:
+    name: Export and encrypt production database
     runs-on: ubuntu-latest
-    env:
-      TURSO_URL: ${{ secrets.TURSO_DATABASE_URL }}
-      TURSO_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
-      BACKUP_PASS: ${{ secrets.BACKUP_PASSPHRASE }}
-
+    timeout-minutes: 20
+    environment: production
     steps:
-      - name: Export & encrypt Turso database
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Turso CLI
+        run: |
+          curl -sSfL https://get.tur.so/install.sh | bash
+          echo "$HOME/.turso" >> "$GITHUB_PATH"
+          test -x "$HOME/.turso/turso"
+          "$HOME/.turso/turso" --version
+
+      - name: Export and encrypt database dump
+        env:
+          TURSO_API_TOKEN: ${{ secrets.TURSO_API_TOKEN }}
+          TURSO_DATABASE_URL: ${{ vars.TURSO_DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "$TURSO_URL" ] || [ -z "$TURSO_TOKEN" ] || [ -z "$BACKUP_PASS" ]; then
-            echo "Secret TURSO_DATABASE_URL, TURSO_AUTH_TOKEN, atau BACKUP_PASSPHRASE belum diset."
+          test -n "$BACKUP_ENCRYPTION_KEY" || { echo "Missing BACKUP_ENCRYPTION_KEY repository secret."; exit 1; }
+          test -n "$TURSO_DATABASE_URL" || { echo "Missing TURSO_DATABASE_URL variable in the production environment."; exit 1; }
+          expected_host="absensi-fast-faisal2504.aws-ap-southeast-1.turso.io"
+          actual_host="$(node -e 'try { process.stdout.write(new URL(process.env.TURSO_DATABASE_URL).hostname) } catch { process.exit(1) }')"
+          if [ "$actual_host" != "$expected_host" ]; then
+            echo "Refusing backup: production TURSO_DATABASE_URL does not match the verified production database."
             exit 1
           fi
-          HTTP_URL=$(echo "$TURSO_URL" | sed -E 's#^(libsql|wss)://#https://#; s#/+$##')
-          curl -fsSL -X POST "${HTTP_URL}/v2/pipeline" \
-            -H "Authorization: Bearer ${TURSO_TOKEN}" \
-            -H "Content-Type: application/json" \
-            -d '{
-              "requests": [
-                {"type":"execute","stmt":{"sql":"SELECT * FROM employees"}},
-                {"type":"execute","stmt":{"sql":"SELECT * FROM attendance_entries"}},
-                {"type":"execute","stmt":{"sql":"SELECT * FROM late_records"}},
-                {"type":"execute","stmt":{"sql":"SELECT * FROM app_kv"}},
-                {"type":"execute","stmt":{"sql":"SELECT * FROM bug_logs"}},
-                {"type":"close"}
-              ]
-            }' -o backup.json
-          openssl enc -aes-256-cbc -pbkdf2 -salt \
-            -in backup.json \
-            -out "turso-backup-$(date -u +%Y%m%d).json.enc" \
-            -pass env:BACKUP_PASS
-          rm -f backup.json
+          turso db show absensi-fast-faisal2504
+          mkdir -p backup
+          turso db shell absensi-fast-faisal2504 .dump |
+            openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 \
+              -pass env:BACKUP_ENCRYPTION_KEY \
+              -out "backup/turso-absensi-$(date -u +%Y%m%dT%H%M%SZ).sql.enc"
+          test -s backup/*.sql.enc
 
       - name: Upload encrypted backup artifact
         uses: actions/upload-artifact@v4
         with:
-          name: turso-encrypted-backup
-          path: "turso-backup-*.json.enc"
-          retention-days: 30
+          name: turso-absensi-encrypted-backup-${{ github.run_id }}
+          path: backup/*.sql.enc
+          if-no-files-found: error
+          retention-days: ${{ github.event.schedule == '30 19 1 * *' && 90 || 30 }}
+
+      - name: Save monthly encrypted backup as a GitHub Release
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '30 19 1 * *')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="turso-backup-$(date -u +%Y%m)-${GITHUB_RUN_ID}"
+          gh release create "$tag" backup/*.sql.enc \
+            --title "Encrypted Turso backup $(date -u +%Y-%m)" \
+            --notes "Automated monthly encrypted backup of the production Turso database. Restore requires the private BACKUP_ENCRYPTION_KEY secret."
