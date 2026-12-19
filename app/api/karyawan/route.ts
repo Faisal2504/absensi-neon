@@ -1,40 +1,51 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getRequestContext } from "@cloudflare/next-on-pages";
-import { AuthEnv, getSessionFromRequest } from "@/lib/auth-session";
+import { getRequestSession, isSameOriginRequest } from "@/lib/request-auth";
 import { readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
-async function isAdmin(req: NextRequest) {
-  const env = getRequestContext().env as unknown as AuthEnv;
-  const secret = env.AUTH_SESSION_SECRET?.trim();
-  if (!secret || secret.length < 32) return false;
-  const session = await getSessionFromRequest(req, secret);
-  return session?.role === "admin";
-}
+const NO_CACHE = { "Cache-Control": "no-store, no-cache, must-revalidate" };
 
 export async function GET(req: NextRequest) {
   try {
-    if (!await isAdmin(req)) {
-      return NextResponse.json({ ok: false, error: "Akses Admin diperlukan." }, { status: 401 });
+    const { session } = await getRequestSession(req);
+    if (session?.role !== "admin") {
+      return NextResponse.json(
+        { ok: false, error: "Akses Admin diperlukan." },
+        { status: 401, headers: NO_CACHE }
+      );
     }
-    const { state, updatedAt } = await readUnifiedState();
+    const { state, rev, updatedAt } = await readUnifiedState();
     const employees = state?.employees || [];
-    return NextResponse.json({ ok: true, employees, data: employees, updatedAt });
+    return NextResponse.json(
+      { ok: true, rev, employees, data: employees, updatedAt },
+      { headers: NO_CACHE }
+    );
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || "Turso karyawan GET gagal" },
-      { status: 500 }
+      { status: 500, headers: NO_CACHE }
     );
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    if (!await isAdmin(req)) {
-      return NextResponse.json({ ok: false, error: "Akses Admin diperlukan." }, { status: 401 });
+    const { session } = await getRequestSession(req);
+    if (session?.role !== "admin") {
+      return NextResponse.json(
+        { ok: false, error: "Akses Admin diperlukan." },
+        { status: 401, headers: NO_CACHE }
+      );
     }
+    if (!isSameOriginRequest(req)) {
+      return NextResponse.json(
+        { ok: false, error: "Permintaan lintas situs ditolak." },
+        { status: 403, headers: NO_CACHE }
+      );
+    }
+
     const body = await req.json();
     const { state: currentState } = await readUnifiedState();
     let nextEmployees = currentState?.employees || [];
@@ -54,7 +65,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const { state, updatedAt } = await writeUnifiedState({
+    const { state, rev, updatedAt } = await writeUnifiedState({
       state: {
         employees: nextEmployees,
         deletedEmployeeIds: body?.deletedEmployeeIds,
@@ -62,11 +73,15 @@ export async function POST(req: NextRequest) {
       },
       role: "admin",
     });
-    return NextResponse.json({ ok: true, employees: state.employees, updatedAt });
+
+    return NextResponse.json(
+      { ok: true, rev, employees: state.employees, updatedAt },
+      { headers: NO_CACHE }
+    );
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || "Turso karyawan POST gagal" },
-      { status: 500 }
+      { status: 500, headers: NO_CACHE }
     );
   }
 }
