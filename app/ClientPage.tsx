@@ -6757,20 +6757,6 @@ if (typeof window !== "undefined" && !(window as any)._adminToKaryawanLiveReady)
             </div>
           </div>
         </div>
-
-        {/* MODAL ANIMASI SELAMAT DATANG SETELAH LOGIN KARYAWAN BERHASIL */}
-        <div id="login-success-video-modal" className="fixed inset-0 z-[200] bg-black/95 hidden items-center justify-center">
-          <video
-            id="login-success-video"
-            className="w-full h-full object-contain max-h-screen"
-            playsInline
-            preload="auto"
-          >
-            <source src="/login-success-animation.mp4" type="video/mp4" />
-            Browser Anda tidak mendukung video.
-          </video>
-        </div>
-
       </div>
     </>
   );
