@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestSession, isSameOriginRequest } from "@/lib/request-auth";
-import { readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
+import {
+  readUnifiedState,
+  sanitizeForAdmin,
+  writeUnifiedState,
+} from "@/lib/turso-unified";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -9,16 +13,21 @@ export async function POST(req: NextRequest) {
   try {
     const { session } = await getRequestSession(req);
     if (session?.role !== "admin") {
-      return NextResponse.json({ ok: false, error: "Akses Admin diperlukan." }, { status: 401 });
+      return NextResponse.json(
+        { ok: false, error: "Akses Admin diperlukan." },
+        { status: 401 }
+      );
     }
     if (!isSameOriginRequest(req)) {
-      return NextResponse.json({ ok: false, error: "Permintaan lintas situs ditolak." }, { status: 403 });
+      return NextResponse.json(
+        { ok: false, error: "Permintaan lintas situs ditolak." },
+        { status: 403 }
+      );
     }
     const body = await req.json().catch(() => ({}));
     const requestedBuildNumber = String(body?.serverCode || "").match(/\d+$/)?.[0];
     const newCode = `MFR-BUILD-${requestedBuildNumber || Date.now()}`;
 
-    // SELALU pertahankan data & foto lama. Hanya update kode server jika diminta admin.
     const current = await readUnifiedState();
     const result = await writeUnifiedState({
       state: current.state,
@@ -34,7 +43,7 @@ export async function POST(req: NextRequest) {
         preserved: true,
         serverCode: result.serverCode,
         buildVersion: result.buildVersion,
-        state: result.state,
+        state: sanitizeForAdmin(result.state),
         updatedAt: result.updatedAtIso,
       },
       { headers: { "Cache-Control": "no-store" } }
