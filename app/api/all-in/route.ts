@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getRequestContext } from "@cloudflare/next-on-pages";
-import { AuthEnv, getSessionFromRequest } from "@/lib/auth-session";
+import { getRequestSession, isSameOriginRequest } from "@/lib/request-auth";
 import { readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
 
 export const runtime = "edge";
@@ -9,15 +8,9 @@ export const revalidate = 0;
 
 const NO_CACHE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0",
-  "Pragma": "no-cache",
-  "Expires": "0",
+  Pragma: "no-cache",
+  Expires: "0",
 };
-
-async function authenticatedSession(req: NextRequest) {
-  const env = getRequestContext().env as unknown as AuthEnv;
-  const secret = env.AUTH_SESSION_SECRET?.trim();
-  return secret && secret.length >= 32 ? getSessionFromRequest(req, secret) : null;
-}
 
 function publicState(state: Record<string, any>, empId: string) {
   const safe = { ...state };
@@ -25,16 +18,16 @@ function publicState(state: Record<string, any>, empId: string) {
   delete safe.restoredEmployeeIds;
   for (const key of ["employees", "karyawan"]) {
     if (!Array.isArray(safe[key])) continue;
-    safe[key] = safe[key].filter((employee: any) =>
-      String(employee?.id || employee?.empId || "") === empId
-    ).map((employee: any) => {
-      const copy = { ...employee };
-      delete copy.pin;
-      delete copy.pinCode;
-      delete copy.password;
-      delete copy.passcode;
-      return copy;
-    });
+    safe[key] = safe[key]
+      .filter((employee: any) => String(employee?.id || employee?.empId || "") === empId)
+      .map((employee: any) => {
+        const copy = { ...employee };
+        delete copy.pin;
+        delete copy.pinCode;
+        delete copy.password;
+        delete copy.passcode;
+        return copy;
+      });
   }
   delete safe.departureBoards;
   delete safe.departureBoardsUpdatedAt;
@@ -66,15 +59,24 @@ function adminState(state: Record<string, any>) {
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await authenticatedSession(req);
+    const { session } = await getRequestSession(req);
     if (!session) {
-      return NextResponse.json({ ok: false, error: "Sesi login diperlukan." }, { status: 401, headers: NO_CACHE_HEADERS });
+      return NextResponse.json(
+        { ok: false, error: "Sesi login diperlukan." },
+        { status: 401, headers: NO_CACHE_HEADERS }
+      );
     }
     const result = await readUnifiedState();
-    return NextResponse.json({
-      ...result,
-      state: session.role === "admin" ? adminState(result.state) : publicState(result.state, session.empId || ""),
-    }, { headers: NO_CACHE_HEADERS });
+    return NextResponse.json(
+      {
+        ...result,
+        state:
+          session.role === "admin"
+            ? adminState(result.state)
+            : publicState(result.state, session.empId || ""),
+      },
+      { headers: NO_CACHE_HEADERS }
+    );
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || "Gagal memuat state terpadu" },
@@ -85,12 +87,24 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await authenticatedSession(req);
+    const { session } = await getRequestSession(req);
     if (!session) {
-      return NextResponse.json({ ok: false, error: "Sesi login diperlukan." }, { status: 401, headers: NO_CACHE_HEADERS });
+      return NextResponse.json(
+        { ok: false, error: "Sesi login diperlukan." },
+        { status: 401, headers: NO_CACHE_HEADERS }
+      );
     }
     if (session.role !== "admin") {
-      return NextResponse.json({ ok: false, error: "Akses Admin diperlukan." }, { status: 403, headers: NO_CACHE_HEADERS });
+      return NextResponse.json(
+        { ok: false, error: "Akses Admin diperlukan." },
+        { status: 403, headers: NO_CACHE_HEADERS }
+      );
+    }
+    if (!isSameOriginRequest(req)) {
+      return NextResponse.json(
+        { ok: false, error: "Permintaan lintas situs ditolak." },
+        { status: 403, headers: NO_CACHE_HEADERS }
+      );
     }
     const body = await req.json();
     const result = await writeUnifiedState({
@@ -100,7 +114,10 @@ export async function POST(req: NextRequest) {
       serverCode: body?.serverCode,
       canonicalUrl: body?.canonicalUrl,
     });
-    return NextResponse.json({ ...result, state: adminState(result.state) }, { headers: NO_CACHE_HEADERS });
+    return NextResponse.json(
+      { ...result, state: adminState(result.state) },
+      { headers: NO_CACHE_HEADERS }
+    );
   } catch (err: any) {
     return NextResponse.json(
       { ok: false, error: err?.message || "Gagal menyimpan state terpadu" },
