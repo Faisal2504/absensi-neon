@@ -211,33 +211,124 @@ export interface ParsedScheduleRow {
   announcement: string;
 }
 
+const BINARY_CTRL_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]/;
+const IMAGE_META_RE = /(?:JFIF|Exif|Picasa|ICC_PROFILE|Adobe\s*Photoshop|C2PA|OCSP\s*Responder|pki\.goog|Media\s*Services|IHDR|IDAT|IEND|RIFF.{0,8}WEBP|ftyp(?:mp4|isom|heic))/i;
+const AUTO_IMPORT_EMP_ID_RE = /^emp_\d{10,}_\d+$/i;
+
+export function isBinaryText(value: unknown): boolean {
+  const s = String(value ?? "");
+  if (!s) return false;
+  return BINARY_CTRL_RE.test(s) || IMAGE_META_RE.test(s);
+}
+
+export function isAutoImportEmpId(id: unknown): boolean {
+  return AUTO_IMPORT_EMP_ID_RE.test(String(id ?? "").trim());
+}
+
+export function isGarbageEmployeeEntry(emp: any): boolean {
+  if (!emp || typeof emp !== "object") return false;
+  const id = String(emp.id ?? "").trim();
+  const name = String(emp.name ?? "").trim();
+  if (!name) return isAutoImportEmpId(id);
+  if (isBinaryText(name) || name.length > 100) return true;
+  if (isAutoImportEmpId(id)) {
+    const hasWord = /[A-Za-z]{3,}/.test(name);
+    const hasBadChars = /[<>\\{}[\]|^~`=*$%#@!?;]/.test(name);
+    const nonAsciiCount = (name.match(/[^\x20-\x7E]/g) || []).length;
+    if (!hasWord || hasBadChars || nonAsciiCount > 2) return true;
+  }
+  return false;
+}
+
+export function sanitizeShiftText(value: unknown, fallback = "Pagi"): string {
+  const s = String(value ?? "").trim();
+  if (!s || isBinaryText(s) || s.length > 40) return fallback;
+  return s;
+}
+
+export function sanitizeTimeText(value: unknown, fallback: string): string {
+  const s = String(value ?? "").trim().replace(".", ":");
+  if (!s || isBinaryText(s)) return fallback;
+  const m = s.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return fallback;
+  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+
+export function sanitizePlainText(value: unknown, fallback = "", maxLen = 160): string {
+  const s = String(value ?? "").trim();
+  if (!s || isBinaryText(s) || s.length > maxLen) return fallback;
+  return s;
+}
+
+export function sanitizeScheduleRow(row: ParsedScheduleRow, defaultDate: string): ParsedScheduleRow | null {
+  const empId = sanitizePlainText(row.empId, "", 80);
+  const empName = sanitizePlainText(row.empName, "", 80);
+  if (!empName && !empId) return null;
+  if (empName && isGarbageEmployeeEntry({ id: empId || "emp_9999999999999_1", name: empName })) {
+    return null;
+  }
+  const dateRaw = sanitizePlainText(row.dateKey, defaultDate, 20);
+  const dateKey = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw) ? dateRaw : defaultDate;
+  return {
+    empId,
+    empName,
+    dateKey,
+    shift: sanitizeShiftText(row.shift, "Pagi"),
+    timeIn: sanitizeTimeText(row.timeIn, "08:00"),
+    timeOut: sanitizeTimeText(row.timeOut, "17:00"),
+    route: sanitizePlainText(row.route, "", 120),
+    announcement: sanitizePlainText(row.announcement, "", 300),
+  };
+}
+
 export function parseScheduleTextFlexible(rawText: string, defaultDate: string): ParsedScheduleRow[] {
   const txt = String(rawText || "").trim();
   if (!txt) return [];
+  if (isBinaryText(txt.slice(0, 16384)) || isBinaryText(txt.slice(-8192))) {
+    return [];
+  }
+
+  const MAX_ROWS = 500;
   const rows: ParsedScheduleRow[] = [];
 
   if (txt.startsWith("[") || txt.startsWith("{")) {
     try {
       const parsed = JSON.parse(txt);
-      const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.rows) ? parsed.rows : Array.isArray(parsed?.schedules) ? parsed.schedules : [];
+      const arr = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.rows)
+          ? parsed.rows
+          : Array.isArray(parsed?.schedules)
+            ? parsed.schedules
+            : [];
       for (const item of arr) {
+        if (rows.length >= MAX_ROWS) break;
         if (!item || typeof item !== "object") continue;
-        rows.push({
-          empId: String(item.empId || item.id || item.nik || "").trim(),
-          empName: String(item.empName || item.nama || item.karyawan || item.name || "").trim(),
-          dateKey: String(item.dateKey || item.tanggal || item.date || defaultDate).trim(),
-          shift: String(item.shift || item.jadwal || "Pagi").trim(),
-          timeIn: String(item.timeIn || item.masuk || item.keberangkatan || item.start || "08:00").trim(),
-          timeOut: String(item.timeOut || item.pulang || item.end || "17:00").trim(),
-          route: String(item.route || item.rute || item.tujuan || item.armada || "").trim(),
-          announcement: String(item.announcement || item.pengumuman || item.keterangan || "").trim(),
-        });
+        const clean = sanitizeScheduleRow(
+          {
+            empId: String(item.empId || item.id || item.nik || "").trim(),
+            empName: String(item.empName || item.nama || item.karyawan || item.name || "").trim(),
+            dateKey: String(item.dateKey || item.tanggal || item.date || defaultDate).trim(),
+            shift: String(item.shift || item.jadwal || "Pagi").trim(),
+            timeIn: String(item.timeIn || item.masuk || item.keberangkatan || item.start || "08:00").trim(),
+            timeOut: String(item.timeOut || item.pulang || item.end || "17:00").trim(),
+            route: String(item.route || item.rute || item.tujuan || item.armada || "").trim(),
+            announcement: String(item.announcement || item.pengumuman || item.keterangan || "").trim(),
+          },
+          defaultDate
+        );
+        if (clean) rows.push(clean);
       }
-      return rows.filter((r) => r.empName || r.empId);
-    } catch (_) {}
+      return rows;
+    } catch (_) {
+      return [];
+    }
   }
 
-  const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = txt.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0 && l.length <= 2000);
   if (lines.length === 0) return [];
   const sep = lines[0].includes("\t") ? "\t" : lines[0].includes(";") ? ";" : lines[0].includes("|") ? "|" : ",";
   const splitLine = (l: string) => l.split(sep).map((c) => c.replace(/^["']|["']$/g, "").trim());
@@ -256,22 +347,21 @@ export function parseScheduleTextFlexible(rawText: string, defaultDate: string):
   const iAnn = hasHeader ? idxOf(/pengumuman|keterangan|catatan|info|note/) : 5;
 
   const startIdx = hasHeader ? 1 : 0;
-  for (let i = startIdx; i < lines.length; i++) {
+  for (let i = startIdx; i < lines.length && rows.length < MAX_ROWS; i++) {
     const cols = splitLine(lines[i]);
     if (cols.length === 0) continue;
-    const empName = iName >= 0 ? cols[iName] || "" : cols[0] || "";
-    const empId = iId >= 0 ? cols[iId] || "" : "";
-    if (!empName && !empId) continue;
-    rows.push({
-      empId,
-      empName,
-      dateKey: (iDate >= 0 && cols[iDate]) ? cols[iDate] : defaultDate,
-      shift: (iShift >= 0 && cols[iShift]) ? cols[iShift] : "Pagi",
-      timeIn: (iIn >= 0 && cols[iIn]) ? cols[iIn] : "08:00",
-      timeOut: (iOut >= 0 && cols[iOut]) ? cols[iOut] : "17:00",
-      route: (iRoute >= 0 && cols[iRoute]) ? cols[iRoute] : "",
-      announcement: (iAnn >= 0 && cols[iAnn]) ? cols[iAnn] : "",
-    });
+    const rawRow: ParsedScheduleRow = {
+      empId: iId >= 0 ? cols[iId] || "" : "",
+      empName: iName >= 0 ? cols[iName] || "" : cols[0] || "",
+      dateKey: iDate >= 0 && cols[iDate] ? cols[iDate] : defaultDate,
+      shift: iShift >= 0 && cols[iShift] ? cols[iShift] : "Pagi",
+      timeIn: iIn >= 0 && cols[iIn] ? cols[iIn] : "08:00",
+      timeOut: iOut >= 0 && cols[iOut] ? cols[iOut] : "17:00",
+      route: iRoute >= 0 && cols[iRoute] ? cols[iRoute] : "",
+      announcement: iAnn >= 0 && cols[iAnn] ? cols[iAnn] : "",
+    };
+    const clean = sanitizeScheduleRow(rawRow, defaultDate);
+    if (clean) rows.push(clean);
   }
   return rows;
 }
