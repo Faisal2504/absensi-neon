@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getRequestContext } from "@cloudflare/next-on-pages";
+import { getRuntimeAuthEnv } from "@/lib/request-auth";
 import {
   AdminPinVerifier,
-  AuthEnv,
   createAdminPinVerifier,
   getSessionFromRequest,
   verifyAdminPin,
@@ -18,18 +17,27 @@ export async function POST(request: NextRequest) {
   try {
     const origin = request.headers.get("Origin");
     if (origin && origin !== request.nextUrl.origin) {
-      return NextResponse.json({ ok: false, error: "Permintaan tidak diizinkan." }, { status: 403, headers: noCache });
+      return NextResponse.json(
+        { ok: false, error: "Permintaan tidak diizinkan." },
+        { status: 403, headers: noCache }
+      );
     }
 
-    const env = getRequestContext().env as unknown as AuthEnv;
+    const env = getRuntimeAuthEnv();
     const secret = env.AUTH_SESSION_SECRET?.trim();
     if (!secret || secret.length < 32) {
-      return NextResponse.json({ ok: false, error: "Secret sesi server belum dikonfigurasi dengan benar." }, { status: 503, headers: noCache });
+      return NextResponse.json(
+        { ok: false, error: "Secret sesi server belum dikonfigurasi dengan benar." },
+        { status: 503, headers: noCache }
+      );
     }
 
     const session = await getSessionFromRequest(request, secret);
     if (session?.role !== "admin") {
-      return NextResponse.json({ ok: false, error: "Sesi Admin diperlukan." }, { status: 401, headers: noCache });
+      return NextResponse.json(
+        { ok: false, error: "Sesi Admin diperlukan." },
+        { status: 401, headers: noCache }
+      );
     }
 
     const body = await request.json().catch(() => null);
@@ -38,11 +46,14 @@ export async function POST(request: NextRequest) {
     if (!currentPin || currentPin.length > 64 || newPin.length < 16 || newPin.length > 64) {
       return NextResponse.json(
         { ok: false, error: "PIN saat ini wajib diisi; PIN baru harus 16–64 karakter." },
-        { status: 400, headers: noCache },
+        { status: 400, headers: noCache }
       );
     }
     if (currentPin === newPin) {
-      return NextResponse.json({ ok: false, error: "PIN baru harus berbeda dari PIN saat ini." }, { status: 400, headers: noCache });
+      return NextResponse.json(
+        { ok: false, error: "PIN baru harus berbeda dari PIN saat ini." },
+        { status: 400, headers: noCache }
+      );
     }
 
     const { state } = await readUnifiedState();
@@ -56,16 +67,22 @@ export async function POST(request: NextRequest) {
       if (configuredPin.length < 16) {
         return NextResponse.json(
           { ok: false, error: "PIN admin awal belum tersedia di secret Production Cloudflare." },
-          { status: 503, headers: noCache },
+          { status: 503, headers: noCache }
         );
       }
       currentPinIsValid = currentPin === configuredPin;
     }
     if (!currentPinIsValid) {
-      return NextResponse.json({ ok: false, error: "PIN Admin saat ini salah." }, { status: 401, headers: noCache });
+      return NextResponse.json(
+        { ok: false, error: "PIN Admin saat ini salah." },
+        { status: 401, headers: noCache }
+      );
     }
 
-    const nextSettings = { ...settings, adminPinVerifier: await createAdminPinVerifier(newPin, secret) };
+    const nextSettings = {
+      ...settings,
+      adminPinVerifier: await createAdminPinVerifier(newPin, secret),
+    };
     delete nextSettings.adminPin;
     delete nextSettings.adminPassword;
     await writeUnifiedState({
@@ -77,7 +94,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : "PIN Admin gagal diperbarui." },
-      { status: 500, headers: noCache },
+      { status: 500, headers: noCache }
     );
   }
 }
