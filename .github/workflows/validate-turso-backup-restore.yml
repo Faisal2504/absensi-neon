@@ -47,9 +47,9 @@ jobs:
             -in "$encrypted_file" -out "$workdir/restore.sql"
           test -s "$workdir/restore.sql"
           sqlite3 "$workdir/restore-test.db" < "$workdir/restore.sql"
-          sqlite3 "$workdir/restore-test.db" "SELECT name FROM sqlite_master WHERE type='table' AND name='absensi_store';" | grep -qx 'absensi_store'
-          row_count="$(sqlite3 "$workdir/restore-test.db" "SELECT COUNT(*) FROM absensi_store;")"
+          sqlite3 "$workdir/restore-test.db" "SELECT name FROM sqlite_master WHERE type='table' AND name='app_state';" | grep -qx 'app_state'
+          row_count="$(sqlite3 "$workdir/restore-test.db" "SELECT COUNT(*) FROM app_state;")"
           echo "Restore validation successful."
-          echo "Verified table: absensi_store"
+          echo "Verified table: app_state"
           echo "Stored records: $row_count"
           echo "This was a temporary local restore. Production database was not accessed or changed."
