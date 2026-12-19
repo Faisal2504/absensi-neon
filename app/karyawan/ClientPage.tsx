@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 
 declare global {
   interface Window {
@@ -58,12 +58,6 @@ export default function KaryawanQrLogoSync() {
       existing.addEventListener('load', jalankan);
       return () => existing.removeEventListener('load', jalankan);
     }
-
-    const script = document.createElement('script');
-    script.async = true;
-    script.setAttribute('data-murinda-karyawan-script', '1');
-    script.onload = jalankan;
-    document.body.appendChild(script);
   }, []);
 
   return null;
