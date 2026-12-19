@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getRequestContext } from "@cloudflare/next-on-pages";
+import { getRuntimeAuthEnv } from "@/lib/request-auth";
 import { AuthEnv, getSessionFromRequest } from "@/lib/auth-session";
 
 export const runtime = "edge";
@@ -27,7 +27,7 @@ async function requireAdmin(request: NextRequest, env: ImageKitEnv) {
 
 export async function POST(request: NextRequest) {
   try {
-    const env = getRequestContext().env as unknown as ImageKitEnv;
+    const env = getRuntimeAuthEnv() as ImageKitEnv;
     const origin = request.headers.get("origin");
     if (!origin || origin !== new URL(request.url).origin) {
       return json({ ok: false, error: "Permintaan lintas situs ditolak." }, 403);
@@ -39,9 +39,15 @@ export async function POST(request: NextRequest) {
     const endpoint = env.IMAGEKIT_URL_ENDPOINT?.trim() || "";
     const publicKey = env.IMAGEKIT_PUBLIC_KEY?.trim() || "";
     const privateKey = env.IMAGEKIT_PRIVATE_KEY?.trim() || "";
-    if (!/^https:\/\/ik\.imagekit\.io\/[a-zA-Z0-9_-]+\/?$/.test(endpoint) ||
-        !publicKey || !privateKey) {
-      return json({ ok: false, error: "Konfigurasi ImageKit belum lengkap atau URL Endpoint tidak valid." }, 503);
+    if (
+      !/^https:\/\/ik\.imagekit\.io\/[a-zA-Z0-9_-]+\/?$/.test(endpoint) ||
+      !publicKey ||
+      !privateKey
+    ) {
+      return json(
+        { ok: false, error: "Konfigurasi ImageKit belum lengkap atau URL Endpoint tidak valid." },
+        503
+      );
     }
 
     const token = crypto.randomUUID();
@@ -51,12 +57,14 @@ export async function POST(request: NextRequest) {
       new TextEncoder().encode(privateKey),
       { name: "HMAC", hash: "SHA-1" },
       false,
-      ["sign"],
+      ["sign"]
     );
     const signatureBytes = new Uint8Array(
-      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token + expire)),
+      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(token + expire))
     );
-    const signature = Array.from(signatureBytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const signature = Array.from(signatureBytes, (byte) =>
+      byte.toString(16).padStart(2, "0")
+    ).join("");
 
     return json({
       token,
