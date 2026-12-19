@@ -37,7 +37,7 @@ function createAutoMigrateClient(cfg: any) {
           if (!cols.includes("updated_at")) {
             await origExec(`ALTER TABLE app_state ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0`);
           }
-        } catch (err) {
+        } catch {
           schemaPromise = null;
         }
       })();
@@ -59,7 +59,6 @@ function createAutoMigrateClient(cfg: any) {
   return raw;
 }
 
-
 export type AuthRole = "admin" | "employee";
 export type AuthSession = {
   role: AuthRole;
@@ -79,6 +78,8 @@ export type AdminPinVerifier = {
 export type AuthEnv = {
   TURSO_DATABASE_URL?: string;
   TURSO_AUTH_TOKEN?: string;
+  LIBSQL_DATABASE_URL?: string;
+  LIBSQL_AUTH_TOKEN?: string;
   AUTH_SESSION_SECRET?: string;
   FAST_ABSENSI_ADMIN_PIN?: string;
 };
@@ -94,7 +95,7 @@ function toBase64Url(bytes: Uint8Array): string {
 
 function fromBase64Url(value: string): Uint8Array {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
-  const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+  const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
   const binary = atob(padded);
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
@@ -105,7 +106,7 @@ async function signingKey(secret: string): Promise<CryptoKey> {
     new TextEncoder().encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["sign", "verify"],
+    ["sign", "verify"]
   );
 }
 
@@ -119,7 +120,7 @@ export async function createAdminPinVerifier(pin: string, secret: string): Promi
 export async function verifyAdminPin(
   pin: string,
   verifier: AdminPinVerifier | null | undefined,
-  secret: string,
+  secret: string
 ): Promise<boolean> {
   if (!verifier || verifier.version !== 1 || !verifier.salt || !verifier.hash) return false;
   try {
@@ -127,7 +128,7 @@ export async function verifyAdminPin(
       "HMAC",
       await signingKey(secret),
       fromBase64Url(verifier.hash).buffer as ArrayBuffer,
-      new TextEncoder().encode(`${verifier.salt}.${pin}`),
+      new TextEncoder().encode(`${verifier.salt}.${pin}`)
     );
   } catch {
     return false;
@@ -136,7 +137,11 @@ export async function verifyAdminPin(
 
 export async function createSessionToken(session: AuthSession, secret: string): Promise<string> {
   const payload = toBase64Url(new TextEncoder().encode(JSON.stringify(session)));
-  const signature = await crypto.subtle.sign("HMAC", await signingKey(secret), new TextEncoder().encode(payload));
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    await signingKey(secret),
+    new TextEncoder().encode(payload)
+  );
   return payload + "." + toBase64Url(new Uint8Array(signature));
 }
 
@@ -148,12 +153,20 @@ export async function readSessionToken(token: string, secret: string): Promise<A
       "HMAC",
       await signingKey(secret),
       fromBase64Url(signature).buffer as ArrayBuffer,
-      new TextEncoder().encode(payload),
+      new TextEncoder().encode(payload)
     );
     if (!valid) return null;
-    const session = JSON.parse(new TextDecoder().decode(fromBase64Url(payload).buffer as ArrayBuffer)) as AuthSession;
-    if (!session || !["admin", "employee"].includes(session.role) ||
-        !Number.isFinite(session.exp) || session.exp <= Math.floor(Date.now() / 1000)) return null;
+    const session = JSON.parse(
+      new TextDecoder().decode(fromBase64Url(payload).buffer as ArrayBuffer)
+    ) as AuthSession;
+    if (
+      !session ||
+      !["admin", "employee"].includes(session.role) ||
+      !Number.isFinite(session.exp) ||
+      session.exp <= Math.floor(Date.now() / 1000)
+    ) {
+      return null;
+    }
     if (session.role === "employee" && (!session.empId || !session.empName)) return null;
     if (session.role === "admin" && !session.adminId) return null;
     return session;
@@ -172,18 +185,24 @@ export function clearSessionCookie(): string {
 
 export function getSessionFromRequest(request: Request, secret: string): Promise<AuthSession | null> {
   const cookie = request.headers.get("Cookie") || "";
-  const token = cookie.split(";").map((part) => part.trim())
-    .find((part) => part.startsWith(COOKIE_NAME + "="))?.slice(COOKIE_NAME.length + 1);
+  const token = cookie
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(COOKIE_NAME + "="))
+    ?.slice(COOKIE_NAME.length + 1);
   return token ? readSessionToken(token, secret) : Promise.resolve(null);
 }
 
-/**
- * Read the canonical application state row used by /api/sync.
- */
 export async function readPrimaryState(env: AuthEnv): Promise<Record<string, any>> {
-  const url = env.TURSO_DATABASE_URL?.trim();
-  const authToken = env.TURSO_AUTH_TOKEN?.trim();
-  if (!url || !authToken) throw new Error("Konfigurasi koneksi database belum tersedia.");
+  const url = (env.TURSO_DATABASE_URL || env.LIBSQL_DATABASE_URL || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  const authToken = (env.TURSO_AUTH_TOKEN || env.LIBSQL_AUTH_TOKEN || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  if (!url || !authToken) {
+    throw new Error("Konfigurasi koneksi database belum tersedia.");
+  }
 
   const client = createAutoMigrateClient({ url, authToken });
   try {
@@ -193,7 +212,9 @@ export async function readPrimaryState(env: AuthEnv): Promise<Record<string, any
     });
 
     if (!result.rows.length) {
-      throw new Error("Data sinkronisasi utama belum tersedia. Buka aplikasi dan pastikan sinkronisasi server selesai sebelum login.");
+      throw new Error(
+        "Data sinkronisasi utama belum tersedia. Buka aplikasi dan pastikan sinkronisasi server selesai sebelum login."
+      );
     }
 
     const raw = result.rows[0].data;
@@ -208,5 +229,8 @@ export async function readPrimaryState(env: AuthEnv): Promise<Record<string, any
 }
 
 export function cleanCredential(value: unknown): string {
-  return String(value ?? "").trim().replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  return String(value ?? "")
+    .trim()
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .toUpperCase();
 }
