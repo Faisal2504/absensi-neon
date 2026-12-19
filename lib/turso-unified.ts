@@ -384,6 +384,7 @@ export async function getUnifiedMeta() {
     serverCode: String(row.server_code || DEFAULT_SERVER_CODE),
     canonicalUrl: normalizeCanonicalOrigin(row.canonical_url),
     updatedAt,
+    updatedAtIso: updatedAt > 0 ? new Date(updatedAt).toISOString() : new Date().toISOString(),
     serverTime: Date.now(),
   };
 }
@@ -408,6 +409,7 @@ export async function readUnifiedStateIfChanged(clientRev = 0) {
       serverCode: DEFAULT_SERVER_CODE,
       canonicalUrl: DEFAULT_CANONICAL_URL,
       updatedAt: 0,
+      updatedAtIso: new Date().toISOString(),
       serverTime: Date.now(),
       state: normalizeState({}),
     };
@@ -423,6 +425,7 @@ export async function readUnifiedStateIfChanged(clientRev = 0) {
     serverCode: String(row.server_code || DEFAULT_SERVER_CODE),
     canonicalUrl: normalizeCanonicalOrigin(row.canonical_url),
     updatedAt,
+    updatedAtIso: updatedAt > 0 ? new Date(updatedAt).toISOString() : new Date().toISOString(),
     serverTime: Date.now(),
   };
 
@@ -497,6 +500,7 @@ export async function writeUnifiedStateAtomic(
         serverCode: nextServerCode,
         canonicalUrl: nextCanonical,
         updatedAt: now,
+        updatedAtIso: new Date(now).toISOString(),
         serverTime: now,
         state: rawNext,
       };
@@ -579,15 +583,4 @@ export async function checkTursoHealth() {
     };
   } catch (err: any) {
     return {
-      ok: false,
-      healthy: false,
-      connected: false,
-      driver: "turso-unified-1jalur",
-      latencyMs: Date.now() - start,
-      error: err?.message || "Koneksi Turso gagal",
-      timestamp: new Date().toISOString(),
-    };
-  }
-}
-
-export async function purgePhotoEverywhereInTurso(p
+      ok:
