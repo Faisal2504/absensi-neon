@@ -1,5 +1,6 @@
 import './globals.css';
 import type { Metadata, Viewport } from 'next';
+import type { ReactNode } from 'react';
 
 export const metadata: Metadata = {
   title: 'Absensi Neon',
@@ -16,6 +17,11 @@ export const viewport: Viewport = {
   themeColor: '#1d4ed8',
 };
 
+export default function RootLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
   return (
     <html lang="id">
       <head>
@@ -34,8 +40,7 @@ export const viewport: Viewport = {
           }}
         />
       </head>
-      <body>
-<SmartRecoveryListener />{children}</body>
+      <body>{children}</body>
     </html>
   );
 }
