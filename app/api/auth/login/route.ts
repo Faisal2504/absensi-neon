@@ -1,25 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getRequestContext } from "@cloudflare/next-on-pages";
-import { AdminPinVerifier, AuthEnv, AuthSession, cleanCredential, createSessionToken, readPrimaryState, SESSION_SECONDS, sessionCookie, verifyAdminPin } from "@/lib/auth-session";
+import { getRuntimeAuthEnv } from "@/lib/request-auth";
+import {
+  AdminPinVerifier,
+  AuthSession,
+  cleanCredential,
+  createSessionToken,
+  readPrimaryState,
+  SESSION_SECONDS,
+  sessionCookie,
+  verifyAdminPin,
+} from "@/lib/auth-session";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
   try {
-    const env = getRequestContext().env as unknown as AuthEnv;
+    const env = getRuntimeAuthEnv();
     const secret = env.AUTH_SESSION_SECRET?.trim();
     if (!secret || secret.length < 32) {
       return NextResponse.json(
         { ok: false, error: "Secret sesi server belum dikonfigurasi dengan benar." },
-        { status: 503, headers: { "Cache-Control": "no-store" } },
+        { status: 503, headers: { "Cache-Control": "no-store" } }
       );
     }
     const body = await request.json().catch(() => null);
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return NextResponse.json(
         { ok: false, error: "Data login tidak valid." },
-        { status: 400, headers: { "Cache-Control": "no-store" } },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }
 
@@ -29,13 +38,13 @@ export async function POST(request: NextRequest) {
     if (rawPin.length > 64) {
       return NextResponse.json(
         { ok: false, error: "PIN terlalu panjang." },
-        { status: 400, headers: { "Cache-Control": "no-store" } },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }
     if (!rawPin || (role !== "admin" && role !== "employee") || (role === "employee" && !pin)) {
       return NextResponse.json(
         { ok: false, error: "Data login tidak lengkap." },
-        { status: 400, headers: { "Cache-Control": "no-store" } },
+        { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }
 
@@ -51,7 +60,7 @@ export async function POST(request: NextRequest) {
         if (configuredPin.length < 16) {
           return NextResponse.json(
             { ok: false, error: "FAST_ABSENSI_ADMIN_PIN harus diatur sebagai secret server minimal 16 karakter." },
-            { status: 503, headers: { "Cache-Control": "no-store" } },
+            { status: 503, headers: { "Cache-Control": "no-store" } }
           );
         }
         pinIsValid = rawPin === configuredPin;
@@ -59,7 +68,7 @@ export async function POST(request: NextRequest) {
       if (!pinIsValid) {
         return NextResponse.json(
           { ok: false, error: "PIN Admin salah." },
-          { status: 401, headers: { "Cache-Control": "no-store" } },
+          { status: 401, headers: { "Cache-Control": "no-store" } }
         );
       }
     }
@@ -77,7 +86,7 @@ export async function POST(request: NextRequest) {
       if (!query) {
         return NextResponse.json(
           { ok: false, error: "ID atau nama karyawan wajib diisi." },
-          { status: 400, headers: { "Cache-Control": "no-store" } },
+          { status: 400, headers: { "Cache-Control": "no-store" } }
         );
       }
       const q = cleanCredential(query);
@@ -92,11 +101,17 @@ export async function POST(request: NextRequest) {
       if (!match) {
         return NextResponse.json(
           { ok: false, error: "ID/Nama Karyawan atau Kode PIN tidak cocok." },
-          { status: 401, headers: { "Cache-Control": "no-store" } },
+          { status: 401, headers: { "Cache-Control": "no-store" } }
         );
       }
       const now = Math.floor(Date.now() / 1000);
-      session = { role: "employee", empId: String(match.id), empName: String(match.name || ""), iat: now, exp: now + SESSION_SECONDS };
+      session = {
+        role: "employee",
+        empId: String(match.id),
+        empName: String(match.name || ""),
+        iat: now,
+        exp: now + SESSION_SECONDS,
+      };
       publicUser = { role: "employee", empId: session.empId!, empName: session.empName! };
     }
 
@@ -108,7 +123,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     return NextResponse.json(
       { ok: false, error: error instanceof Error ? error.message : "Login server gagal." },
-      { status: 500, headers: { "Cache-Control": "no-store" } },
+      { status: 500, headers: { "Cache-Control": "no-store" } }
     );
   }
 }
