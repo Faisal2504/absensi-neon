@@ -583,4 +583,167 @@ export async function checkTursoHealth() {
     };
   } catch (err: any) {
     return {
-      ok:
+      ok: false,
+      healthy: false,
+      connected: false,
+      driver: "turso-unified-1jalur",
+      latencyMs: Date.now() - start,
+      error: err?.message || "Koneksi Turso gagal",
+      timestamp: new Date().toISOString(),
+    };
+  }
+}
+
+export async function purgePhotoEverywhereInTurso(params: {
+  id?: string;
+  recordId?: string;
+  nik?: string;
+  tanggal?: string;
+  date?: string;
+  side?: "in" | "out" | "izin" | "both" | "all" | string;
+  photoUrl?: string;
+  url?: string;
+  fileId?: string;
+  photos?: Array<{
+    recordId?: string;
+    side?: "in" | "out" | "izin" | "both" | "all" | string;
+    photoUrl?: string;
+    fileId?: string;
+  }>;
+  purgeAll?: boolean;
+} = {}) {
+  const targets = params.photos?.length
+    ? params.photos
+    : [{
+        recordId: params.recordId || params.id,
+        side: params.side,
+        photoUrl: params.photoUrl || params.url,
+        fileId: params.fileId,
+      }];
+
+  const photoFields = [
+    { side: "in", field: "photoIn" },
+    { side: "out", field: "photoOut" },
+    { side: "izin", field: "izinPhoto" },
+  ] as const;
+
+  const applyPurgeToState = (state: Record<string, any>) => {
+    const deletedPhotoKeys = new Set(
+      Array.isArray(state.deletedPhotoKeys) ? state.deletedPhotoKeys.map(String) : []
+    );
+    const purgedPhotoUrls = new Set(
+      Array.isArray(state.purgedPhotoUrls) ? state.purgedPhotoUrls.map(String) : []
+    );
+    let purgedCount = 0;
+    let changed = false;
+
+    const records = Array.isArray(state.records) ? state.records : [];
+    const nextRecords = records.map((record: any) => {
+      if (!record || typeof record !== "object") return record;
+      let updated = record;
+
+      for (const target of targets) {
+        const targetId = String(target.recordId || (target === targets[0] ? params.id : "") || "").trim();
+        const targetUrl = String(target.photoUrl || "").trim();
+        const targetFileId = String(target.fileId || "").trim();
+        const targetNik = String(target === targets[0] ? params.nik || "" : "").trim();
+        const targetDate = String(target === targets[0] ? params.tanggal || params.date || "" : "").trim();
+        const matchesRecord = Boolean(
+          params.purgeAll ||
+          (targetId && String(record.id || "") === targetId) ||
+          (targetNik &&
+            targetDate &&
+            String(record.nik || record.empId || "") === targetNik &&
+            String(record.tanggal || record.date || record.dateKey || "") === targetDate)
+        );
+
+        for (const photo of photoFields) {
+          const field = photo.field;
+          const fileIdField = `${field}FileId`;
+          const matchesPhoto =
+            (targetUrl && String(record[field] || "") === targetUrl) ||
+            (targetFileId && String(record[fileIdField] || "") === targetFileId);
+          const matchesSide =
+            !target.side ||
+            target.side === "both" ||
+            target.side === "all" ||
+            target.side === photo.side;
+
+          if (!matchesSide || (!params.purgeAll && !matchesRecord && !matchesPhoto)) continue;
+
+          if (targetUrl && matchesRecord && !purgedPhotoUrls.has(targetUrl)) {
+            purgedPhotoUrls.add(targetUrl);
+            changed = true;
+          }
+
+          if (!updated[field] && !updated[fileIdField]) continue;
+
+          const oldPhotoVal = String(updated[field] || "");
+          updated = {
+            ...updated,
+            [field]: "",
+            [fileIdField]: "",
+            [`_${field}Deleted`]: true,
+          };
+          if (record.id) deletedPhotoKeys.add(`${record.id}:${photo.side}`);
+          if (oldPhotoVal) purgedPhotoUrls.add(oldPhotoVal);
+          purgedCount += 1;
+          changed = true;
+        }
+      }
+
+      return updated;
+    });
+
+    return {
+      changed,
+      purgedCount,
+      nextState: {
+        ...state,
+        records: nextRecords,
+        deletedPhotoKeys: Array.from(deletedPhotoKeys).slice(-5000),
+        purgedPhotoUrls: Array.from(purgedPhotoUrls).slice(-5000),
+      },
+    };
+  };
+
+  const current = await readUnifiedState();
+  const preview = applyPurgeToState(current.state);
+  if (!preview.changed) {
+    return { ok: true, purgedCount: 0 };
+  }
+
+  let finalPurgedCount = 0;
+  await writeUnifiedStateAtomic((cur) => {
+    const result = applyPurgeToState(cur);
+    finalPurgedCount = result.purgedCount;
+    return result.nextState;
+  });
+
+  return { ok: true, purgedCount: finalPurgedCount };
+}
+
+export async function tursoPipeline(
+  statements: Array<string | { sql: string; args?: unknown[] }> | { sql: string; args?: unknown[] }
+) {
+  await ensureUnifiedSchema();
+  const list = Array.isArray(statements) ? statements : [statements];
+  const results = [];
+
+  for (const stmt of list) {
+    if (typeof stmt === "string") {
+      const res = await executeTursoSql(stmt);
+      results.push({ ok: true, rows: res.rows, rowsAffected: res.rowsAffected });
+    } else if (stmt && typeof stmt.sql === "string") {
+      const res = await executeTursoSql(stmt.sql, stmt.args || []);
+      results.push({ ok: true, rows: res.rows, rowsAffected: res.rowsAffected });
+    }
+  }
+
+  return { ok: true, results };
+}
+
+export const getUnifiedState = readUnifiedState;
+export const saveUnifiedState = writeUnifiedState;
+export const initTursoSchema = ensureUnifiedSchema;
+export const ensureTursoSchema = ensureUnifiedSchema;
