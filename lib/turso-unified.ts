@@ -101,7 +101,6 @@ export async function tursoPipeline(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ requests }),
-    cache: "no-store",
   });
 
   if (!response.ok) {
