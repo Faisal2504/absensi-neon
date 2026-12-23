@@ -124,7 +124,9 @@ export async function verifyEmployeePin(
     !verifier.hash
   ) return false;
   try {
-    const salt = fromBase64Url(verifier.salt);
+    const decodedSalt = fromBase64Url(verifier.salt);
+    const salt = new ArrayBuffer(decodedSalt.byteLength);
+    new Uint8Array(salt).set(decodedSalt);
     const material = await crypto.subtle.importKey(
       "raw",
       new TextEncoder().encode(pin),
