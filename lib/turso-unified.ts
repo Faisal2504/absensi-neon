@@ -357,6 +357,7 @@ export function sanitizeForEmployee(
         delete copy.pinCode;
         delete copy.password;
         delete copy.passcode;
+        delete copy.pinVerifier;
         return copy;
       });
   }
