@@ -26,6 +26,7 @@ function publicState(state: Record<string, any>, empId: string) {
         delete copy.pinCode;
         delete copy.password;
         delete copy.passcode;
+        delete copy.pinVerifier;
         return copy;
       });
   }
@@ -50,6 +51,15 @@ function publicState(state: Record<string, any>, empId: string) {
 
 function adminState(state: Record<string, any>) {
   const safe = { ...state };
+  safe.employees = (Array.isArray(safe.employees) ? safe.employees : []).map((employee: any) => {
+    const copy = { ...employee };
+    delete copy.pin;
+    delete copy.pinCode;
+    delete copy.password;
+    delete copy.passcode;
+    delete copy.pinVerifier;
+    return copy;
+  });
   if (safe.settings && typeof safe.settings === "object") {
     safe.settings = { ...safe.settings };
     delete safe.settings.adminPinVerifier;
