@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { getRequestSession, isSameOriginRequest } from "@/lib/request-auth";
 import { readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
 import { createEmployeePinVerifier } from "@/lib/auth-session";
-import { getRuntimeAuthEnv } from "@/lib/request-auth";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -62,7 +61,6 @@ export async function POST(req: NextRequest) {
     const incomingEmployees = Array.isArray(body?.employees)
       ? body.employees
       : [body?.employee || (body?.id ? body : null)].filter(Boolean);
-    const env = getRuntimeAuthEnv();
     const preparedEmployees = await Promise.all(incomingEmployees.map(async (employee: any) => {
       const existing = nextEmployees.find((item: any) => String(item?.id) === String(employee?.id));
       const prepared = { ...(existing || {}), ...employee };
