@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestSession, isSameOriginRequest } from "@/lib/request-auth";
 import { readUnifiedState, writeUnifiedState } from "@/lib/turso-unified";
+import { createEmployeePinVerifier } from "@/lib/auth-session";
 
 export const runtime = "edge";
 export const dynamic = "force-dynamic";
@@ -17,7 +18,15 @@ export async function GET(req: NextRequest) {
       );
     }
     const { state, rev, updatedAt } = await readUnifiedState();
-    const employees = state?.employees || [];
+    const employees = (state?.employees || []).map((employee: any) => {
+      const safe = { ...employee };
+      delete safe.pin;
+      delete safe.pinCode;
+      delete safe.password;
+      delete safe.passcode;
+      delete safe.pinVerifier;
+      return safe;
+    });
     return NextResponse.json(
       { ok: true, rev, employees, data: employees, updatedAt },
       { headers: NO_CACHE }
@@ -49,19 +58,35 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { state: currentState } = await readUnifiedState();
     let nextEmployees = currentState?.employees || [];
+    const incomingEmployees = Array.isArray(body?.employees)
+      ? body.employees
+      : [body?.employee || (body?.id ? body : null)].filter(Boolean);
+    const preparedEmployees = await Promise.all(incomingEmployees.map(async (employee: any) => {
+      const existing = nextEmployees.find((item: any) => String(item?.id) === String(employee?.id));
+      const prepared = { ...(existing || {}), ...employee };
+      const rawPin = String(employee?.pin ?? employee?.pinCode ?? "").trim();
+      const legacyPin = String(existing?.pin ?? existing?.pinCode ?? "").trim();
+      const pinToHash = rawPin || legacyPin;
+      if (pinToHash) {
+        prepared.pinVerifier = await createEmployeePinVerifier(pinToHash);
+      }
+      delete prepared.pin;
+      delete prepared.pinCode;
+      delete prepared.password;
+      delete prepared.passcode;
+      return prepared;
+    }));
 
     if (Array.isArray(body?.employees)) {
-      nextEmployees = body.employees;
-    } else {
-      const emp = body?.employee || (body?.id ? body : null);
-      if (emp?.id) {
-        const idx = nextEmployees.findIndex((e: any) => String(e.id) === String(emp.id));
-        if (idx >= 0) {
-          nextEmployees = [...nextEmployees];
-          nextEmployees[idx] = { ...nextEmployees[idx], ...emp };
-        } else {
-          nextEmployees = [...nextEmployees, emp];
-        }
+      nextEmployees = preparedEmployees;
+    } else if (preparedEmployees[0]?.id) {
+      const emp = preparedEmployees[0];
+      const idx = nextEmployees.findIndex((e: any) => String(e.id) === String(emp.id));
+      if (idx >= 0) {
+        nextEmployees = [...nextEmployees];
+        nextEmployees[idx] = { ...nextEmployees[idx], ...emp };
+      } else {
+        nextEmployees = [...nextEmployees, emp];
       }
     }
 

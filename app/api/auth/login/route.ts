@@ -9,6 +9,7 @@ import {
   SESSION_SECONDS,
   sessionCookie,
   verifyAdminPin,
+  verifyEmployeePin,
 } from "@/lib/auth-session";
 
 export const runtime = "edge";
@@ -91,13 +92,20 @@ export async function POST(request: NextRequest) {
       }
       const q = cleanCredential(query);
       const employees = Array.isArray(state.employees) ? state.employees : [];
-      const matches = employees.filter((employee: any) => {
-        if (cleanCredential(employee?.pin) !== pin) return false;
-        const id = cleanCredential(employee?.id);
-        const name = cleanCredential(employee?.name);
-        return id === q || name === q;
-      });
-      const match = matches.length === 1 ? matches[0] : null;
+      const matches = await Promise.all(
+        employees.map(async (employee: any) => {
+          const verifier = employee?.pinVerifier;
+          const pinIsValid = verifier
+            ? await verifyEmployeePin(rawPin, verifier)
+            : cleanCredential(employee?.pin) === pin;
+          if (!pinIsValid) return false;
+          const id = cleanCredential(employee?.id);
+          const name = cleanCredential(employee?.name);
+          return id === q || name === q;
+        })
+      );
+      const matchedEmployees = employees.filter((_: any, index: number) => matches[index]);
+      const match = matchedEmployees.length === 1 ? matchedEmployees[0] : null;
       if (!match) {
         return NextResponse.json(
           { ok: false, error: "ID/Nama Karyawan atau Kode PIN tidak cocok." },

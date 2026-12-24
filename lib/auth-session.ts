@@ -75,6 +75,81 @@ export type AdminPinVerifier = {
   hash: string;
 };
 
+export type EmployeePinVerifier = {
+  version: 1;
+  algorithm: "PBKDF2-SHA-256";
+  iterations: number;
+  salt: string;
+  hash: string;
+};
+
+const EMPLOYEE_PIN_ITERATIONS = 210000;
+
+export async function createEmployeePinVerifier(pin: string): Promise<EmployeePinVerifier> {
+  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  const salt = toBase64Url(saltBytes);
+  const material = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(pin),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: saltBytes, iterations: EMPLOYEE_PIN_ITERATIONS },
+    material,
+    256
+  );
+  return {
+    version: 1,
+    algorithm: "PBKDF2-SHA-256",
+    iterations: EMPLOYEE_PIN_ITERATIONS,
+    salt,
+    hash: toBase64Url(new Uint8Array(bits)),
+  };
+}
+
+export async function verifyEmployeePin(
+  pin: string,
+  verifier: EmployeePinVerifier | null | undefined
+): Promise<boolean> {
+  if (
+    !verifier ||
+    verifier.version !== 1 ||
+    verifier.algorithm !== "PBKDF2-SHA-256" ||
+    !Number.isInteger(verifier.iterations) ||
+    verifier.iterations < 100000 ||
+    verifier.iterations > 1000000 ||
+    !verifier.salt ||
+    !verifier.hash
+  ) return false;
+  try {
+    const decodedSalt = fromBase64Url(verifier.salt);
+    const salt = new ArrayBuffer(decodedSalt.byteLength);
+    new Uint8Array(salt).set(decodedSalt);
+    const material = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(pin),
+      "PBKDF2",
+      false,
+      ["deriveBits"]
+    );
+    const bits = await crypto.subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", salt, iterations: verifier.iterations },
+      material,
+      256
+    );
+    const actual = new Uint8Array(bits);
+    const expected = fromBase64Url(verifier.hash);
+    if (actual.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < actual.length; i++) diff |= actual[i] ^ expected[i];
+    return diff === 0;
+  } catch {
+    return false;
+  }
+}
+
 export type AuthEnv = {
   TURSO_DATABASE_URL?: string;
   TURSO_AUTH_TOKEN?: string;

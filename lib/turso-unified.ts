@@ -320,6 +320,15 @@ export function mergeById(
 
 export function sanitizeForAdmin(state: Record<string, any>): Record<string, any> {
   const safe = normalizeState(state);
+  safe.employees = safe.employees.map((employee: any) => {
+    const copy = { ...employee };
+    delete copy.pin;
+    delete copy.pinCode;
+    delete copy.password;
+    delete copy.passcode;
+    delete copy.pinVerifier;
+    return copy;
+  });
   if (safe.settings && typeof safe.settings === "object") {
     safe.settings = { ...safe.settings };
     delete safe.settings.adminPinVerifier;
@@ -348,6 +357,7 @@ export function sanitizeForEmployee(
         delete copy.pinCode;
         delete copy.password;
         delete copy.passcode;
+        delete copy.pinVerifier;
         return copy;
       });
   }
